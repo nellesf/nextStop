@@ -123,7 +123,7 @@ GHSA-fc5q-39xc-vjpf covered every published picomatch version (through 4.0.7)
 with no patched release. The version-scoped override for
 `@typescript-eslint/typescript-estree@8.67.0` therefore replaces tinyglobby with
 the local `@nextstop/typescript-project-glob` adapter, backed by the already
-used `glob@14.0.3`. The vulnerable picomatch and fdir packages are removed from
+used `glob` (now pinned to `14.0.7`). The vulnerable picomatch and fdir packages are removed from
 the lockfile; no advisory is suppressed and no audit threshold changes.
 
 The adapter implements only the reviewed consumer's `isDynamicPattern` and
@@ -145,6 +145,23 @@ the adapter/override when upstream provides a repaired dependency; upgrading
 typescript-estree requires reviewing its glob API and rerunning these tests.
 
 Source: [picomatch repeated-extglob advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf).
+
+The December 4, 2026 scheduled audit stopped at the production dependency check:
+`glob@14.0.3` and `minimatch@11.0.3` had new advisories. A separate complete audit
+also identified the development-only `cross-spawn@7.0.6` used by ESLint. The
+targeted repair pins the existing glob consumers to `14.0.7`, updates the existing
+minimatch override and lock entry to `11.0.10`, and locks cross-spawn to `7.1.2`
+within ESLint's existing supported range. The minimatch update also requires
+`@isaacs/nonrecursive-glob-match@1.1.0`. No audit threshold or container policy
+changes. The failed run never reached the image build or scan, so dependency
+audit success alone does not establish a safe release image.
+
+Sources: [glob ignore expansion](https://github.com/advisories/GHSA-qxr8-q827-836c),
+[minimatch compilation](https://github.com/advisories/GHSA-cf2h-pxjq-68xw),
+[minimatch escaping](https://github.com/advisories/GHSA-c859-jr93-m5j4),
+[minimatch cache exhaustion](https://github.com/advisories/GHSA-hqmv-qgp3-jx75),
+[cross-spawn command injection](https://github.com/advisories/GHSA-ghv9-86vm-4v8m),
+[cross-spawn argument injection](https://github.com/advisories/GHSA-m6qr-m48x-3xhh).
 
 Sources: [UUID advisory and patched versions](https://github.com/uuidjs/uuid/security/advisories/GHSA-w5hq-g745-h8pq),
 [official Trivy release](https://github.com/aquasecurity/trivy/releases/tag/v0.75.0),

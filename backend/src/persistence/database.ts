@@ -13,7 +13,14 @@ export function createDatabasePool(
   connectionString: string,
   options: DatabasePoolOptions = {},
 ): Pool {
-  return new Pool(databasePoolConfiguration(connectionString, options));
+  const pool = new Pool(databasePoolConfiguration(connectionString, options));
+  // pg already discards a failed idle client. Handle its pool event so a brief
+  // database restart does not terminate the process; later requests reconnect.
+  // Never log the supplied error/client: either can contain credentials or SQL.
+  pool.on("error", () => {
+    console.warn(JSON.stringify({ event: "database_idle_connection_closed" }));
+  });
+  return pool;
 }
 
 export function databasePoolConfiguration(
