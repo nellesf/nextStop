@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { assertLiveRefreshLease, type LiveRefreshLease } from "./live-refresh-control.js";
 import { germanLiveProviderIds, type GermanLiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
-import { activeGermanState, confirmGermanState, cursorValues, eligibleGermanKey, mergeGermanState, requireMonotonePublication,
+import { activeGermanState, confirmGermanState, cursorValues, eligibleGermanInputsSQL, mergeGermanState, requireMonotonePublication,
   reviewedGermanKeys, withdrawGermanInventories, type GermanPublication } from "./german-availability-state.js";
 
 export interface AvailabilitySnapshotMetadata {
@@ -95,25 +95,15 @@ export class AvailabilitySnapshotWriter {
       return 0;
     }
     const inserted = await this.pool.query(
-      `INSERT INTO nextstop.availability_observations (
-         snapshot_id, provider_id, provider_evse_key, native_identity,
-         availability_state, observed_at, source_reference
-       )
-       SELECT $1,
-              provider_id,
-              provider_evse_key,
-              native_identity,
-              availability_state,
-              observed_at,
-              source_reference
-       FROM jsonb_to_recordset($2::jsonb) AS item(
-         provider_id text,
-         provider_evse_key text,
-         native_identity text,
-         availability_state text,
-         observed_at timestamptz,
-         source_reference jsonb
-       ) ${scope ? "WHERE " + eligibleGermanKey("item", "$3", "$4") : ""}`,
+      `WITH input AS (
+         SELECT * FROM jsonb_to_recordset($2::jsonb) AS item(
+           provider_id text, provider_evse_key text, native_identity text, availability_state text,
+           observed_at timestamptz, source_reference jsonb))
+       ${scope ? ", " + eligibleGermanInputsSQL("$3", "$4") : ""}
+       INSERT INTO nextstop.availability_observations (
+         snapshot_id, provider_id, provider_evse_key, native_identity, availability_state, observed_at, source_reference)
+       SELECT $1, provider_id, provider_evse_key, native_identity, availability_state, observed_at, source_reference
+       FROM ${scope ? "eligible" : "input"}`,
       [
         snapshotId,
         JSON.stringify(

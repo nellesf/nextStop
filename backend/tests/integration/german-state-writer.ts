@@ -5,8 +5,10 @@ import type { NormalizedAvailabilityObservation } from "../../src/domain/live-pr
 import { AvailabilitySnapshotWriter } from "../../src/persistence/availability-snapshot-writer.js";
 import type { GermanPublication } from "../../src/persistence/german-availability-state.js";
 import { reviewedGermanSites } from "../../src/providers/mobilithek/reviewed-sites.js";
+import { verifyGermanRegistryKeys } from "./german-registry-keys.js";
 
 export async function verifyGermanStateWriter(pool: Pool): Promise<void> {
+  await verifyGermanRegistryKeys(pool);
   const writer = new AvailabilitySnapshotWriter(pool);
   const providerId = "ewe_go", site = reviewedGermanSites.find(s => s.providerId === providerId)!;
   const [a, b] = site.nativeEvseIds;

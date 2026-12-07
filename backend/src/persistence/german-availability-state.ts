@@ -1,17 +1,28 @@
 import type { PoolClient } from "pg";
-import { pointLiveProvidersSQL } from "./point-live-providers.js";
+import { exactGermanPointSQL, germanPointProvidersSQL } from "./point-live-providers.js";
 import { reviewedGermanSites } from "../providers/mobilithek/reviewed-sites.js";
 
 export const reviewedGermanKeys = reviewedGermanSites.flatMap(site => site.evseKeys);
 
-// Called only with internal SQL identifiers/parameter positions. All user/provider data remains parameterized.
-export function eligibleGermanKey(alias: string, projection: string, reviewed: string): string {
-  return `(${alias}.provider_evse_key = ANY(${reviewed}::text[]) OR EXISTS (
-    SELECT FROM nextstop.normalized_charging_points point
-    JOIN nextstop.normalized_charging_locations location ON location.projection_id = point.projection_id
-      AND location.location_id = point.location_id AND location.active
-    WHERE point.projection_id = ${projection}
-      AND point.canonical_evse_identity = ${alias}.provider_evse_key AND ${alias}.provider_id = ANY(${pointLiveProvidersSQL})))`;
+// The input CTE supplies a batch of normalized rows. Resolve the entire key set before looking up
+// locations; a correlated lookup can build a bitmap of the whole projection for each individual EVSE.
+export function eligibleGermanInputsSQL(projection: string, reviewed: string): string {
+  return `matches AS MATERIALIZED (
+    SELECT p.location_id, p.provider_id, p.identity_decision, p.native_identity, p.provider_evse_key, p.canonical_evse_identity,
+      count(*) OVER (PARTITION BY p.canonical_evse_identity) AS copies
+    FROM nextstop.normalized_charging_points p WHERE p.projection_id = ${projection}
+      AND p.canonical_evse_identity = ANY(ARRAY(
+        SELECT i.provider_evse_key FROM input i WHERE NOT (i.provider_evse_key = ANY(${reviewed}::text[]))))
+  ), active_locations AS MATERIALIZED (
+    SELECT l.location_id FROM nextstop.normalized_charging_locations l WHERE l.projection_id = ${projection} AND l.active
+      AND l.location_id = ANY(ARRAY(SELECT m.location_id FROM matches m WHERE m.copies = 1))
+  ), eligible AS (
+    SELECT i.* FROM input i
+    LEFT JOIN matches point ON point.canonical_evse_identity = i.provider_evse_key AND point.copies = 1
+    LEFT JOIN active_locations l ON l.location_id = point.location_id
+    WHERE i.provider_evse_key = ANY(${reviewed}::text[]) OR (l.location_id IS NOT NULL AND ${exactGermanPointSQL}
+      AND i.provider_id = ANY(${germanPointProvidersSQL}))
+  )`;
 }
 
 export interface GermanPublication {
@@ -103,7 +114,11 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
   }
 
   // On registry changes, retain only keys that also identify an eligible point in the new projection.
-  const appended = await client.query(`INSERT INTO nextstop.availability_observations
+  const appended = await client.query(`WITH input AS (
+    SELECT p.* FROM nextstop.availability_observations p WHERE p.snapshot_id = $2 AND NOT EXISTS (
+      SELECT FROM nextstop.availability_observations i WHERE i.snapshot_id = $1 AND i.provider_evse_key = p.provider_evse_key))
+    ${sameProjection ? "" : ", " + eligibleGermanInputsSQL("$7", "$8")}
+    INSERT INTO nextstop.availability_observations
     (snapshot_id,provider_id,provider_evse_key,native_identity,availability_state,observed_at,source_reference)
     SELECT $1,p.provider_id,p.provider_evse_key,p.native_identity,
       CASE WHEN absent THEN 'unknown' ELSE p.availability_state END,
@@ -112,13 +127,10 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
         'qualityTier',p.source_reference -> 'qualityTier','observedAt',$4::timestamptz,'fetchedAt',$5::timestamptz,
         'contentHash',$6::text,'removed',true,'removal','absent_from_complete_inventory',
         'previousContentHash',p.source_reference -> 'contentHash') ELSE p.source_reference END
-    FROM nextstop.availability_observations p CROSS JOIN LATERAL (SELECT $3::boolean AND p.observed_at <= $4
-      AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb AS absent) removal
-    WHERE p.snapshot_id = $2 AND ($7::boolean OR ${eligibleGermanKey("p", "$8", "$9")})
-      AND NOT EXISTS (SELECT FROM nextstop.availability_observations i
-      WHERE i.snapshot_id = $1 AND i.provider_evse_key = p.provider_evse_key)`,
+    FROM ${sameProjection ? "input" : "eligible"} p CROSS JOIN LATERAL (SELECT $3::boolean AND p.observed_at <= $4
+      AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb AS absent) removal`,
   [incoming, active.id, publication.kind === "snapshot", observedAt, fetchedAt, sourceHash,
-    sameProjection, publication.projectionId, reviewedGermanKeys]);
+    ...(sameProjection ? [] : [publication.projectionId, reviewedGermanKeys])]);
   return { added: appended.rowCount ?? 0, unchanged: false };
 }
 
