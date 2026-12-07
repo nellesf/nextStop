@@ -42,9 +42,11 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
   }
 }
 
-const availabilityQuery = `
+export const availabilityQuery = `
 WITH requested AS (
   SELECT id::uuid, "operatorNames" FROM jsonb_to_recordset($4::jsonb) AS r(id text, "operatorNames" text[])
+  -- jsonb_to_recordset otherwise estimates 100 candidates even for a single park.
+  LIMIT jsonb_array_length($4::jsonb)
 ), locations AS (
   SELECT r.id, membership.location_id
   FROM requested r JOIN nextstop.charging_park_location_memberships membership
@@ -79,10 +81,15 @@ WITH requested AS (
   LEFT JOIN LATERAL unnest(membership.live_provider_ids) AS source(provider_id) ON true
   LEFT JOIN nextstop.availability_snapshots snapshot ON snapshot.provider_id = source.provider_id
     AND snapshot.status = 'active' AND snapshot.observed_at >= $5 AND snapshot.observed_at <= $7
-  LEFT JOIN nextstop.availability_observations observation ON observation.snapshot_id = snapshot.id
-    AND observation.provider_id = source.provider_id AND observation.provider_evse_key = membership.provider_evse_key
-    AND observation.observed_at >= $5 AND observation.observed_at <= $7
-    AND (membership.site_id IS NULL OR (
+  -- The primary key guarantees at most one observation here. Keep this a bounded
+  -- lookup even when the planner estimates many more requested EVSEs than exist.
+  LEFT JOIN LATERAL (
+    SELECT reading.availability_state, reading.observed_at, reading.source_reference
+    FROM nextstop.availability_observations reading
+    WHERE reading.snapshot_id = snapshot.id AND reading.provider_evse_key = membership.provider_evse_key
+      AND reading.provider_id = source.provider_id AND reading.observed_at BETWEEN $5 AND $7
+    LIMIT 1
+  ) observation ON (membership.site_id IS NULL OR (
       observation.source_reference ->> 'verifiedSiteInventory' = membership.site_id
       AND NOT EXISTS (
         SELECT FROM nextstop.availability_snapshots other_snapshot

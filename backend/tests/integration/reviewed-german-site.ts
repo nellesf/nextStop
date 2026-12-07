@@ -5,7 +5,8 @@ import { buildChargingCampusProjection, buildChargingParkProjection } from "../.
 import type { NormalizedLocationObservation } from "../../src/domain/normalized-charging.js";
 import { stableId } from "../../src/domain/stable-id.js";
 import { refreshLiveProvider } from "../../src/jobs/refresh-providers.js";
-import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
+import { availabilityQuery, PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
+import { reviewedSiteParameter } from "../../src/persistence/reviewed-site-availability.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
 import { reviewedGermanSites } from "../../src/providers/mobilithek/reviewed-sites.js";
@@ -58,6 +59,7 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
         quarantineCount: 0, observations: [{ providerEVSEKey: key, nativeIdentity: key, state: "occupied", observedAt,
           sourceReference: { providerId: site.providerId, sourceRecordId: key, qualityTier: "operator",
             observedAt, fetchedAt: observedAt, contentHash: "e".repeat(64), verifiedSiteInventory: site.id } }] }) });
+    await verifyAvailabilityPlan(pool, projectionId, park.id, site.operatorName, now);
     for (const kind of ["park", "campus"] as const) {
       const current = await read(kind);
       assert.deepEqual(current.candidates[0]?.availability, { total: 4, knownAvailable: 0, knownUnavailable: 1,
@@ -79,5 +81,48 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
   } finally {
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [site.providerId]);
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1", [projectionId]);
+  }
+}
+
+interface PlanNode {
+  "Node Type": string;
+  "Plan Rows": number;
+  "Actual Loops": number;
+  "Subplan Name"?: string;
+  "Relation Name"?: string;
+  "Index Cond"?: string;
+  Plans?: PlanNode[];
+}
+
+function planNodes(node: PlanNode): PlanNode[] {
+  return [node, ...(node.Plans ?? []).flatMap(planNodes)];
+}
+
+async function verifyAvailabilityPlan(pool: Pool, projection: string, park: string, operator: string, now: Date): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Enough unrelated observations to distinguish a selective index probe from a whole-snapshot scan.
+    await client.query(`INSERT INTO nextstop.availability_observations
+      (snapshot_id, provider_id, provider_evse_key, native_identity, availability_state, observed_at, source_reference)
+      SELECT snapshot.id, snapshot.provider_id, 'PLAN' || i, 'PLAN' || i, 'available', $1, '{}'::jsonb
+      FROM nextstop.availability_snapshots snapshot CROSS JOIN generate_series(1,4096) i
+      WHERE snapshot.provider_id = 'ewe_go' AND snapshot.status = 'active'`, [now]);
+    await client.query("ANALYZE nextstop.availability_observations");
+    const plan = await client.query<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
+      `EXPLAIN (ANALYZE, FORMAT JSON) ${availabilityQuery}`,
+      [projection, "park", 11, JSON.stringify([{ id: park, operatorNames: [operator] }]),
+        new Date(+now - 300_000), new Date(+now - 60_000), now, reviewedSiteParameter]);
+    const nodes = planNodes(plan.rows[0]!["QUERY PLAN"][0]!.Plan);
+    assert.equal(nodes.find(node => node["Subplan Name"] === "CTE requested")?.["Plan Rows"], 1);
+    const readings = nodes.filter(node => node["Relation Name"] === "availability_observations" && node["Actual Loops"] > 0);
+    assert.ok(readings.length > 0);
+    for (const reading of readings) {
+      assert.match(reading["Index Cond"] ?? "", /snapshot_id.*provider_evse_key/u,
+        "Each selected EVSE must probe the snapshot and point key together.");
+    }
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
   }
 }
