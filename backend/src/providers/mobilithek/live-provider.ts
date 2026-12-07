@@ -1,11 +1,12 @@
-import { gunzipSync } from "node:zlib";
-import type { AvailabilityState } from "../../domain/normalized-charging.js";
+import type { GermanLiveProviderId } from "../../domain/live-provider.js";
+import { readJSON } from "./read-json.js";
+import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
+import { verifyReportedSiteInventories } from "./reviewed-sites.js";
 import { readGermanDatex } from "./datex.js";
-import { instant, list, LiveObservations, maximumAgeMs, providers, record, requireFresh,
-  type GermanLiveFeed, type GermanLiveProviderId } from "./observations.js";
-export type { GermanLiveFeed, GermanLiveProviderId } from "./observations.js";
+import { digest, instant, list, LiveObservations, maximumAgeMs, ocpiStatus, record, requireFresh, type GermanLiveFeed, type NoFreshData } from "./observations.js";
+export type { GermanLiveProviderId } from "../../domain/live-provider.js";
+export type { GermanLiveFeed } from "./observations.js";
 
-const relayBase = "https://api.mobidata-bw.de/ocpdb/api/public";
 const relayPageSize = 1_000;
 const maximumPages = 12;
 const MiB = 1_024 * 1_024;
@@ -15,28 +16,38 @@ interface FeedOptions {
   readonly now?: () => Date;
 }
 
-/** A bounded attempt at the materialized operator feed, followed by its independent public DATEX delivery. */
-export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed> {
+/** Read the licensed relay, falling back only where a public operator delivery has been verified. */
+export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed | NoFreshData> {
   const fetcher = options.fetchImplementation ?? fetch;
   const now = options.now ?? (() => new Date());
+  let feed: GermanLiveFeed | NoFreshData;
   try {
-    return await readRelay(provider, fetcher, now);
-  } catch {
-    const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${providers[provider].publication}/file/noauth`;
+    feed = await readRelay(provider, fetcher, now);
+  } catch (error) {
+    if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
+    const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${directPublications[provider].publication}/file/noauth`;
     const payload = await readJSON(url, fetcher, AbortSignal.timeout(10_000), 24 * MiB);
-    return readGermanDatex(provider, payload, now().toISOString());
+    feed = readGermanDatex(provider, payload, now().toISOString());
   }
+  if (feed.kind === "no_fresh_data") return feed;
+  const observations = await verifyReportedSiteInventories(provider, feed.observations, options);
+  const verified = observations.filter(row => row.sourceReference.verifiedSiteInventory !== undefined);
+  if (verified.length === 0) return feed;
+  const sha256 = digest([feed.sha256, verified.map(row => [row.providerEVSEKey, row.sourceReference.verifiedSiteInventory,
+    row.sourceReference.siteInventoryEvidence?.contentHash])]);
+  return { ...feed, sha256, observations };
 }
 
-async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date): Promise<GermanLiveFeed> {
+async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date): Promise<GermanLiveFeed | NoFreshData> {
   const started = now();
   const signal = AbortSignal.timeout(15_000);
-  const sources = record(await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB));
-  const source = list(sources.items).map(record).find(row => row.uid === providers[provider].relay);
-  if (source?.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0 || source.attribution_license !== "cc-zero") {
+  const source = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB), provider);
+  if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) {
     throw new Error("Operator relay is unavailable.");
   }
   const sourceTime = instant(source.realtime_data_updated_at);
+  const relayOnly = !Object.hasOwn(directPublications, provider);
+  if (relayOnly && now().getTime() - Date.parse(sourceTime) > maximumAgeMs) return { kind: "no_fresh_data" };
   requireFresh(sourceTime, now().toISOString());
   const url = new URL(`${relayBase}/ocpi/3.0/evses`);
   url.searchParams.set("source_uid", providers[provider].relay);
@@ -45,6 +56,7 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   url.searchParams.set("sorted_by", "id");
   const rows = new LiveObservations(provider, "https://mobidata-bw.de/dataset/e-ladesaulen", now().toISOString());
   let offset = 0;
+  let hasRecognizedState = false;
   for (let page = 0; page < maximumPages; page++) {
     url.searchParams.set("offset", String(offset));
     const data = record(await readJSON(url.href, fetcher, signal, 3 * MiB));
@@ -57,51 +69,21 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
         const evse = record(item);
         if (evse.presence !== "PRESENT") throw new Error("EVSE is absent.");
         const state = ocpiStatus(evse.status);
-        rows.add(evse.evse_id, state ?? "unknown", evse.status_last_updated, {
+        const fresh = rows.add(evse.evse_id, state ?? "unknown", evse.status_last_updated, {
           uid: evse.uid, evse_id: evse.evse_id, status: evse.status, status_last_updated: evse.status_last_updated,
         }, fetchedAt);
         if (state === undefined) rows.quarantineCount++;
+        else if (fresh) hasRecognizedState = true;
       } catch { rows.quarantineCount++; }
     }
     offset += items.length;
     if (offset === data.total_count && data.next_offset == null) {
+      if (relayOnly && !hasRecognizedState && rows.quarantineCount) throw new Error("Charging feed contains only quarantined EVSE observations.");
+      if (relayOnly && now().getTime() - Date.parse(sourceTime) > maximumAgeMs) return { kind: "no_fresh_data" };
       requireFresh(sourceTime, now().toISOString());
-      return rows.result("snapshot", sourceTime, fetchedAt);
+      return rows.result("snapshot", sourceTime, fetchedAt, relayOnly);
     }
     if (items.length === 0 || data.next_offset !== offset) throw new Error("Incomplete charging feed page.");
   }
   throw new Error("Charging feed exceeds page limit.");
-}
-
-function ocpiStatus(value: unknown): AvailabilityState | undefined {
-  switch (value) {
-    case "AVAILABLE": return "available";
-    case "CHARGING": return "occupied";
-    case "RESERVED": return "reserved";
-    case "BLOCKED": case "INOPERATIVE": case "OUTOFORDER": case "PLANNED": case "REMOVED": return "out_of_service";
-    case "UNKNOWN": return "unknown";
-    default: return undefined;
-  }
-}
-
-async function readJSON(url: string, fetcher: typeof fetch, signal: AbortSignal, limit: number): Promise<unknown> {
-  const response = await fetcher(url, { signal, redirect: "error", headers: { accept: "application/json, application/octet-stream" } });
-  const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (response.status !== 200 || (response.url !== "" && response.url !== url) ||
-      (type !== "application/json" && type !== "application/octet-stream") || Number(response.headers.get("content-length")) > limit) {
-    await response.body?.cancel();
-    throw new Error("Charging feed HTTP response rejected.");
-  }
-  if (!response.body) throw new Error("Charging feed response is empty.");
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
-    size += chunk.length;
-    if (size > limit) throw new Error("Charging feed exceeds its byte limit.");
-    chunks.push(Buffer.from(chunk));
-  }
-  const bytes = Buffer.concat(chunks, size);
-  // Fetch decodes HTTP gzip. The same publications may also be delivered as gzip files.
-  const json = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes, { maxOutputLength: limit }) : bytes;
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json)) as unknown;
 }

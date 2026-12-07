@@ -43,8 +43,9 @@ recent-destination list are shared by the iPhone and CarPlay surfaces. A localiz
 App Intent lets Siri resolve a spoken destination through MapKit and open the same
 ride preparation. The strict
 TypeScript/Fastify backend now discovers and imports the current official
-Bundesnetzagentur register automatically, matches fresh chargecloud and Tesla status
-reports to unique German EVSEs, joins the official Swiss
+Bundesnetzagentur register automatically, matches fresh chargecloud, Tesla, EWE Go,
+EnBW and IONITY (Eco-Movement) reports to unique German EVSEs, and can count
+the complete operator inventory at four reviewed German sites. It joins the official Swiss
 `ich-tanke-strom` static and live feeds by EVSE identity, builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned
 PostGIS static/live snapshots atomically, and serves exact 5 km route-corridor

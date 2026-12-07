@@ -70,6 +70,10 @@ BEGIN
     'nextstop_worker', 'nextstop.provider_records', 'SELECT,INSERT,UPDATE,DELETE'
   ) OR NOT has_table_privilege(
     'nextstop_worker', 'nextstop.german_live_refresh_control', 'UPDATE'
+  ) OR NOT has_table_privilege(
+    'nextstop_worker', 'nextstop.additional_live_refresh_control', 'UPDATE'
+  ) OR has_table_privilege(
+    'nextstop_api', 'nextstop.additional_live_refresh_control', 'SELECT,INSERT,UPDATE,DELETE'
   ) OR has_table_privilege(
     'nextstop_api', 'nextstop.german_live_refresh_control', 'SELECT,INSERT,UPDATE,DELETE'
   ) OR has_table_privilege(
@@ -96,6 +100,7 @@ BEGIN
   END IF;
   IF NOT has_table_privilege('nextstop_backup','nextstop.app_attest_keys','SELECT')
      OR NOT has_table_privilege('nextstop_backup','nextstop.german_live_refresh_control','SELECT')
+     OR NOT has_table_privilege('nextstop_backup','nextstop.additional_live_refresh_control','SELECT')
      OR NOT has_table_privilege('nextstop_backup','nextstop.schema_migrations','SELECT')
      OR has_table_privilege('nextstop_backup','nextstop.user_error_reports','SELECT,INSERT,UPDATE,DELETE')
      OR has_schema_privilege('nextstop_backup','nextstop','CREATE')

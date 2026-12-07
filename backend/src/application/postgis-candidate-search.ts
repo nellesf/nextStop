@@ -28,7 +28,8 @@ import {
 } from "../persistence/availability-snapshot-writer.js";
 import { ichTankeStromDescriptor } from "../providers/ich-tanke-strom/descriptor.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
-import { mobiDataAttribution } from "../providers/mobilithek/observations.js";
+import { germanLiveAttributions } from "../providers/mobilithek/sources.js";
+import { germanLiveProviderIds } from "../domain/live-provider.js";
 import { pointLiveProvidersSQL } from "../persistence/point-live-providers.js";
 import { openStreetMapFoodPOIDescriptor } from "../providers/openstreetmap/descriptor.js";
 
@@ -190,7 +191,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       coverage: mapCoverage(projection, availabilitySnapshots, !demandLiveAvailability),
       attributions: [
         ...(request.criteria.foodChain == null ? [] : [openStreetMapAttribution]),
-        ...(projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? [mobiDataAttribution] : []),
+        ...(projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? germanLiveAttributions : []),
       ],
     };
   }
@@ -714,7 +715,7 @@ function mapCandidate(
 function expectedLiveProviders(projection: ProjectionRow): string[] {
   const providers: string[] = [];
   if (projection.activeSources.includes(ichTankeStromDescriptor.id)) providers.push(ichTankeStromDescriptor.id);
-  if (projection.activeSources.includes(bundesnetzagenturDescriptor.id)) providers.push("chargecloud", "tesla_de");
+  if (projection.activeSources.includes(bundesnetzagenturDescriptor.id)) providers.push(...germanLiveProviderIds);
   return providers;
 }
 

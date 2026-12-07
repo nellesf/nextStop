@@ -168,9 +168,11 @@ class Database:
               FROM nextstop.charging_campus_park_memberships campus
               JOIN nextstop.charging_park_location_memberships park USING (projection_id, park_id)
               JOIN nextstop.normalized_charging_points point USING (projection_id, location_id)
+              JOIN nextstop.normalized_charging_locations location USING (projection_id, location_id)
               WHERE campus.campus_id = ANY(:'ids'::uuid[])
               GROUP BY campus.campus_id
-              HAVING NOT bool_or(coalesce(point.provider_id = 'ich_tanke_strom'
+              HAVING NOT bool_or(location.operator_name IN ('EWE Go GmbH', 'EnBW mobility+ AG und Co.KG', 'IONITY GmbH')
+                 OR coalesce(point.provider_id = 'ich_tanke_strom'
                  OR point.canonical_evse_identity LIKE 'DE%', false))
             )
             SELECT coalesce(json_agg(campus_id), '[]'::json) FROM candidates;

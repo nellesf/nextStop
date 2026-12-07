@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import type { LiveProviderId } from "../domain/live-provider.js";
 import { pointLiveProvidersSQL } from "./point-live-providers.js";
+import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-site-availability.js";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext,
   type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection } from "../application/candidate-availability.js";
 
@@ -19,7 +20,7 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     if (projection.rowCount !== 1) throw new InvalidAvailabilityContextError();
     const result = await this.pool.query<Row>(availabilityQuery, [context.projectionId, context.candidateKind,
       context.minimumPowerKW, JSON.stringify(candidates), new Date(now.getTime() - availabilityLimits.maximumAgeSeconds * 1_000),
-      new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now]);
+      new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now, reviewedSiteParameter]);
     if (result.rows.length !== candidates.length || result.rows.some((row) => {
       const requested = candidates.find(({ id }) => id === row.id);
       return requested === undefined || row.operatorNames.length !== requested.operatorNames.length ||
@@ -54,7 +55,7 @@ WITH requested AS (
     ON $2 = 'campus' AND campus.projection_id = $1 AND campus.campus_id = r.id
   JOIN nextstop.charging_park_location_memberships membership
     ON membership.projection_id = campus.projection_id AND membership.park_id = campus.park_id
-), memberships AS (
+), register_memberships AS (
   SELECT locations.id, point.charging_point_id, location.operator_name, point.provider_evse_key,
     ${pointLiveProvidersSQL} AS live_provider_ids,
     CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
@@ -66,7 +67,7 @@ WITH requested AS (
     ON point.projection_id = $1 AND point.location_id = locations.location_id AND point.maximum_power_kw >= $3
   JOIN nextstop.normalized_charging_locations location
     ON location.projection_id = point.projection_id AND location.location_id = point.location_id
-), evses AS (
+), ${reviewedSiteMembershipsSQL}, evses AS (
   SELECT membership.id, membership.evse_key,
     (array_agg(membership.operator_name ORDER BY membership.charging_point_id, membership.operator_name))[1] AS operator_name,
     CASE WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
@@ -81,6 +82,15 @@ WITH requested AS (
   LEFT JOIN nextstop.availability_observations observation ON observation.snapshot_id = snapshot.id
     AND observation.provider_id = source.provider_id AND observation.provider_evse_key = membership.provider_evse_key
     AND observation.observed_at >= $5 AND observation.observed_at <= $7
+    AND (membership.site_id IS NULL OR (
+      observation.source_reference ->> 'verifiedSiteInventory' = membership.site_id
+      AND NOT EXISTS (
+        SELECT FROM nextstop.availability_snapshots other_snapshot
+        JOIN nextstop.availability_observations other ON other.snapshot_id = other_snapshot.id
+        WHERE other_snapshot.provider_id = 'chargecloud' AND other_snapshot.status = 'active'
+          AND other_snapshot.observed_at BETWEEN $5 AND $7 AND other.provider_id = other_snapshot.provider_id
+          AND other.provider_evse_key = membership.provider_evse_key AND other.observed_at BETWEEN $5 AND $7
+          AND other.availability_state <> observation.availability_state)))
   GROUP BY membership.id, membership.evse_key
 ), selected_evses AS (
   SELECT evses.* FROM evses JOIN requested ON requested.id = evses.id

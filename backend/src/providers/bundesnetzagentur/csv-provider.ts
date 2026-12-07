@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { Transform, type TransformCallback } from "node:stream";
+import { pipeline, Transform, type TransformCallback } from "node:stream";
+import { TextDecoder } from "node:util";
 
 import { parse } from "csv-parse";
 
@@ -26,6 +27,7 @@ import {
 import { bundesnetzagenturDescriptor } from "./descriptor.js";
 
 const headerMarker = Buffer.from("Ladeeinrichtungs-ID;", "utf8");
+const windows1252StreetHeader = Buffer.from(";Straße;", "latin1");
 const maximumPreambleBytes = 64 * 1024;
 const maximumRecordBytes = 64 * 1024;
 const defaultMaximumFileBytes = 100 * 1024 * 1024;
@@ -62,18 +64,16 @@ export async function* readBundesnetzagenturCSV(
   }
 
   const headerSeeker = new HeaderSeekingTransform();
-  const records = createReadStream(options.filePath)
-    .pipe(headerSeeker)
-    .pipe(
-      parse({
-        bom: true,
-        columns: validateHeaders,
-        delimiter: ";",
-        info: true,
-        max_record_size: maximumRecordBytes,
-        skip_empty_lines: true,
-      }),
-    );
+  const records = parse({
+    bom: true,
+    columns: validateHeaders,
+    delimiter: ";",
+    info: true,
+    max_record_size: maximumRecordBytes,
+    skip_empty_lines: true,
+  });
+  // The parser's async iterator receives failures from every pipeline stage.
+  pipeline(createReadStream(options.filePath), headerSeeker, records, () => {});
 
   for await (const parsed of records) {
     const typed = parsed as Readonly<{
@@ -322,6 +322,7 @@ function validateInstant(value: string, field: string): void {
 class HeaderSeekingTransform extends Transform {
   private buffered = Buffer.alloc(0);
   private foundHeader = false;
+  private decoder?: TextDecoder;
   skippedLineCount = 0;
 
   override _transform(
@@ -330,31 +331,47 @@ class HeaderSeekingTransform extends Transform {
     callback: TransformCallback,
   ): void {
     if (this.foundHeader) {
-      this.push(chunk);
-      callback();
+      callback(null, this.decoder?.decode(chunk) ?? chunk);
       return;
     }
 
     this.buffered = Buffer.concat([this.buffered, chunk]);
-    const index = this.buffered.indexOf(headerMarker);
-    if (index >= 0) {
-      this.skippedLineCount = countLineBreaks(this.buffered.subarray(0, index));
-      this.foundHeader = true;
-      this.push(this.buffered.subarray(index));
-      this.buffered = Buffer.alloc(0);
-      callback();
-      return;
-    }
-
-    if (this.buffered.length > maximumPreambleBytes) {
-      callback(new Error("Bundesnetzagentur CSV header was not found."));
-      return;
-    }
-    callback();
+    this.seekHeader(false, callback);
   }
 
   override _flush(callback: TransformCallback): void {
-    callback(this.foundHeader ? undefined : new Error("Bundesnetzagentur CSV header was not found."));
+    if (this.foundHeader) callback();
+    else this.seekHeader(true, callback);
+  }
+
+  private seekHeader(atEnd: boolean, callback: TransformCallback): void {
+    const index = this.buffered.indexOf(headerMarker);
+    if (index < 0 || index > maximumPreambleBytes) {
+      const missing = atEnd || this.buffered.length > maximumPreambleBytes + headerMarker.length;
+      callback(missing ? new Error("Bundesnetzagentur CSV header was not found.") : undefined);
+      return;
+    }
+
+    const data = this.buffered.subarray(index);
+    const newline = data.indexOf(0x0a);
+    const headerLength = newline < 0 ? data.length : newline;
+    if (headerLength > maximumRecordBytes) {
+      callback(new Error("Bundesnetzagentur CSV header exceeds the record size limit."));
+      return;
+    }
+    if (newline < 0 && !atEnd) {
+      callback();
+      return;
+    }
+    // The register is published in both UTF-8 and Windows-1252. Identify the latter
+    // by its exact header bytes before decoding any rows, including split UTF-8 sequences.
+    if (data.subarray(0, headerLength).includes(windows1252StreetHeader)) {
+      this.decoder = new TextDecoder("windows-1252");
+    }
+    this.skippedLineCount = countLineBreaks(this.buffered.subarray(0, index));
+    this.foundHeader = true;
+    this.buffered = Buffer.alloc(0);
+    callback(null, this.decoder?.decode(data) ?? data);
   }
 }
 

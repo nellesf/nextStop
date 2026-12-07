@@ -14,6 +14,14 @@ export interface SourceReference {
   readonly sourceRecordId: string;
   readonly qualityTier: QualityTier;
   readonly sourceUrl?: string;
+  readonly verifiedSiteInventory?: string;
+  readonly siteInventoryEvidence?: Readonly<{
+    sourceUrl: string;
+    sourceRecordId: string;
+    observedAt: string;
+    fetchedAt: string;
+    contentHash: string;
+  }>;
   readonly conflictingObservations?: readonly Readonly<{ state: AvailabilityState; contentHash: string }>[];
   readonly observedAt: string;
   readonly fetchedAt: string;

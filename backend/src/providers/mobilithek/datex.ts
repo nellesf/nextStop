@@ -1,9 +1,9 @@
 import type { AvailabilityState } from "../../domain/normalized-charging.js";
-import { instant, list, LiveObservations, providers, record, requireFresh,
-  type GermanLiveFeed, type GermanLiveProviderId } from "./observations.js";
+import { directPublications } from "./sources.js";
+import { instant, list, LiveObservations, record, requireFresh, type GermanLiveFeed } from "./observations.js";
 
 /** The public download is one DATEX publication. A delta only describes the EVSEs it explicitly names. */
-export function readGermanDatex(provider: GermanLiveProviderId, payload: unknown, fetchedAt: string): GermanLiveFeed {
+export function readGermanDatex(provider: keyof typeof directPublications, payload: unknown, fetchedAt: string): GermanLiveFeed {
   const container = record(record(payload).messageContainer);
   const exchange = record(container.exchangeInformation);
   const protocol = record(record(exchange.exchangeContext).codedExchangeProtocol).value;
@@ -14,7 +14,7 @@ export function readGermanDatex(provider: GermanLiveProviderId, payload: unknown
   if (record(dynamic.exchangeStatus).value !== "online" || (dynamic.completedPayload !== undefined && dynamic.completedPayload !== true)) throw new Error("DATEX II feed is offline or incomplete.");
   const observedAt = instant(dynamic.messageGenerationTimestamp);
   requireFresh(observedAt, fetchedAt);
-  const descriptor = providers[provider];
+  const descriptor = directPublications[provider];
   const rows = new LiveObservations(provider, `https://mobilithek.info/offers/${descriptor.publication}`, fetchedAt);
   for (const wrapper of list(container.payload)) {
     const publication = record(record(wrapper).aegiEnergyInfrastructureStatusPublication);

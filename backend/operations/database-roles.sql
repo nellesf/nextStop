@@ -86,6 +86,7 @@ TO nextstop_worker;
 GRANT SELECT, INSERT, UPDATE ON TABLE
   nextstop.live_refresh_control,
   nextstop.german_live_refresh_control,
+  nextstop.additional_live_refresh_control,
   nextstop.monthly_ingestion_schedule,
   nextstop.monthly_import_budget
 TO nextstop_worker;
@@ -116,6 +117,7 @@ GRANT SELECT ON TABLE
   nextstop.availability_snapshots, nextstop.availability_observations,
   nextstop.app_attest_keys, nextstop.app_attest_challenges, nextstop.schema_migrations,
   nextstop.static_projection_input_checks, nextstop.live_refresh_control, nextstop.german_live_refresh_control,
+  nextstop.additional_live_refresh_control,
   nextstop.monthly_ingestion_schedule, nextstop.monthly_import_budget
 TO nextstop_backup;
 

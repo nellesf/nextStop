@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { verifyGermanLiveAvailability } from "./german-live-regression.js";
+import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
 import { verifyAvailabilityRetention } from "./availability-retention-regression.js";
 import { verifyDemandLiveAvailability } from "./demand-live-availability-regression.js";
 import { verifyFoodProjectionStatistics } from "./food-projection-statistics-regression.js";
@@ -92,6 +93,9 @@ void test(
     await context.test("German provider publication, demand and both exact-EVSE availability read paths", async () => {
       const fixture = swissStaticObservations()[0]; assert.ok(fixture);
       await verifyGermanLiveAvailability(pool, fixture);
+    });
+    await context.test("reviewed operator inventory counts require a complete matching selection", async () => {
+      await verifyReviewedGermanSite(pool);
     });
     await context.test("live publication is independent of bounded expired-snapshot cleanup", async () => {
       await verifyAvailabilityRetention(pool);
@@ -811,7 +815,7 @@ void test(
           criteria: { ...base.criteria, foodChain: "burger_king" },
         });
         assert.equal(outside.candidates.length, 0);
-        assert.deepEqual(outside.attributions.map(({ id }) => id), ["openstreetmap_food_poi", "mobi_data_bw"]);
+        assert.deepEqual(outside.attributions.map(({ id }) => id), ["openstreetmap_food_poi", "mobi_data_bw", "enbw_ecomovement"]);
       },
     );
 

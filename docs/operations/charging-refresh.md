@@ -20,21 +20,39 @@ minutes, including during an outage.
 | --- | --- | --- |
 | `chargecloud` | [chargecloud, Mobilithek](https://mobilithek.info/offers/980862594474274816) | MobiData BW source `datex2_chargecloud`, then anonymous DATEX II fallback |
 | `tesla_de` | [Tesla Germany, Mobilithek](https://mobilithek.info/offers/953843379766972416) | MobiData BW source `datex2_tesla`, then anonymous DATEX II fallback |
+| `ewe_go` | [EWE, Mobilithek](https://mobilithek.info/offers/1006184570533171200) | MobiData BW source `datex2_ewe`, German EWE EVSEs |
+| `enbw` | [EnBW AG, Mobilithek](https://mobilithek.info/offers/907575401287241728) | MobiData BW source `datex2_enbw`, German EBW EVSEs |
+| `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, restricted to German IOY EVSEs |
 | `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Existing national static and real-time feeds |
 
-The German relay must report an active, fresh, error-free CC0 operator source.
-The worker requests recent EVSE changes in pages of 1,000, up to 12 pages and
-15 seconds per provider. An unavailable or incomplete relay falls back to one
-bounded DATEX download. The direct feed can be a single delta. Inspect its actual
-EVSE observations when assessing coverage. A successful download does not imply
-a current status for every point in the register. Registry IDs with duplicates
-anywhere in the projection, stale timestamps and conflicting measurements yield
-unknown. The relay and original operators are credited in the app. See the
-[MobiData BW dataset](https://mobidata-bw.de/dataset/e-ladesaulen) and its
-[Data Licence Germany – Attribution 2.0](https://www.govdata.de/dl-de/by-2-0).
+The worker checks the source identifier, license, real-time import health and
+timestamp in the [MobiData BW source catalogue](https://api.mobidata-bw.de/ocpdb/api/public/v1/sources).
+It also verifies the named contributors EWE, EnBW AG and Eco-Movement. EWE,
+chargecloud and Tesla Germany publish under CC0. EnBW AG and Eco-Movement use
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app credits the
+publishers, identifies EVSE normalization and credits the [MobiData BW redistribution](https://mobidata-bw.de/dataset/e-ladesaulen)
+under [Data Licence Germany – Attribution 2.0](https://www.govdata.de/dl-de/by-2-0).
 
-Apply migration 0021 and the worker/backup grants before rolling out the new
-worker. The German lease rows live in `nextstop.german_live_refresh_control`.
+The worker reads recent OCPI changes in pages of 1,000, up to 12 pages and
+15 seconds per provider. Chargecloud and Tesla also support direct anonymous
+DATEX downloads, which may contain a single delta. For the other three providers
+the public OCPI relay supplies both the source metadata and the observations.
+An active and error-free relay reporting old data or a valid empty change set
+completes its refresh task without publishing or renewing any observations.
+Invalid source metadata, partial pages or an entirely malformed feed fail the
+attempt. Individual EVSE status uses its own observation time. Stale and
+conflicting measurements remain unknown.
+
+An exact register EVSE ID must be unique across the pinned projection. For
+reviewed installations with anonymous EVSEs, the worker can corroborate an
+explicit observation against the complete upstream site inventory. Check the
+entire eligible register group and current site evidence before interpreting an
+aggregate count. The initial four inventories are listed in [ADR 0022](../adr/0022-german-live-and-park-availability.md).
+
+Apply migrations through 0022 and the matching worker/backup grants before rolling
+out the new worker. EWE, EnBW and Eco-Movement lease rows live in
+`nextstop.additional_live_refresh_control`. Chargecloud and Tesla share
+`nextstop.german_live_refresh_control`.
 Swiss leases remain in `nextstop.live_refresh_control` so mixed worker versions
 observe the same Swiss lock. Check the last attempt and success by provider,
 the active snapshot time and record count, and then the known/unknown counts for

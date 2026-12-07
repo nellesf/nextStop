@@ -40,6 +40,7 @@ export type StaticRefreshResult =
     }>;
 
 export type LiveRefreshResult =
+  | Readonly<{ kind: "no_fresh_data" }>
   | Readonly<{ kind: "unchanged"; snapshotId: string }>
   | Readonly<{
       kind: "published";
@@ -162,6 +163,7 @@ export async function refreshLiveProvider(
   if (providerId === "ich_tanke_strom") return refreshSwissLiveAvailability(pool, dependencies);
   const now = dependencies.now ?? (() => new Date());
   const feed = await (dependencies.downloadGermanFeed ?? downloadGermanLiveFeed)(providerId);
+  if (feed.kind === "no_fresh_data") return feed;
   const age = now().getTime() - Date.parse(feed.observedAt);
   if (!Number.isFinite(age) || age < 0 || age > availabilityLimits.maximumAgeSeconds * 1_000) {
     throw new Error("German availability publication is outside the freshness window.");

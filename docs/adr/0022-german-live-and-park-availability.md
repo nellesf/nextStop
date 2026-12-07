@@ -10,6 +10,10 @@ The Bundesnetzagentur register remains Germany's static source. chargecloud and 
 
 German live data joins to an exact normalized EVSE identifier that is unique across the pinned static projection. Operator names, nearby coordinates and connector counts cannot establish a match. Missing records, ambiguous identities, conflicting reports and observations outside the five-minute freshness window contribute to the unknown count. A partial delta provides evidence only for the EVSEs it explicitly describes. Each observation retains its source, source record, observed time and fetch time.
 
+On 2026-12-07 the owner approved three additional public feeds and an aggregate for a reviewed operator's complete site inventory. EWE Go and EnBW supply their own status. Eco-Movement supplies IONITY status. The worker reads these through the MobiData BW OCPI API. Exact EVSE matches work across Germany.
+
+The initial reviewed inventories cover EWE Go and EnBW in Reichertshofen and IONITY at Köschinger Forst Ost and West. Each review pins one upstream operator location, its full EVSE identifier set, the corresponding register installation IDs, and each installation's connector, power and point count. Current upstream inventory and the entire selected register group must still agree. Only fresh observations corroborated at that operator location count in the aggregate. Anonymous register slots retain their original identities. Mixed or incomplete selections, changed inventories and conflicting observations fall back to the available individual evidence. Counting takes place in the existing authenticated availability request and retains its park, campus and selected-operator boundaries.
+
 ## Search and presentation
 
 The optional minimum defaults to off for new and existing profiles and remains independent of minimum power and total EVSE count. It applies to ride drafts on both iPhone and CarPlay. The signed static candidate search still accepts the same criteria from every supported app version. This amends [ADR 0013](0013-informational-availability.md) and the timing of the optional lookup in [ADR 0019](0019-demand-driven-staging-ingestion.md).
@@ -23,4 +27,4 @@ With the optional minimum off, availability remains informational and the app ca
 
 ## Attribution and operations
 
-The operator publications use CC0. The redistributed MobiData BW dataset requires attribution under Data Licence Germany – Attribution 2.0. The app credits the original publishers and relay and explains the normalization. The [charging refresh runbook](../operations/charging-refresh.md) lists the sources, delivery limits, and database checks.
+The chargecloud, Tesla and EWE publications use CC0. EnBW AG and Eco-Movement use CC BY 4.0. The redistributed MobiData BW dataset requires attribution under Data Licence Germany – Attribution 2.0. The app credits the original publishers and relay and explains the normalization. The [charging refresh runbook](../operations/charging-refresh.md) lists the sources, delivery limits, and database checks.

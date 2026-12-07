@@ -152,6 +152,7 @@ TO nextstop_worker;
 GRANT SELECT, INSERT, UPDATE ON TABLE
   nextstop.live_refresh_control,
   nextstop.german_live_refresh_control,
+  nextstop.additional_live_refresh_control,
   nextstop.monthly_ingestion_schedule
 TO nextstop_worker;
 

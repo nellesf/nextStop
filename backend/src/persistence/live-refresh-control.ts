@@ -45,7 +45,9 @@ export async function assertLiveRefreshLease(client: PoolClient, lease: LiveRefr
   if (current.rowCount !== 1) throw new Error("LiveRefreshLeaseLost");
 }
 
-// Older releases continue to fence the Swiss lease in its original, Swiss-only table.
+// Keep old and new workers on the same lease for every previously deployed provider.
 function controlTable(providerId: LiveProviderId): string {
-  return providerId === "ich_tanke_strom" ? "nextstop.live_refresh_control" : "nextstop.german_live_refresh_control";
+  if (providerId === "ich_tanke_strom") return "nextstop.live_refresh_control";
+  if (providerId === "chargecloud" || providerId === "tesla_de") return "nextstop.german_live_refresh_control";
+  return "nextstop.additional_live_refresh_control";
 }

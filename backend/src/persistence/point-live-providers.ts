@@ -17,6 +17,10 @@ export const pointLiveProvidersSQL = `CASE
         AND other.canonical_evse_identity = point.canonical_evse_identity
         AND other.charging_point_id <> point.charging_point_id
     )
-    THEN CASE WHEN point.canonical_evse_identity LIKE 'DETSL%'
-      THEN ARRAY['chargecloud', 'tesla_de'] ELSE ARRAY['chargecloud'] END
+    THEN CASE left(point.canonical_evse_identity, 6)
+      WHEN 'DETSLE' THEN ARRAY['chargecloud', 'tesla_de']
+      WHEN 'DEEWEE' THEN ARRAY['chargecloud', 'ewe_go']
+      WHEN 'DEEBWE' THEN ARRAY['chargecloud', 'enbw']
+      WHEN 'DEIOYE' THEN ARRAY['chargecloud', 'ionity_ecomovement']
+      ELSE ARRAY['chargecloud'] END
   ELSE ARRAY[]::text[] END`;

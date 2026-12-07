@@ -49,8 +49,9 @@ paths:
         larger selections use sequential batches. Maximum body size is 128 KiB.
         Authentication matches candidate search; concurrency is separately bounded
         to two requests, and proxy ingress shares the 60/minute/IP search limit.
-        Cached data is returned immediately. Selected Swiss EVSEs and uniquely
-        identifiable German EVSEs can signal a provider refresh when cached
+        Cached data is returned immediately. Selected Swiss EVSEs, uniquely
+        identified German EVSEs and complete reviewed German operator-site
+        inventories can signal a provider refresh when cached
         data is missing or older than 60 seconds. The acknowledgement
         has a one-second deadline. A shared lease and cooldown coalesce downloads
         across API instances. Before display the app may retry a pending selection

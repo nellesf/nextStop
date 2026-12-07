@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { assertLiveRefreshLease, type LiveRefreshLease } from "./live-refresh-control.js";
 import { availabilityLimits } from "../application/candidate-availability.js";
-import type { NormalizedAvailabilityObservation } from "../domain/live-provider.js";
+import { germanLiveProviderIds, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 
 export interface AvailabilitySnapshotMetadata {
   readonly id: string;
@@ -131,7 +131,7 @@ export class AvailabilitySnapshotWriter {
         await client.query("COMMIT");
         return active.id;
       }
-      if (active !== undefined && (providerId === "chargecloud" || providerId === "tesla_de")) {
+      if (active !== undefined && germanLiveProviderIds.some(id => id === providerId)) {
         if (active.newer) throw new Error("Out-of-order availability publication.");
         await suppressRegressiveStatuses(client, snapshotId, providerId, building.observedAt);
       }

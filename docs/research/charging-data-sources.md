@@ -41,6 +41,8 @@ appears.
 | EU | Country NAPs through AFIR/NAPCORE directory | Heterogeneous static/dynamic metadata/API catalogs | Statutory open access; protocols and operational quality vary | Discovery layer and country-by-country adapters |
 | Germany | Bundesnetzagentur Ladesäulenregister | Authoritative static locations, EVSE/power data; downloadable CSV | Official public register; no useful live availability in the register | Recommended first ingestion; exercises unknown-live behavior |
 | Germany | chargecloud and Tesla Germany via Mobilithek or MobiData BW | Dynamic EVSE status for a subset of register points | Operator data CC0. MobiData BW relay under DL-DE/BY 2.0 with attribution. See [ADR 0022](../adr/0022-german-live-and-park-availability.md). | Implemented for exact EVSE matches |
+| Germany | EWE Go and EnBW via MobiData BW | German EWE and EBW EVSE status | EWE uses CC0, EnBW AG uses CC BY 4.0. Relay under DL-DE/BY 2.0. | Exact EVSE matches and reviewed complete site inventories |
+| Germany | Eco-Movement via MobiData BW | German IONITY EVSE status from an aggregator, restricted to operator identifier IOY | Eco-Movement CC BY 4.0, relay under DL-DE/BY 2.0. | Exact EVSE matches and reviewed complete site inventories |
 | France | data.gouv.fr national IRVE base | Large consolidated static CSV/GeoJSON and APIs | Licence Ouverte / Open Licence | Early authority provider after vertical slice |
 | Netherlands | NDW DOT-NL | AFIR charging data, locations and dynamic status; OCPI/DATEX/GeoJSON access evolves | Official NAP platform managed for the ministry; open-data downloads/API | High-priority live provider |
 | Norway | NOBIL / Enova | Broad Norway/Sweden static and real-time data | Free registered API; CC BY 3.0 NO/NLOD references | High-priority non-EU provider |
@@ -153,6 +155,14 @@ both without credentials. A register match establishes only that a point can be
 identified. Its live status still needs an explicit observation within five
 minutes. The [charging refresh runbook](../operations/charging-refresh.md) records
 the publications, attribution, and delivery limits.
+
+At 11:35 UTC on 2026-12-07 the public EWE relay returned 151 German EVSEs with
+fresh status timestamps. By 11:36 UTC the most recent EWE point update at the
+reviewed Reichertshofen site was already ten minutes old. The source catalogue
+reported the last dynamic import for EnBW at 11:13 UTC on 2026-12-06 and for
+Eco-Movement at 07:23 UTC on 2026-12-07. None qualified as current status for the
+reviewed route stops at that time. The three public OCPI sources require no key.
+Their Mobilithek anonymous DATEX download URLs returned HTTP 403 on this check.
 
 The complete combined shadow import on 2026-08-15 used the current 2026-07-28
 German CSV plus the current Swiss static feed. It produced 133,206 valid
