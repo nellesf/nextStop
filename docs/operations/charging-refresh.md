@@ -38,7 +38,11 @@ The German worker reads the relay's materialized status for a complete baseline,
 then incorporates explicit changes. It obtains a new baseline daily and after
 a change of the active register projection. For IONITY it reads the full
 operator-filtered location list on each refresh. A full reconciliation can withdraw EVSEs
-which disappeared. Chargecloud and Tesla also support direct anonymous DATEX
+which disappeared. The worker fetches bulk pages sequentially and retries the same
+page after HTTP 429 with a delay of at least 10 seconds, then 20 seconds. A longer
+`Retry-After` takes precedence. The relay download has a three-minute deadline.
+See the [MobiData BW bulk access rules](https://mobidata-bw.de/pages/breaking-changes).
+Chargecloud and Tesla also support direct anonymous DATEX
 publications. Preserve the last accepted state on a download or validation
 failure. The source publication, status change, and fetch have distinct clocks.
 Keep their original timestamps when inspecting changes or retrying imports.

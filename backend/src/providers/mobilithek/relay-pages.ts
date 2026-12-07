@@ -1,9 +1,27 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { list, record } from "./observations.js";
 import { readJSON } from "./read-json.js";
 
 const maximumPages = 40;
 const maximumPageBytes = 3 * 1_024 * 1_024;
-const concurrentPages = 2;
+export const relayDownloadTimeoutMs = 180_000;
+
+/** Reuse the same URL after a bulk limit. The enclosing download deadline also bounds these waits. */
+export function withRelayBackoff(fetcher: typeof fetch,
+  wait: (ms: number, signal?: AbortSignal) => Promise<void> = (ms, signal) => sleep(ms, undefined, { signal })): typeof fetch {
+  return async (url, init) => {
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetcher(url, init);
+      if (response.status !== 429 || attempt >= 2) return response;
+      const header = response.headers.get("retry-after")?.trim() ?? "";
+      const requested = /^\d+$/u.test(header) ? Number(header) * 1_000 : Date.parse(header) - Date.now();
+      const pause = Math.max(10_000 * 2 ** attempt, Number.isNaN(requested) ? 0 : requested);
+      if (pause > relayDownloadTimeoutMs) return response;
+      await response.body?.cancel();
+      await wait(pause, init?.signal ?? undefined);
+    }
+  };
+}
 
 /** OCPI publishes next_offset and total_count. Only follow offsets under our own fixed source URL. */
 export async function readRelayPages(url: URL, pageSize: number, fetcher: typeof fetch, signal: AbortSignal,
@@ -37,10 +55,6 @@ export async function readRelayPages(url: URL, pageSize: number, fetcher: typeof
     }
   };
   consumePage(first);
-  for (let offset = pageSize; offset < first.total; offset += concurrentPages * pageSize) {
-    const pages = [load(offset)];
-    if (offset + pageSize < first.total) pages.push(load(offset + pageSize));
-    for (const page of await Promise.all(pages)) consumePage(page);
-  }
+  for (let offset = pageSize; offset < first.total; offset += pageSize) consumePage(await load(offset));
   return first.total;
 }

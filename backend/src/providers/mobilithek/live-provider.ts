@@ -1,6 +1,6 @@
 import type { GermanLiveProviderId } from "../../domain/live-provider.js";
 import { readJSON } from "./read-json.js";
-import { readRelayPages } from "./relay-pages.js";
+import { readRelayPages, relayDownloadTimeoutMs, withRelayBackoff } from "./relay-pages.js";
 import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
 import { reviewedGermanSites, verifyReportedSiteInventories } from "./reviewed-sites.js";
 import { readGermanDatex } from "./datex.js";
@@ -23,7 +23,7 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
   const fetcher = options.fetchImplementation ?? fetch;
   const now = options.now ?? (() => new Date());
   try {
-    return await readRelay(provider, fetcher, now, options.cursor);
+    return await readRelay(provider, withRelayBackoff(fetcher), now, options.cursor);
   } catch (error) {
     if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
     const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${directPublications[provider].publication}/file/noauth`;
@@ -35,7 +35,7 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
 async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date,
   cursor: FeedOptions["cursor"]): Promise<GermanLiveFeed> {
   const started = now();
-  const signal = AbortSignal.timeout(90_000);
+  const signal = AbortSignal.timeout(relayDownloadTimeoutMs);
   const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB);
   const source = relaySourceMetadata(catalogue, provider);
   if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new Error("Operator relay is unavailable.");

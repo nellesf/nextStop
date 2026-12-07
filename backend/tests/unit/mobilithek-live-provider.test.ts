@@ -3,7 +3,7 @@ import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { readGermanDatex } from "../../src/providers/mobilithek/datex.js";
 import { downloadGermanLiveFeed } from "../../src/providers/mobilithek/live-provider.js";
-import { readRelayPages } from "../../src/providers/mobilithek/relay-pages.js";
+import { readRelayPages, withRelayBackoff } from "../../src/providers/mobilithek/relay-pages.js";
 import { germanLiveAttributions } from "../../src/providers/mobilithek/sources.js";
 
 const now = new Date("2026-12-07T06:35:50Z");
@@ -20,6 +20,37 @@ const addedSources = [
   { provider: "enbw", uid: "datex2_enbw", license: "cc-by/4.0", contributor: "EnBW AG", operator: "EBW" },
   { provider: "ionity_ecomovement", uid: "datex2_ecomovement", license: "cc-by/4.0", contributor: "Eco-Movement", operator: "IOY" },
 ] as const;
+
+void test("bulk pages are sequential and a limited page resumes at the same offset after a delay", async () => {
+  const offsets: number[] = [], waits: number[] = [], seen: string[] = [];
+  let busy = false;
+  const fetcher = withRelayBackoff(async input => {
+    assert.equal(busy, false);
+    busy = true;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    busy = false;
+    assert.equal(typeof input, "string");
+    const offset = Number(new URL(input).searchParams.get("offset"));
+    offsets.push(offset);
+    if (offsets.length === 2) return new Response(null, { status: 429, headers: { "retry-after": "42" } });
+    if (offsets.length === 3) return new Response(null, { status: 429 });
+    return json({ items: [{ id: String(offset) }], next_offset: offset < 3 ? offset + 1 : null, total_count: 4 });
+  }, ms => { waits.push(ms); return Promise.resolve(); });
+  await readRelayPages(new URL("https://example.test/evses"), 1, fetcher, new AbortController().signal,
+    () => {}, value => seen.push((value as { id: string }).id));
+  assert.deepEqual(offsets, [0, 1, 1, 1, 2, 3]);
+  assert.deepEqual(waits, [42_000, 20_000]);
+  assert.deepEqual(seen, ["0", "1", "2", "3"]);
+});
+
+void test("an extended relay limit is never retried early and an aborted wait stops the read", async () => {
+  const url = "https://example.test/evses";
+  const longLimit = withRelayBackoff(() => Promise.resolve(new Response(null, { status: 429, headers: { "retry-after": "3600" } })),
+    () => Promise.reject(new Error("a delay beyond the worker deadline must be deferred")));
+  assert.equal((await longLimit(url)).status, 429);
+  const limited = withRelayBackoff(() => Promise.resolve(new Response(null, { status: 429 })));
+  await assert.rejects(limited(url, { signal: AbortSignal.abort() }), { name: "AbortError" });
+});
 
 void test("new operator relays count individual licensed German EVSEs and preserve conflicting or stale status", async () => {
   for (const { provider, uid, license, contributor, operator } of addedSources) {
