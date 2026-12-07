@@ -69,6 +69,8 @@ interface CandidateRow {
   readonly unknown: number;
   readonly availabilityComplete: boolean;
   readonly lastLiveObservationAt: Date | null;
+  readonly hasReportedGermanState: boolean | null;
+  readonly swissObservedAt: Date | null;
   readonly maximumPowerKW: number;
   readonly operators: string[];
   readonly operatorChargingPoints: {
@@ -144,7 +146,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       foodProjectionId,
       availabilitySnapshotIds,
       requestFingerprint,
-      ...(availabilitySnapshotIds.length > 0 ? { availabilityAsOf: queryTime.getTime() } : {}),
+      ...(availabilitySnapshotIds.length > 0 ? { availabilityAsOf: queryTime.getTime(), germanStatusPolicy: "lastReported" } : {}),
       ...(!demandLiveAvailability ? {} : { availabilityExpiresAt: this.now().getTime() + availabilityLimits.contextLifetimeSeconds * 1_000 }),
     };
     const rows = await this.candidates(
@@ -154,6 +156,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       page.cursor,
       foodProjectionId,
       snapshot.availabilityAsOf,
+      snapshot.germanStatusPolicy === "lastReported",
     );
     // A retention batch may start between token validation and the candidate
     // statement. Recheck after reading so a partially removed retired projection
@@ -178,16 +181,19 @@ export class PostGISCandidateSearch implements CandidateSearching {
           })
         : null;
 
+    const context = snapshot.availabilityExpiresAt === undefined ? undefined : {
+      projectionId: projection.id, candidateKind: request.criteria.foodChain == null ? "campus" : "park",
+      minimumPowerKW: request.criteria.minimumPowerKW, expiresAt: snapshot.availabilityExpiresAt,
+    } as const;
     return {
       snapshotToken: this.pagination.encode(snapshot),
-      ...(snapshot.availabilityExpiresAt === undefined || this.availabilityContext === undefined ? {} : { availabilityContext: this.availabilityContext.encode({
-        projectionId: projection.id, candidateKind: request.criteria.foodChain == null ? "campus" : "park",
-        minimumPowerKW: request.criteria.minimumPowerKW,
-        expiresAt: snapshot.availabilityExpiresAt,
-      }) }),
+      ...(context === undefined || this.availabilityContext === undefined ? {} : {
+        availabilityContext: this.availabilityContext.encode(context),
+        reportedAvailabilityContext: this.availabilityContext.encode({ ...context, germanStatusPolicy: "lastReported" }),
+      }),
       nextCursor,
       generatedAt: this.now().toISOString(),
-      candidates: visibleRows.map((row) => mapCandidate(row, availabilitySnapshots)),
+      candidates: visibleRows.map((row) => mapCandidate(row, availabilitySnapshots, snapshot)),
       coverage: mapCoverage(projection, availabilitySnapshots, !demandLiveAvailability),
       attributions: [
         ...(request.criteria.foodChain == null ? [] : [openStreetMapAttribution]),
@@ -237,6 +243,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       expectedLiveProviders(projection),
       new Date(queryTime.getTime() - availabilityLimits.maximumAgeSeconds * 1_000).toISOString(),
       queryTime.toISOString(),
+      true,
     );
   }
 
@@ -277,6 +284,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
     cursor: CursorPayload | undefined,
     foodProjectionId: string | null,
     availabilityAsOf: number | undefined,
+    useReportedGermanStatus: boolean,
   ): Promise<readonly CandidateRow[]> {
     const origin = request.route.coordinates[0];
     if (origin === undefined) {
@@ -300,6 +308,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
         request.criteria.foodChain ?? null,
         availabilityAsOf === undefined ? null : new Date(availabilityAsOf - availabilityLimits.maximumAgeSeconds * 1_000),
         availabilityAsOf === undefined ? null : new Date(availabilityAsOf),
+        useReportedGermanStatus,
       ],
     );
     return result.rows;
@@ -513,14 +522,17 @@ WITH parameters AS (
          END AS availability_state,
          min(observation.observed_at) FILTER (
            WHERE observation.availability_state <> 'unknown'
-         ) AS observed_at
+         ) AS observed_at,
+         bool_or(observation.provider_id <> 'ich_tanke_strom') AS has_german_state,
+         min(observation.observed_at) FILTER (WHERE observation.provider_id = 'ich_tanke_strom') AS swiss_observed_at
   FROM selected_candidates AS candidate
   JOIN eligible_point_memberships AS membership USING (candidate_id)
   JOIN nextstop.availability_observations AS observation
     ON observation.snapshot_id = ANY($11::uuid[])
    AND observation.provider_id = ANY(membership.live_provider_ids)
    AND observation.provider_evse_key = membership.provider_evse_key
-   AND ($14::timestamptz IS NULL OR observation.observed_at BETWEEN $14 AND $15::timestamptz)
+   AND ($14::timestamptz IS NULL OR (observation.observed_at <= $15::timestamptz
+     AND (observation.observed_at >= $14 OR ($16::boolean AND observation.provider_id <> 'ich_tanke_strom'))))
   WHERE cardinality($11::uuid[]) > 0
   GROUP BY candidate.candidate_id, membership.evse_key
 ), live_aggregates AS (
@@ -530,11 +542,13 @@ WITH parameters AS (
          count(*) FILTER (
            WHERE availability_state IN ('occupied', 'out_of_service', 'reserved')
          )::integer AS known_unavailable_count,
-         min(observed_at) FILTER (WHERE availability_state <> 'unknown') AS last_live_observation_at
+         min(observed_at) FILTER (WHERE availability_state <> 'unknown') AS last_live_observation_at,
+         bool_or(has_german_state) FILTER (WHERE availability_state <> 'unknown') AS has_german_state,
+         min(swiss_observed_at) FILTER (WHERE availability_state <> 'unknown') AS swiss_observed_at
   FROM live_point_states
   GROUP BY candidate_id
 ), availability AS (
-  SELECT candidate.*,
+  SELECT candidate.*, live.has_german_state, live.swiss_observed_at,
          CASE WHEN cardinality($11::uuid[]) = 0
            THEN candidate.known_available_count
            ELSE coalesce(live.known_available_count, 0)
@@ -574,6 +588,7 @@ SELECT candidate_id AS id,
        resolved_unknown_count AS unknown,
        resolved_unknown_count = 0 AS "availabilityComplete",
        resolved_last_live_observation_at AS "lastLiveObservationAt",
+       has_german_state AS "hasReportedGermanState", swiss_observed_at AS "swissObservedAt",
        maximum_power_kw AS "maximumPowerKW",
        operators,
        operator_charging_point_counts AS "operatorChargingPoints",
@@ -649,6 +664,7 @@ function fingerprintRequest(request: SearchRequest): string {
 function mapCandidate(
   row: CandidateRow,
   availabilitySnapshots: readonly AvailabilitySnapshotRow[],
+  snapshot: SnapshotPayload,
 ): ChargingParkCandidate {
   const liveObservedByProvider = new Map(
     availabilitySnapshots.map(({ providerId, observedAt }) => [
@@ -656,6 +672,16 @@ function mapCandidate(
       observedAt.toISOString(),
     ]),
   );
+  let validUntil: string | undefined;
+  if (row.hasReportedGermanState && snapshot.germanStatusPolicy === "lastReported" && snapshot.availabilityAsOf !== undefined) {
+    let expiry = snapshot.availabilityAsOf + availabilityLimits.contextLifetimeSeconds * 1_000;
+    if (row.swissObservedAt) {
+      const swissSnapshot = availabilitySnapshots.find(source => source.providerId === "ich_tanke_strom");
+      const swissTime = Math.min(row.swissObservedAt.getTime(), swissSnapshot?.observedAt.getTime() ?? Infinity);
+      expiry = Math.min(expiry, swissTime + availabilityLimits.maximumAgeSeconds * 1_000);
+    }
+    validUntil = new Date(expiry).toISOString();
+  }
   return {
     id: row.id,
     name: row.name,
@@ -677,6 +703,7 @@ function mapCandidate(
       total: row.chargingPoints,
       complete: row.availabilityComplete,
       observedAt: row.lastLiveObservationAt?.toISOString() ?? null,
+      ...(validUntil === undefined ? {} : { validUntil }),
     },
     maximumPowerKW: row.maximumPowerKW,
     operators: row.operators,

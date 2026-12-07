@@ -14,6 +14,7 @@ export interface SourceReference {
   readonly sourceRecordId: string;
   readonly qualityTier: QualityTier;
   readonly sourceUrl?: string;
+  readonly removed?: true;
   readonly verifiedSiteInventory?: string;
   readonly siteInventoryEvidence?: Readonly<{
     sourceUrl: string;

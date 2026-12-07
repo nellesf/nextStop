@@ -1,89 +1,134 @@
 import type { GermanLiveProviderId } from "../../domain/live-provider.js";
 import { readJSON } from "./read-json.js";
+import { readRelayPages } from "./relay-pages.js";
 import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
-import { verifyReportedSiteInventories } from "./reviewed-sites.js";
+import { reviewedGermanSites, verifyReportedSiteInventories } from "./reviewed-sites.js";
 import { readGermanDatex } from "./datex.js";
-import { digest, instant, list, LiveObservations, maximumAgeMs, ocpiStatus, record, requireFresh, type GermanLiveFeed, type NoFreshData } from "./observations.js";
+import { digest, germanEVSEKey, list, LiveObservations, ocpiStatus, record, sourceInstant, type GermanLiveFeed } from "./observations.js";
 export type { GermanLiveProviderId } from "../../domain/live-provider.js";
 export type { GermanLiveFeed } from "./observations.js";
 
-const relayPageSize = 1_000;
-const maximumPages = 12;
 const MiB = 1_024 * 1_024;
+const fullReconciliationIntervalMs = 24 * 60 * 60 * 1_000;
+// The overlap protects changes during an import. A periodic full reconciliation also discovers deletions and backdated updates.
+const cursorOverlapMs = 2 * 60 * 1_000;
 
 interface FeedOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly now?: () => Date;
+  readonly cursor?: { readonly fullFetchedAt: string; readonly lastFetchedAt: string };
 }
 
-/** Read the licensed relay, falling back only where a public operator delivery has been verified. */
-export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed | NoFreshData> {
+export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed> {
   const fetcher = options.fetchImplementation ?? fetch;
   const now = options.now ?? (() => new Date());
-  let feed: GermanLiveFeed | NoFreshData;
   try {
-    feed = await readRelay(provider, fetcher, now);
+    return await readRelay(provider, fetcher, now, options.cursor);
   } catch (error) {
     if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
     const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${directPublications[provider].publication}/file/noauth`;
     const payload = await readJSON(url, fetcher, AbortSignal.timeout(10_000), 24 * MiB);
-    feed = readGermanDatex(provider, payload, now().toISOString());
+    return readGermanDatex(provider, payload, now().toISOString());
   }
-  if (feed.kind === "no_fresh_data") return feed;
-  const observations = await verifyReportedSiteInventories(provider, feed.observations, options);
-  const verified = observations.filter(row => row.sourceReference.verifiedSiteInventory !== undefined);
-  if (verified.length === 0) return feed;
-  const sha256 = digest([feed.sha256, verified.map(row => [row.providerEVSEKey, row.sourceReference.verifiedSiteInventory,
-    row.sourceReference.siteInventoryEvidence?.contentHash])]);
-  return { ...feed, sha256, observations };
 }
 
-async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date): Promise<GermanLiveFeed | NoFreshData> {
+async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date,
+  cursor: FeedOptions["cursor"]): Promise<GermanLiveFeed> {
   const started = now();
-  const signal = AbortSignal.timeout(15_000);
-  const source = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB), provider);
-  if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) {
-    throw new Error("Operator relay is unavailable.");
-  }
-  const sourceTime = instant(source.realtime_data_updated_at);
-  const relayOnly = !Object.hasOwn(directPublications, provider);
-  if (relayOnly && now().getTime() - Date.parse(sourceTime) > maximumAgeMs) return { kind: "no_fresh_data" };
-  requireFresh(sourceTime, now().toISOString());
-  const url = new URL(`${relayBase}/ocpi/3.0/evses`);
+  const signal = AbortSignal.timeout(90_000);
+  const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB);
+  const source = relaySourceMetadata(catalogue, provider);
+  if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new Error("Operator relay is unavailable.");
+  if (source.static_status !== "ACTIVE" || source.static_error_count !== 0) throw new Error("Operator inventory is unavailable.");
+  const staticTime = sourceInstant(source.static_data_updated_at, now().toISOString());
+  const sourceTime = sourceInstant(source.realtime_data_updated_at, now().toISOString());
+  const fullAt = Date.parse(cursor?.fullFetchedAt ?? ""), previous = Date.parse(cursor?.lastFetchedAt ?? "");
+  const incremental = provider !== "ionity_ecomovement" && Date.parse(staticTime) <= fullAt && fullAt <= previous && previous <= +started &&
+    +started - fullAt < fullReconciliationIntervalMs;
+  const locations = provider === "ionity_ecomovement";
+  const url = new URL(`${relayBase}/ocpi/3.0/${locations ? "locations" : "evses"}`);
   url.searchParams.set("source_uid", providers[provider].relay);
-  url.searchParams.set("last_updated_since", new Date(started.getTime() - maximumAgeMs).toISOString());
-  url.searchParams.set("limit", String(relayPageSize));
-  url.searchParams.set("sorted_by", "id");
-  const rows = new LiveObservations(provider, "https://mobidata-bw.de/dataset/e-ladesaulen", now().toISOString());
-  let offset = 0;
-  let hasRecognizedState = false;
-  for (let page = 0; page < maximumPages; page++) {
-    url.searchParams.set("offset", String(offset));
-    const data = record(await readJSON(url.href, fetcher, signal, 3 * MiB));
-    const items = list(data.items);
-    if (items.length > relayPageSize || typeof data.total_count !== "number" || !Number.isSafeInteger(data.total_count) ||
-      data.total_count < offset + items.length) throw new Error("Invalid charging feed pagination.");
+  if (locations) url.searchParams.set("operator_name", "IONITY");
+  if (incremental) url.searchParams.set("last_updated_since", new Date(previous - cursorOverlapMs).toISOString());
+  const rows = new LiveObservations(provider, "https://mobidata-bw.de/dataset/e-ladesaulen", started.toISOString());
+  let receivedBytes = 0;
+  const countBytes = (size: number) => {
+    receivedBytes += size;
+    if (receivedBytes > 32 * MiB) throw new Error("Charging feed exceeds its total byte budget.");
+  };
+  let recognized = false;
+  let unverifiable = false;
+  const addPoint = (value: unknown) => {
+    const point = record(value);
     const fetchedAt = now().toISOString();
-    for (const item of items) {
-      try {
-        const evse = record(item);
-        if (evse.presence !== "PRESENT") throw new Error("EVSE is absent.");
-        const state = ocpiStatus(evse.status);
-        const fresh = rows.add(evse.evse_id, state ?? "unknown", evse.status_last_updated, {
-          uid: evse.uid, evse_id: evse.evse_id, status: evse.status, status_last_updated: evse.status_last_updated,
-        }, fetchedAt);
-        if (state === undefined) rows.quarantineCount++;
-        else if (fresh) hasRecognizedState = true;
-      } catch { rows.quarantineCount++; }
+    try {
+      const removed = point.presence === "REMOVED" || point.status === "REMOVED";
+      if (!(removed || point.presence === "PRESENT" || point.presence === "PLANNED")) throw new Error("Invalid EVSE presence.");
+      const state = removed || point.presence === "PLANNED" ? "unknown" : ocpiStatus(point.status);
+      const observedAt = removed ? point.last_updated ?? point.status_last_updated : point.status_last_updated;
+      const accepted = rows.add(point.evse_id, state ?? "unknown", observedAt, { uid: point.uid, evse_id: point.evse_id,
+        presence: point.presence, status: point.status, status_last_updated: point.status_last_updated, ...(removed ? { removedAt: observedAt } : {}) },
+      fetchedAt, removed);
+      if (state === undefined) rows.quarantineCount++;
+      else if (accepted) recognized = true;
+    } catch {
+      rows.quarantineCount++;
+      // A present, identifiable row with bad status data is unknown. Its real OCPI row timestamp can record this
+      // uncertainty; never substitute a check time as a status change or mistake malformed data for a removal.
+      const key = germanEVSEKey(point.evse_id);
+      if (key && key.startsWith(providers[provider].prefix)) {
+        try { rows.add(point.evse_id, "unknown", point.last_updated, { uid: point.uid, invalidStatus: true, last_updated: point.last_updated }, fetchedAt); }
+        catch { unverifiable = true; }
+      }
     }
-    offset += items.length;
-    if (offset === data.total_count && data.next_offset == null) {
-      if (relayOnly && !hasRecognizedState && rows.quarantineCount) throw new Error("Charging feed contains only quarantined EVSE observations.");
-      if (relayOnly && now().getTime() - Date.parse(sourceTime) > maximumAgeMs) return { kind: "no_fresh_data" };
-      requireFresh(sourceTime, now().toISOString());
-      return rows.result("snapshot", sourceTime, fetchedAt, relayOnly);
+  };
+  const addLocation = (raw: unknown) => {
+    const location = record(raw);
+    if (location.source !== providers[provider].relay || record(location.operator).name !== "IONITY") throw new Error("Unexpected IONITY source.");
+    if (typeof location.country !== "string" || typeof location.publish !== "boolean") throw new Error("Invalid IONITY location.");
+    if (location.country !== "DEU" || !location.publish) return;
+    for (const station of list(location.charging_pool)) for (const point of list(record(station).evses)) addPoint(point);
+  };
+  const pageSize = locations ? 100 : 1_000;
+  const total = await readRelayPages(url, pageSize, fetcher, signal, countBytes, locations ? addLocation : addPoint);
+  if (!incremental && total > pageSize) {
+    const after = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB), provider);
+    if (after.realtime_status !== "ACTIVE" || after.realtime_error_count !== 0 ||
+      sourceInstant(after.realtime_data_updated_at, now().toISOString()) < sourceTime) throw new Error("Operator relay changed health or regressed during reconciliation.");
+    if (after.static_status !== "ACTIVE" || after.static_error_count !== 0 || sourceInstant(after.static_data_updated_at, now().toISOString()) !== staticTime) {
+      throw new Error("Operator inventory changed during full reconciliation.");
     }
-    if (items.length === 0 || data.next_offset !== offset) throw new Error("Incomplete charging feed page.");
   }
-  throw new Error("Charging feed exceeds page limit.");
+  const withdrawals = new Set<string>();
+  if (incremental) {
+    // Recheck the complete reviewed site's EVSE list even when none of its statuses changed in this delta.
+    for (const site of reviewedGermanSites.filter(site => site.providerId === provider)) {
+      const siteUrl = new URL(url);
+      siteUrl.searchParams.delete("last_updated_since");
+      siteUrl.searchParams.set("location_id", site.locationId);
+      try {
+        const points: unknown[] = [];
+        await readRelayPages(siteUrl, 100, fetcher, signal, countBytes, value => {
+          if (points.length >= site.nativeEvseIds.length || !site.nativeEvseIds.some(id => id === record(value).evse_id)) {
+            throw new Error("Reviewed site membership changed.");
+          }
+          points.push(value);
+        });
+        if (new Set(points.map(value => record(value).evse_id)).size !== site.nativeEvseIds.length) throw new Error("Incomplete reviewed site.");
+        points.forEach(addPoint);
+      }
+      catch { withdrawals.add(site.id); }
+    }
+  }
+  if (unverifiable) throw new Error("Charging feed contains an identifiable EVSE without a valid record timestamp.");
+  if (!recognized && rows.quarantineCount > 0) throw new Error("Charging feed contains only quarantined EVSE observations.");
+  const feed = rows.result(incremental ? "delta" : "snapshot", sourceTime, now().toISOString());
+  const observations = await verifyReportedSiteInventories(provider, feed.observations, {
+    fetchImplementation: fetcher, now, catalogue, withdrawals, recheckAll: incremental,
+  });
+  const evidence = observations.filter(row => row.sourceReference.verifiedSiteInventory).map(row => [row.providerEVSEKey,
+    row.sourceReference.verifiedSiteInventory, row.sourceReference.siteInventoryEvidence?.contentHash]);
+  const withdrawnSiteInventoryIds = [...withdrawals].sort();
+  return { ...feed, sha256: digest([feed.sha256, evidence, withdrawnSiteInventoryIds]), observations,
+    relayCursorAt: started.toISOString(), withdrawnSiteInventoryIds };
 }

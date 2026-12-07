@@ -539,6 +539,7 @@ final class HTTPCandidateSearchService: CandidatePageSearching, ChargingAvailabi
 struct CandidateSearchResponseDTO: Decodable, Equatable {
   let snapshotToken: String
   let availabilityContext: String?
+  let reportedAvailabilityContext: String?
   let nextCursor: String?
   let generatedAt: String
   let candidates: [CandidateDTO]
@@ -547,12 +548,14 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
 
   func domainPage() throws -> CandidateSearchPage {
     guard !snapshotToken.isEmpty,
-      availabilityContext.map({ !$0.isEmpty && $0.utf8.count <= 1_024 }) ?? true,
-      parseServerDate(generatedAt) != nil
+      [availabilityContext, reportedAvailabilityContext].compactMap({ $0 }).allSatisfy({
+        !$0.isEmpty && $0.utf8.count <= 1_024
+      }),
+      let generated = parseServerDate(generatedAt)
     else {
       throw CandidateSearchServiceError.invalidResponse
     }
-    let mappedCandidates = try candidates.map { try $0.domainCandidate() }
+    let mappedCandidates = try candidates.map { try $0.domainCandidate(generatedAt: generated) }
     guard
       zip(mappedCandidates, mappedCandidates.dropFirst()).allSatisfy({ pair in
         pair.0.straightLineLowerBound <= pair.1.straightLineLowerBound
@@ -566,7 +569,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
       candidates: mappedCandidates,
       coverage: try coverage.domainCoverage(),
       attributions: try attributions.map { try $0.domainAttribution() },
-      availabilityContext: availabilityContext
+      availabilityContext: reportedAvailabilityContext ?? availabilityContext
     )
   }
 
@@ -587,7 +590,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let dataUpdatedAt: String
     let foodPOI: FoodPOIDTO?
 
-    func domainCandidate() throws -> BackendCandidate {
+    func domainCandidate(generatedAt: Date) throws -> BackendCandidate {
       guard let id = UUID(uuidString: id),
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         distanceFromRouteMeters >= 0,
@@ -616,12 +619,19 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
       } else {
         lastLiveObservationAt = nil
       }
+      let validUntil = availability.validUntil.flatMap(parseServerDate)
+      if availability.validUntil != nil {
+        guard let validUntil, let lastLiveObservationAt, lastLiveObservationAt <= generatedAt,
+          lastLiveObservationAt <= validUntil, validUntil.timeIntervalSince(generatedAt) <= 3_600
+        else { throw CandidateSearchServiceError.invalidResponse }
+      }
       let parkAvailability = try ParkAvailability(
         knownAvailableCount: availability.knownAvailable,
         knownUnavailableCount: availability.knownUnavailable,
         unknownCount: availability.unknown,
         totalCount: availability.total,
-        lastLiveObservationAt: lastLiveObservationAt
+        lastLiveObservationAt: lastLiveObservationAt,
+        validUntil: validUntil
       )
       let sourceReferences = try sources.map { source in
         guard !source.id.isEmpty,
@@ -780,6 +790,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let total: Int
     let complete: Bool
     let observedAt: String?
+    let validUntil: String?
   }
 
   struct SourceDTO: Decodable, Equatable {

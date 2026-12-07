@@ -1,6 +1,6 @@
 import { gunzipSync } from "node:zlib";
 
-export async function readJSON(url: string, fetcher: typeof fetch, signal: AbortSignal, limit: number): Promise<unknown> {
+export async function readJSON(url: string, fetcher: typeof fetch, signal: AbortSignal, limit: number, countBytes?: (size: number) => void): Promise<unknown> {
   const response = await fetcher(url, { signal, redirect: "error", headers: { accept: "application/json, application/octet-stream" } });
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (response.status !== 200 || (response.url !== "" && response.url !== url) ||
@@ -19,5 +19,6 @@ export async function readJSON(url: string, fetcher: typeof fetch, signal: Abort
   const bytes = Buffer.concat(chunks, size);
   // Fetch decodes HTTP gzip. The same publications may also be delivered as gzip files.
   const json = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes, { maxOutputLength: limit }) : bytes;
+  countBytes?.(json.byteLength);
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json)) as unknown;
 }

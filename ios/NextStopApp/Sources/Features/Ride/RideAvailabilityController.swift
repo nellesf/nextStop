@@ -53,12 +53,15 @@ final class RideAvailabilityController: ObservableObject {
     var unavailable = 0
     var unknown = 0
     var observations: [Date] = []
+    var validity: [Date] = []
+    var includesReportedValidity = false
+    let displayTime = now()
     for candidate in result.candidates {
       let count = candidate.park.operatorChargingPoints
         .filter { result.eligibleOperatorNames?.contains($0.name) ?? true }
         .reduce(0) { $0 + $1.chargingPointCount }
       guard let value = values[candidate.id], value.totalCount == count,
-        let expiry = expires[candidate.id], expiry > now()
+        let expiry = expires[candidate.id], expiry > displayTime, value.isCurrent(at: displayTime)
       else {
         unknown += count
         continue
@@ -67,12 +70,17 @@ final class RideAvailabilityController: ObservableObject {
       unavailable += value.knownUnavailableCount
       unknown += value.unknownCount
       if let observed = value.lastLiveObservationAt { observations.append(observed) }
+      if value.unknownCount < value.totalCount {
+        validity.append(expiry)
+        includesReportedValidity = includesReportedValidity || value.validUntil != nil
+      }
     }
     return
       (try? ParkAvailability(
         knownAvailableCount: available, knownUnavailableCount: unavailable,
         unknownCount: unknown, totalCount: result.chargingPointCount,
-        lastLiveObservationAt: observations.max()
+        lastLiveObservationAt: observations.max(),
+        validUntil: includesReportedValidity ? validity.min() : nil
       ))
       ?? (try! ParkAvailability(
         knownAvailableCount: 0, knownUnavailableCount: 0,
@@ -133,8 +141,7 @@ final class RideAvailabilityController: ObservableObject {
           for (id, value) in response.candidates {
             let expiry = min(
               response.contextExpiresAt,
-              value.lastLiveObservationAt?.addingTimeInterval(ParkAvailability.maximumLiveAge)
-                ?? response.generatedAt
+              value.effectiveExpiry ?? response.generatedAt
             )
             if expiry > now() {
               values[id] = value

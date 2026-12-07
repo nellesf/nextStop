@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
-import { Pool } from "pg";
-import { CloudLiveRefresh } from "../../src/jobs/cloud-live-refresh.js";
-import { refreshLiveProvider } from "../../src/jobs/refresh-providers.js";
 import { readGermanDatex } from "../../src/providers/mobilithek/datex.js";
 import { downloadGermanLiveFeed } from "../../src/providers/mobilithek/live-provider.js";
+import { readRelayPages } from "../../src/providers/mobilithek/relay-pages.js";
 import { germanLiveAttributions } from "../../src/providers/mobilithek/sources.js";
 
 const now = new Date("2026-12-07T06:35:50Z");
 const time = (seconds: number) => new Date(+now + seconds * 1_000).toISOString();
 const json = (body: unknown) => Response.json(body);
 const source = { uid: "datex2_chargecloud", realtime_status: "ACTIVE", realtime_error_count: 0,
-  attribution_license: "cc-zero", realtime_data_updated_at: time(-3) };
-const relayRow = (id: string, status = "AVAILABLE", age = -20) => ({ uid: id, evse_id: id, status,
+  attribution_license: "cc-zero", realtime_data_updated_at: time(-3), static_status: "ACTIVE", static_error_count: 0, static_data_updated_at: time(-3600) };
+let relayId = 0;
+const relayRow = (id: string, status = "AVAILABLE", age = -20) => ({ uid: String(++relayId), evse_id: id, status,
   presence: "PRESENT", status_last_updated: time(age), last_updated: time(-1), connectors: [{}, {}] });
 
 const addedSources = [
@@ -34,16 +33,22 @@ void test("new operator relays count individual licensed German EVSEs and preser
       assert.equal(url.host, "api.mobidata-bw.de");
       if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [metadata] }));
       assert.equal(url.searchParams.get("source_uid"), uid);
+      if (provider === "ionity_ecomovement") {
+        assert.equal(url.searchParams.get("operator_name"), "IONITY");
+        return Promise.resolve(json({ items: [{ id: "1", source: uid, operator: { name: "IONITY" }, publish: true,
+          country: "DEU", charging_pool: [{ evses: items }] }], total_count: 1 }));
+      }
+      assert.equal(url.searchParams.has("last_updated_since"), false);
       return Promise.resolve(json({ items, total_count: items.length, next_offset: null }));
     } });
     assert.equal(feed.kind, "snapshot");
     assert.deepEqual(feed.observations.map(row => [row.nativeIdentity, row.state]),
-      [[id(1), "available"], [id(2), "occupied"], [id(3), "unknown"]]);
+      [[id(1), "available"], [id(2), "occupied"], [id(3), "unknown"], [id(4), "available"]]);
     assert.equal(feed.quarantineCount, provider === "ionity_ecomovement" ? 1 : 2);
     for (const row of feed.observations) {
       assert.equal(row.sourceReference.providerId, provider);
       assert.equal(row.sourceReference.qualityTier, provider === "ionity_ecomovement" ? "open_data" : "operator");
-      assert.equal(row.observedAt, time(-20));
+      assert.equal(row.observedAt, row.nativeIdentity === id(4) ? time(-301) : time(-20));
       assert.equal(row.sourceReference.verifiedSiteInventory, undefined);
     }
   }
@@ -54,7 +59,7 @@ void test("new relays reject changed licensing, contributor, duplicates, unhealt
     const meta = { ...source, uid, attribution_license: license, attribution_contributor: contributor };
     for (const items of [[{ ...meta, attribution_license: null }], [{ ...meta, attribution_contributor: null }],
       [meta, meta], [{ ...meta, realtime_error_count: 1 }], [{ ...meta, realtime_data_updated_at: time(1) }],
-      [{ ...meta, realtime_data_updated_at: "invalid" }]]) {
+      [{ ...meta, realtime_data_updated_at: "invalid" }], [{ ...meta, realtime_data_updated_at: "2026-02-31T12:00:00Z" }]]) {
       const calls: string[] = [];
       await assert.rejects(downloadGermanLiveFeed(provider, { now: () => now, fetchImplementation: input => {
         calls.push(new URL(input instanceof Request ? input.url : input).href);
@@ -65,37 +70,34 @@ void test("new relays reject changed licensing, contributor, duplicates, unhealt
   }
 });
 
-void test("licensed quiet relays complete the Cloud Task lease without reading or writing snapshots", async (t) => {
-  const pool = new Pool();
-  t.after(() => pool.end());
-  const query = t.mock.method(pool, "query", () => assert.fail("unexpected snapshot database query"));
-  const connect = t.mock.method(pool, "connect", () => assert.fail("unexpected snapshot database connection"));
-  for (const { provider, uid, license, contributor, operator } of addedSources) {
-    for (const reason of ["old_source", "empty_changes", "old_observation"] as const) {
-      const meta = { ...source, uid, attribution_contributor: contributor, attribution_license: license,
-        realtime_data_updated_at: time(reason === "old_source" ? -301 : -3) };
-      let requests = 0;
-      const fetchImplementation: typeof fetch = input => {
-        requests++;
-        const url = new URL(input instanceof Request ? input.url : input);
-        if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [meta] }));
-        const items = reason === "old_observation" ? [relayRow(["DE", operator, "E1"].join("*"), "AVAILABLE", -301)] : [];
-        return Promise.resolve(json({ items, total_count: items.length, next_offset: null }));
-      };
-      const lease = { providerId: provider, owner: "test" };
-      const result = await new CloudLiveRefresh({ acquire: () => Promise.resolve({ lease, pending: true }),
-        finish: (actual, success) => { assert.deepEqual(actual, lease); assert.equal(success, true); return Promise.resolve(); },
-      }, async () => {
-        const outcome = await refreshLiveProvider(pool, provider, {
-          downloadGermanFeed: id => downloadGermanLiveFeed(id, { now: () => now, fetchImplementation }),
-        });
-        assert.deepEqual(outcome, { kind: "no_fresh_data" });
-      }).run(provider);
-      assert.equal(result, "completed");
-      assert.equal(requests, reason === "old_source" ? 1 : 2);
-    }
+void test("a healthy quiet source returns its full reported state or authoritative empty inventory", async () => {
+  const metadata = { ...source, uid: "datex2_enbw", attribution_contributor: "EnBW AG", attribution_license: "cc-by/4.0",
+    realtime_data_updated_at: time(-86_550) };
+  for (const items of [[], [relayRow("DE*EBW*E1", "AVAILABLE", -10 * 86_400)]]) {
+    const feed = await downloadGermanLiveFeed("enbw", { now: () => now, fetchImplementation: input => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [metadata] }));
+      return Promise.resolve(json({ items, total_count: items.length }));
+    } });
+    assert.equal(feed.kind, "snapshot"); assert.equal(feed.observedAt, time(-86_550));
+    assert.deepEqual(feed.observations.map(row => [row.state, row.observedAt]), items.length ? [["available", time(-10 * 86_400)]] : []);
   }
-  assert.equal(query.mock.callCount(), 0); assert.equal(connect.mock.callCount(), 0);
+});
+
+void test("a proven baseline requests deltas with overlap, preserves removal time, and reconciles the complete source daily", async () => {
+  for (const [full, kind] of [[-60, "delta"], [-87_000, "snapshot"]] as const) {
+    const sourceRow = { ...source, uid: "datex2_tesla" };
+    const row = { ...relayRow("DE*TSL*E1", "AVAILABLE", -86_000), presence: "REMOVED", last_updated: time(-26) };
+    const feed = await downloadGermanLiveFeed("tesla_de", { now: () => now, cursor: { fullFetchedAt: time(full), lastFetchedAt: time(-30) },
+      fetchImplementation: input => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [sourceRow] }));
+        assert.equal(url.searchParams.get("last_updated_since"), kind === "delta" ? time(-150) : null);
+        return Promise.resolve(json({ items: [row], total_count: 1 }));
+      } });
+    assert.equal(feed.kind, kind); assert.equal(feed.relayCursorAt, time(0));
+    assert.deepEqual(feed.observations.map(r => [r.state, r.observedAt, r.sourceReference.removed]), [["unknown", time(-26), true]]);
+  }
 });
 
 void test("malformed, incomplete or quarantine-only reads remain failures for a relay-only provider", async () => {
@@ -135,14 +137,15 @@ void test("direct packets retain EVSE event times, country, operating state and 
   const feed = readGermanDatex("chargecloud", payload, time(0));
   assert.equal(feed.kind, "delta"); assert.equal(feed.quarantineCount, 2);
   assert.deepEqual(feed.observations.map(row => [row.providerEVSEKey, row.state, row.observedAt]),
-    [["DEABCE2", "out_of_service", time(-10)], ["DEMUCECO110674", "occupied", time(-7)]]);
+    [["DEABCE2", "out_of_service", time(-10)], ["DEABCE3", "reserved", time(-301)], ["DEMUCECO110674", "occupied", time(-7)]]);
   assert.equal(feed.observations[0]?.sourceReference.qualityTier, "operator");
   assert.match(feed.observations[0]?.sourceReference.sourceUrl ?? "", /980862594474274816/u);
   assert.throws(() => readGermanDatex("tesla_de", payload, time(0)), /publisher/u);
   const tesla = packet([datexPoint("DE*TSL*E0NSC3C", "available", { operationStatus: { value: "inOperation" }, lastUpdated: time(-8) })], "DE-NAP-TSL");
   assert.equal(readGermanDatex("tesla_de", tesla, time(0)).observations[0]?.state, "available");
-  assert.throws(() => readGermanDatex("tesla_de", packet([datexPoint("DE*ABC*E1", "available")], "DE-NAP-TSL"), time(0)), /no fresh/u);
-  assert.throws(() => readGermanDatex("chargecloud", packet([], undefined, -301), time(0)), /live window/u);
+  assert.throws(() => readGermanDatex("tesla_de", packet([datexPoint("DE*ABC*E1", "available")], "DE-NAP-TSL"), time(0)), /Invalid DATEX/u);
+  assert.equal(readGermanDatex("chargecloud", packet([], undefined, -86500), time(0)).observedAt, time(-86500));
+  assert.throws(() => readGermanDatex("chargecloud", packet([], undefined, 10), time(0)), /future/u);
 });
 
 void test("DATEX facility closures override point status and uncertain conditions never imply free", () => {
@@ -186,37 +189,25 @@ void test("unrecognised relay state replaces an older free report for the same E
   assert.deepEqual(feed.observations.map(row => [row.state, row.observedAt]), [["unknown", time(-10)]]);
 });
 
-void test("relay follows bounded fixed-source pages, rejects stale EVSEs and merges duplicates independent of order", async () => {
-  const pages = [[relayRow("DE*ABC*E1"), relayRow("DE*ABC*E1", "CHARGING"), relayRow("DE*ABC*E2", "RESERVED", -300)],
-    [relayRow("DE*ABC*E1", "OUTOFORDER"), relayRow("DE*ABC*E4", "CHARGING", -301), relayRow("other", "AVAILABLE")]];
-  async function fetchFeed(rows: typeof pages) {
-    const requests: string[] = [];
-    const feed = await downloadGermanLiveFeed("chargecloud", { now: () => now, fetchImplementation: (input, options) => {
-      const url = new URL(input instanceof Request ? input.url : input); requests.push(url.href);
-      assert.equal(options?.redirect, "error"); assert.ok(options?.signal);
-      assert.equal(url.hostname, "api.mobidata-bw.de");
-      if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [source] }));
-      assert.equal(url.searchParams.get("source_uid"), source.uid);
-      assert.equal(url.searchParams.get("last_updated_since"), time(-300));
-      const offset = Number(url.searchParams.get("offset"));
-      assert.ok(offset === 0 || offset === 3);
-      return Promise.resolve(json({ items: rows[offset === 0 ? 0 : 1], total_count: 6, next_offset: offset === 0 ? 3 : null }));
-    } });
-    assert.equal(requests.length, 3); assert.equal(feed.kind, "snapshot"); return feed;
-  }
-  const feed = await fetchFeed(pages);
-  assert.equal(feed.kind, "snapshot"); assert.equal(feed.observedAt, time(-3));
-  assert.deepEqual(feed.observations.map(row => [row.providerEVSEKey, row.state, row.observedAt]),
-    [["DEABCE1", "unknown", time(-20)], ["DEABCE2", "reserved", time(-300)]]);
-  assert.equal(feed.observations[0]?.sourceReference.conflictingObservations?.length, 3);
-  assert.equal(feed.quarantineCount, 3);
-  assert.match(feed.observations[0]?.sourceReference.sourceUrl ?? "", /mobidata-bw/u);
-  const reordered = await fetchFeed(pages.toReversed().map(rows => rows.toReversed()));
-  assert.equal(reordered.sha256, feed.sha256);
+void test("relay follows fixed-source numeric offsets and rejects gaps, duplicate relay IDs and changing totals", async () => {
+  const base = new URL("https://example.test/evses?source_uid=datex2_enbw");
+  const run = async (second: unknown) => {
+    const ids: string[] = [];
+    await readRelayPages(base, 2, input => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      assert.equal(url.origin, base.origin); assert.equal(url.searchParams.get("source_uid"), "datex2_enbw");
+      const first = { items: [{ uid: "1" }, { uid: "2" }], total_count: 3, next_offset: 2, next_path: "https://example.invalid" };
+      return Promise.resolve(json(url.searchParams.get("offset") === "0" ? first : second));
+    }, AbortSignal.timeout(1000), () => {}, row => ids.push((row as { uid: string }).uid));
+    return ids;
+  };
+  assert.deepEqual(await run({ items: [{ uid: "3" }], total_count: 3 }), ["1", "2", "3"]);
+  for (const page of [{ items: [], total_count: 3 }, { items: [{ uid: "2" }], total_count: 3 },
+    { items: [{ uid: "3" }, { uid: "4" }], total_count: 4 }]) await assert.rejects(run(page));
 });
 
 void test("unhealthy relay or incomplete pages fall back to the same operator without publishing partial pages", async () => {
-  for (const reason of ["stale", "unlicensed", "clock", "partial"] as const) {
+  for (const reason of ["offline", "unlicensed", "clock", "partial"] as const) {
     const requests: string[] = [];
     const feed = await downloadGermanLiveFeed("chargecloud", { now: () => now, fetchImplementation: (input) => {
       const url = new URL(input instanceof Request ? input.url : input); requests.push(url.href);
@@ -226,7 +217,7 @@ void test("unhealthy relay or incomplete pages fall back to the same operator wi
           { headers: { "content-type": "application/octet-stream" } }));
       }
       if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [{ ...source,
-        attribution_license: reason === "unlicensed" ? null : "cc-zero", realtime_data_updated_at: time(reason === "stale" ? -301 : reason === "clock" ? 60 : -3) }] }));
+        attribution_license: reason === "unlicensed" ? null : "cc-zero", realtime_error_count: reason === "offline" ? 1 : 0, realtime_data_updated_at: time(reason === "clock" ? 60 : -3) }] }));
       // A server-supplied path must never become an arbitrary follow-up request.
       return Promise.resolve(json({ items: [relayRow("DE*ABC*E1")], total_count: 2, next_offset: 8, next_path: "https://example.test/" }));
     } });
@@ -236,4 +227,17 @@ void test("unhealthy relay or incomplete pages fall back to the same operator wi
   }
   await assert.rejects(downloadGermanLiveFeed("tesla_de", { now: () => now,
     fetchImplementation: () => Promise.resolve(new Response("", { status: 503 })) }), /rejected/u);
+});
+
+void test("partial DATEX snapshots cannot delete omitted EVSEs and withdrawals override closures", () => {
+  const payload = packet([datexPoint("DE*ABC*E1", "removed", { lastUpdated: time(-90), isAvailable: false })]);
+  payload.messageContainer.exchangeInformation.exchangeContext.codedExchangeProtocol.value = "snapshotPush";
+  const feed = readGermanDatex("chargecloud", payload, time(0));
+  assert.equal(feed.kind, "snapshot");
+  assert.deepEqual(feed.observations.map(row => [row.state, row.observedAt, row.sourceReference.removed]), [["unknown", time(-90), true]]);
+  const station = payload.messageContainer.payload[0]!.aegiEnergyInfrastructureStatusPublication.energyInfrastructureSiteStatus[0]!.energyInfrastructureStationStatus[0]!;
+  Object.assign(station, { refillPointStatus: [datexPoint("DE*ABC*E1", "available", { lastUpdated: time(30) })] });
+  assert.throws(() => readGermanDatex("chargecloud", payload, time(0)), /future/u);
+  Object.assign(station, { refillPointStatus: undefined });
+  assert.throws(() => readGermanDatex("chargecloud", payload, time(0)), /list/u);
 });

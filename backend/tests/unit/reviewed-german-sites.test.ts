@@ -77,7 +77,7 @@ void test("incomplete, changed and ambiguous operator inventories never identify
   }
 });
 
-void test("freshness, same-site confirmation and current licensed inventory guard each proof", async () => {
+void test("site proofs preserve old event times and still require an agreeing, current, licensed inventory", async () => {
   const row = pointObservation();
   const upstream = location(ewe);
   upstream.charging_pool[0]!.evses[0]!.status = "AVAILABLE";
@@ -85,7 +85,9 @@ void test("freshness, same-site confirmation and current licensed inventory guar
   const aged = { ...row, observedAt: "2026-12-07T11:54:59.000Z" };
   upstream.charging_pool[0]!.evses[0]!.status = "CHARGING";
   upstream.charging_pool[0]!.evses[0]!.status_last_updated = aged.observedAt;
-  assert.deepEqual(await verifyReportedSiteInventories("ewe_go", [aged], { fetchImplementation: client(ewe, upstream), now }), [aged]);
+  const [unchanged] = await verifyReportedSiteInventories("ewe_go", [aged], { fetchImplementation: client(ewe, upstream), now });
+  assert.equal(unchanged?.sourceReference.verifiedSiteInventory, ewe.id);
+  assert.equal(unchanged?.observedAt, aged.observedAt);
   assert.deepEqual(await verifyReportedSiteInventories("ewe_go", [row], { fetchImplementation: client(ewe, upstream), now }), [row]);
   const [marked] = await verifyReportedSiteInventories("ewe_go", [row], { fetchImplementation: client(ewe, location(ewe)), now });
   assert.ok(marked?.sourceReference.verifiedSiteInventory);
@@ -137,4 +139,34 @@ void test("the published hash changes when the same EVSE report loses its verifi
   assert.equal(incomplete.observations[0]?.state, "occupied");
   assert.equal(incomplete.observations[0]?.sourceReference.contentHash, first.observations[0]?.sourceReference.contentHash);
   assert.notEqual(incomplete.sha256, first.sha256);
+});
+
+void test("a quiet national delta verifies every reviewed site EVSE or withdraws its group", async () => {
+  const inventory = location(ewe);
+  const old = "2026-11-29T04:05:06.000Z";
+  const points = inventory.charging_pool[0]!.evses.map((point, index) => {
+    point.status_last_updated = old;
+    return { ...point, uid: String(index) };
+  });
+  const source = catalog(ewe);
+  Object.assign(source.items[0]!, { realtime_status: "ACTIVE", realtime_error_count: 0, realtime_data_updated_at: reported });
+  const fetcher: typeof fetch = (input, options) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (!url.pathname.endsWith("/evses")) return client(ewe, inventory, source)(input, options);
+    const site = url.searchParams.get("location_id");
+    assert.equal(url.searchParams.has("last_updated_since"), site === null);
+    if (site !== null) assert.equal(site, ewe.locationId);
+    return Promise.resolve(Response.json({ items: site === null ? [] : points, total_count: site === null ? 0 : points.length }));
+  };
+  const options = { fetchImplementation: fetcher, now, cursor: { fullFetchedAt: "2026-12-07T04:00:00Z", lastFetchedAt: "2026-12-07T11:50:00Z" } };
+  const first = await downloadGermanLiveFeed("ewe_go", options);
+  assert.equal(first.kind, "delta");
+  assert.deepEqual(first.withdrawnSiteInventoryIds, []);
+  assert.equal(first.observations.length, 4);
+  assert.ok(first.observations.every(row => row.state === "occupied" && row.observedAt === old && row.sourceReference.verifiedSiteInventory === ewe.id));
+  points.pop();
+  const next = await downloadGermanLiveFeed("ewe_go", options);
+  assert.deepEqual(next.withdrawnSiteInventoryIds, [ewe.id]);
+  assert.equal(next.observations.length, 0);
+  assert.notEqual(first.sha256, next.sha256);
 });

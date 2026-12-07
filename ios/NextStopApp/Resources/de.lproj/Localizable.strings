@@ -123,8 +123,8 @@
 "ride.error.precise_location" = "Für den exakten 5-km-Routenkorridor wird der genaue Standort benötigt. Aktiviere „Genauer Standort“ für nextStop.";
 "ride.error.route_unavailable" = "Apple Maps konnte keine Fahrroute zu diesem Ziel berechnen. Prüfe die Verbindung oder das Fahrziel.";
 "ride.error.title" = "Fahrt konnte nicht vorbereitet werden";
-"ride.result.availability.complete.format" = "%lld Ladepunkte frei";
-"ride.result.availability.partial.format" = "%lld sicher frei, %lld unbekannt";
+"ride.result.availability.complete.format" = "%lld Ladepunkte als frei gemeldet";
+"ride.result.availability.partial.format" = "%lld als frei gemeldet, %lld unbekannt";
 "ride.result.driving_distance_to_stop.format" = "%lld km bis zum Ladestopp";
 "ride.result.matching_charging_points.format" = "%lld passende Ladepunkte";
 "ride.result.navigate" = "In Apple Maps öffnen";
@@ -144,7 +144,7 @@
 "ride.apple_maps.error.title" = "Apple Karten konnte nicht geöffnet werden";
 "ride.apple_maps.error.description" = "Apple Karten ist gerade nicht verfügbar. Versuche es erneut.";
 "ride.coverage.degraded.title" = "Live-Daten teilweise verfügbar";
-"ride.coverage.degraded.description" = "Fehlende oder veraltete Meldungen erscheinen als „unbekannt“. Beim Filter für freie Ladepunkte zählen sie zur Mindestzahl.";
+"ride.coverage.degraded.description" = "In Deutschland gilt der zuletzt vom Anbieter gemeldete Status. Ladepunkte ohne gültige Meldung erscheinen als „unbekannt“ und zählen beim Filter für freie Ladepunkte zur Mindestzahl.";
 "ride.coverage.stale.title" = "Ladedaten nicht aktuell";
 "ride.coverage.stale.description" = "Die letzte vollständige Datenbasis wird angezeigt. Aktualisiere die Suche bei stabiler Verbindung.";
 "ride.search.action" = "Ladeparks suchen";

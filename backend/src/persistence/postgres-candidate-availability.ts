@@ -8,6 +8,7 @@ import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityC
 interface Row {
   readonly id: string; readonly operatorNames: string[]; readonly total: number;
   readonly knownAvailable: number; readonly knownUnavailable: number; readonly observedAt: Date | null;
+  readonly swissObservedAt: Date | null;
   readonly refreshProviders: LiveProviderId[];
 }
 
@@ -20,7 +21,8 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     if (projection.rowCount !== 1) throw new InvalidAvailabilityContextError();
     const result = await this.pool.query<Row>(availabilityQuery, [context.projectionId, context.candidateKind,
       context.minimumPowerKW, JSON.stringify(candidates), new Date(now.getTime() - availabilityLimits.maximumAgeSeconds * 1_000),
-      new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now, reviewedSiteParameter]);
+      new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now, reviewedSiteParameter,
+      context.germanStatusPolicy === "lastReported"]);
     if (result.rows.length !== candidates.length || result.rows.some((row) => {
       const requested = candidates.find(({ id }) => id === row.id);
       return requested === undefined || row.operatorNames.length !== requested.operatorNames.length ||
@@ -34,8 +36,11 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
       const row = result.rows.find(({ id }) => id === selection.id);
       if (row === undefined) throw new InvalidAvailabilityContextError();
       const unknown = row.total - row.knownAvailable - row.knownUnavailable;
+      const validUntil = row.swissObservedAt === null ? context.expiresAt : Math.min(context.expiresAt,
+        row.swissObservedAt.getTime() + availabilityLimits.maximumAgeSeconds * 1_000);
       return { ...selection, availability: { knownAvailable: row.knownAvailable, knownUnavailable: row.knownUnavailable,
         unknown, total: row.total, complete: unknown === 0,
+        ...(context.germanStatusPolicy === "lastReported" && row.observedAt !== null ? { validUntil: new Date(validUntil).toISOString() } : {}),
         ...(row.observedAt === null ? {} : { observedAt: row.observedAt.toISOString() }) } };
     });
     return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort() };
@@ -75,19 +80,26 @@ WITH requested AS (
     CASE WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
       THEN 'unknown' ELSE min(observation.availability_state) END AS state,
     min(observation.observed_at) FILTER (WHERE observation.availability_state <> 'unknown') AS observed_at,
+    min(LEAST(observation.observed_at, snapshot.observed_at)) FILTER (
+      WHERE source.provider_id = 'ich_tanke_strom' AND observation.availability_state <> 'unknown') AS swiss_observed_at,
     array_agg(DISTINCT source.provider_id) FILTER (WHERE source.provider_id IS NOT NULL AND
-      (snapshot.id IS NULL OR snapshot.observed_at < $6)) AS refresh_providers
+      (snapshot.id IS NULL OR (CASE WHEN source.provider_id = 'ich_tanke_strom'
+        THEN snapshot.observed_at ELSE snapshot.fetched_at END) < $6)) AS refresh_providers
   FROM memberships membership
   LEFT JOIN LATERAL unnest(membership.live_provider_ids) AS source(provider_id) ON true
   LEFT JOIN nextstop.availability_snapshots snapshot ON snapshot.provider_id = source.provider_id
-    AND snapshot.status = 'active' AND snapshot.observed_at >= $5 AND snapshot.observed_at <= $7
+    AND snapshot.status = 'active' AND snapshot.observed_at <= $7
+    AND (snapshot.observed_at > $5 OR (NOT $9::boolean AND snapshot.observed_at = $5)
+      OR ($9 AND source.provider_id <> 'ich_tanke_strom'))
   -- The primary key guarantees at most one observation here. Keep this a bounded
   -- lookup even when the planner estimates many more requested EVSEs than exist.
   LEFT JOIN LATERAL (
     SELECT reading.availability_state, reading.observed_at, reading.source_reference
     FROM nextstop.availability_observations reading
     WHERE reading.snapshot_id = snapshot.id AND reading.provider_evse_key = membership.provider_evse_key
-      AND reading.provider_id = source.provider_id AND reading.observed_at BETWEEN $5 AND $7
+      AND reading.provider_id = source.provider_id AND reading.observed_at <= $7
+      AND (reading.observed_at > $5 OR (NOT $9 AND reading.observed_at = $5)
+        OR ($9 AND source.provider_id <> 'ich_tanke_strom'))
     LIMIT 1
   ) observation ON (membership.site_id IS NULL OR (
       observation.source_reference ->> 'verifiedSiteInventory' = membership.site_id
@@ -95,8 +107,9 @@ WITH requested AS (
         SELECT FROM nextstop.availability_snapshots other_snapshot
         JOIN nextstop.availability_observations other ON other.snapshot_id = other_snapshot.id
         WHERE other_snapshot.provider_id = 'chargecloud' AND other_snapshot.status = 'active'
-          AND other_snapshot.observed_at BETWEEN $5 AND $7 AND other.provider_id = other_snapshot.provider_id
-          AND other.provider_evse_key = membership.provider_evse_key AND other.observed_at BETWEEN $5 AND $7
+          AND other_snapshot.observed_at <= $7 AND ($9 OR other_snapshot.observed_at >= $5)
+          AND other.provider_id = other_snapshot.provider_id AND other.provider_evse_key = membership.provider_evse_key
+          AND other.observed_at <= $7 AND ($9 OR other.observed_at >= $5)
           AND other.availability_state <> observation.availability_state)))
   GROUP BY membership.id, membership.evse_key
 ), selected_evses AS (
@@ -107,6 +120,7 @@ SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS 
   count(*) FILTER (WHERE state = 'available')::int AS "knownAvailable",
   count(*) FILTER (WHERE state IN ('occupied','reserved','out_of_service'))::int AS "knownUnavailable",
   min(observed_at) FILTER (WHERE state <> 'unknown') AS "observedAt",
+  min(swiss_observed_at) FILTER (WHERE state <> 'unknown') AS "swissObservedAt",
   ARRAY(SELECT DISTINCT unnest(evse.refresh_providers) FROM selected_evses evse
     WHERE evse.id = selected.id ORDER BY 1) AS "refreshProviders"
 FROM selected_evses selected GROUP BY selected.id`;

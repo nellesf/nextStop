@@ -49,7 +49,7 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
       campusCount: 1, quarantineCount: 0, conflictCount: 0 }, observedAt);
     const repo = new PostgresCandidateAvailability(pool);
     const read = (kind: "park" | "campus" = "park", at = now) => repo.read({
-      candidateKind: kind, projectionId, minimumPowerKW: 150, expiresAt: +now + 3_600_000,
+      candidateKind: kind, projectionId, minimumPowerKW: 150, expiresAt: +at + 3_600_000, germanStatusPolicy: "lastReported",
     }, [{ id: kind === "park" ? park.id : campus.id, operatorNames: [site.operatorName] }], at);
     assert.deepEqual((await read()).refreshProviders, [site.providerId]);
     // The operator identifies one occupied EVSE. We never need to choose which
@@ -63,9 +63,11 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
     for (const kind of ["park", "campus"] as const) {
       const current = await read(kind);
       assert.deepEqual(current.candidates[0]?.availability, { total: 4, knownAvailable: 0, knownUnavailable: 1,
-        unknown: 3, complete: false, observedAt });
+        unknown: 3, complete: false, observedAt, validUntil: new Date(+now + 3_600_000).toISOString() });
     }
-    assert.equal((await read("park", new Date(+now + 301_000))).candidates[0]?.availability.unknown, 4);
+    const daysLater = await read("park", new Date(+now + 4 * 24 * 3600_000));
+    assert.equal(daysLater.candidates[0]?.availability.knownUnavailable, 1);
+    assert.deepEqual(daysLater.refreshProviders, [site.providerId]);
     const first = locations[0]?.chargingPoints[0];
     assert.ok(first);
     await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=50 WHERE projection_id=$1 AND charging_point_id=$2",
@@ -112,7 +114,7 @@ async function verifyAvailabilityPlan(pool: Pool, projection: string, park: stri
     const plan = await client.query<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
       `EXPLAIN (ANALYZE, FORMAT JSON) ${availabilityQuery}`,
       [projection, "park", 11, JSON.stringify([{ id: park, operatorNames: [operator] }]),
-        new Date(+now - 300_000), new Date(+now - 60_000), now, reviewedSiteParameter]);
+        new Date(+now - 300_000), new Date(+now - 60_000), now, reviewedSiteParameter, true]);
     const nodes = planNodes(plan.rows[0]!["QUERY PLAN"][0]!.Plan);
     assert.equal(nodes.find(node => node["Subplan Name"] === "CTE requested")?.["Plan Rows"], 1);
     const readings = nodes.filter(node => node["Relation Name"] === "availability_observations" && node["Actual Loops"] > 0);

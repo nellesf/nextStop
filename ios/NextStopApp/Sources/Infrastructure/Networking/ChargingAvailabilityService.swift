@@ -174,17 +174,21 @@ private struct AvailabilityResponseDTO: Decodable {
           - availability.knownUnavailable
       else { throw ChargingAvailabilityError.invalidResponse }
       let observedAt = availability.observedAt.flatMap(Self.date)
+      let validUntil = availability.validUntil.flatMap(Self.date)
       guard availability.observedAt == nil || observedAt != nil,
         observedAt.map({ $0 <= generated }) ?? true,
+        availability.validUntil == nil || validUntil != nil,
+        validUntil.map({ generated < $0 && $0 <= expires }) ?? true,
         availability.unknown == availability.total
-          || observedAt.map({ generated.timeIntervalSince($0) <= ParkAvailability.maximumLiveAge })
-            == true
+          || observedAt.map({
+            validUntil != nil || generated.timeIntervalSince($0) <= ParkAvailability.maximumLiveAge
+          }) == true
       else { throw ChargingAvailabilityError.invalidResponse }
       values[candidate.id] = try ParkAvailability(
         knownAvailableCount: availability.knownAvailable,
         knownUnavailableCount: availability.knownUnavailable,
         unknownCount: availability.unknown, totalCount: availability.total,
-        lastLiveObservationAt: observedAt
+        lastLiveObservationAt: observedAt, validUntil: validUntil
       )
     }
     return ChargingAvailabilityBatch(

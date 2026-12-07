@@ -152,16 +152,15 @@ normalize to unknown, non-live availability.
 On 2026-12-07, the implemented adapter retrieved current chargecloud observations
 from the MobiData BW relay and a Tesla status delta directly from Mobilithek,
 both without credentials. A register match establishes only that a point can be
-identified. Its live status still needs an explicit observation within five
-minutes. The [charging refresh runbook](../operations/charging-refresh.md) records
+identified. Its status requires a reported state for that EVSE. The German status policy
+uses the last reported value even if the last state change was days ago. The [charging refresh runbook](../operations/charging-refresh.md) records
 the publications, attribution, and delivery limits.
 
 At 11:35 UTC on 2026-12-07 the public EWE relay returned 151 German EVSEs with
 fresh status timestamps. By 11:36 UTC the most recent EWE point update at the
 reviewed Reichertshofen site was already ten minutes old. The source catalogue
 reported the last dynamic import for EnBW at 11:13 UTC on 2026-12-06 and for
-Eco-Movement at 07:23 UTC on 2026-12-07. None qualified as current status for the
-reviewed route stops at that time. The three public OCPI sources require no key.
+Eco-Movement at 07:23 UTC on 2026-12-07. The initial five-minute policy therefore showed these stops as unknown. The three public OCPI sources require no key.
 Their Mobilithek anonymous DATEX download URLs returned HTTP 403 on this check.
 
 The complete combined shadow import on 2026-08-15 used the current 2026-07-28

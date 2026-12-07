@@ -40,6 +40,26 @@ final class CandidateSearchResponseDTOTests: XCTestCase {
     XCTAssertThrowsError(try decodePage(candidates: [invalid]))
   }
 
+  func testInlineReportedStatusUsesItsPinnedDeadline() throws {
+    let inline = candidateJSON(lowerBound: 12_000)
+      .replacingOccurrences(of: #""knownAvailable": 0"#, with: #""knownAvailable": 1"#)
+      .replacingOccurrences(of: #""unknown": 4"#, with: #""unknown": 3"#)
+      .replacingOccurrences(of: #""observedAt": null"#, with: #""observedAt": "2026-08-12T10:00:00Z", "validUntil": "2026-08-15T14:00:00Z""#)
+    let availability = try XCTUnwrap(decodePage(candidates: [inline]).candidates.first?.park.availability)
+    let at = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-08-15T13:45:00Z"))
+    XCTAssertTrue(availability.isCurrent(at: at))
+    XCTAssertFalse(availability.isCurrent(at: at.addingTimeInterval(900)))
+    XCTAssertThrowsError(try decodePage(candidates: [inline.replacingOccurrences(of: "T14:00:00Z", with: "T23:00:00Z")]))
+  }
+
+  func testPrefersReportedContextAndSupportsLegacySearchResponses() throws {
+    let legacy = #""availabilityContext": "legacy","#
+    let reported = #""reportedAvailabilityContext": "reported","#
+    XCTAssertEqual(try decodePage(candidates: [], contexts: legacy + reported).availabilityContext, "reported")
+    XCTAssertEqual(try decodePage(candidates: [], contexts: legacy).availabilityContext, "legacy")
+    XCTAssertThrowsError(try decodePage(candidates: [], contexts: legacy + #""reportedAvailabilityContext": "","#))
+  }
+
   func testRejectsOperatorCountsThatDoNotMatchParkTotal() throws {
     let invalid = candidateJSON(lowerBound: 12_000)
       .replacingOccurrences(of: #""chargingPoints": 4}]"#, with: #""chargingPoints": 3}]"#)
@@ -105,11 +125,12 @@ final class CandidateSearchResponseDTOTests: XCTestCase {
     )
   }
 
-  private func decodePage(candidates: [String]) throws -> CandidateSearchPage {
+  private func decodePage(candidates: [String], contexts: String = "") throws -> CandidateSearchPage {
     let data = Data(
       """
       {
         "snapshotToken": "snapshot-token",
+        \(contexts)
         "nextCursor": null,
         "generatedAt": "2026-08-15T13:33:35.000Z",
         "candidates": [\(candidates.joined(separator: ","))],

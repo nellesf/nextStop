@@ -1,6 +1,6 @@
 import type { GermanLiveProviderId, NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import type { SourceReference } from "../../domain/normalized-charging.js";
-import { digest, instant, list, maximumAgeMs, ocpiStatus, record } from "./observations.js";
+import { digest, instant, list, ocpiStatus, record } from "./observations.js";
 import { readJSON } from "./read-json.js";
 import { providers, relayBase, relaySourceMetadata } from "./sources.js";
 
@@ -105,7 +105,8 @@ function siteReadings(site: ReviewedGermanSite, input: unknown) {
 
 /** Validate fixed public operator inventories only for keys already present in this provider's live feed. */
 export async function verifyReportedSiteInventories(provider: GermanLiveProviderId, observations: readonly NormalizedAvailabilityObservation[],
-  options: { readonly fetchImplementation?: typeof fetch; readonly now?: () => Date } = {}): Promise<readonly NormalizedAvailabilityObservation[]> {
+  options: { readonly fetchImplementation?: typeof fetch; readonly now?: () => Date; readonly catalogue?: unknown;
+    readonly withdrawals?: Set<string>; readonly recheckAll?: boolean } = {}): Promise<readonly NormalizedAvailabilityObservation[]> {
   // Each publication needs its own positive proof, including when a previously marked input is retried.
   const unverified = observations.map(row => {
     if (row.sourceReference.verifiedSiteInventory === undefined && row.sourceReference.siteInventoryEvidence === undefined) return row;
@@ -115,20 +116,23 @@ export async function verifyReportedSiteInventories(provider: GermanLiveProvider
     return { ...row, sourceReference };
   });
   const byKey = new Map(unverified.map(row => [row.providerEVSEKey, row]));
-  const relevantSites = reviewedGermanSites.filter(site => site.providerId === provider && site.evseKeys.some(key => byKey.has(key)));
+  const relevantSites = reviewedGermanSites.filter(site => site.providerId === provider &&
+    (options.recheckAll || site.evseKeys.some(key => byKey.has(key))));
   if (!relevantSites.length) return unverified;
   const now = options.now ?? (() => new Date());
   const fetcher = options.fetchImplementation ?? fetch;
   const signal = AbortSignal.timeout(6_000);
+  const withdrawAll = () => { for (const site of relevantSites) options.withdrawals?.add(site.id); return unverified; };
   let staticImport: string;
   try {
-    const source = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, signal, maximumSiteBytes), provider);
+    const source = relaySourceMetadata(options.catalogue ?? await readJSON(`${relayBase}/v1/sources`, fetcher, signal, maximumSiteBytes), provider);
     staticImport = instant(source.static_data_updated_at);
     const age = now().getTime() - Date.parse(staticImport);
-    if (source.static_status !== "ACTIVE" || source.static_error_count !== 0 || age < 0 || age > maximumStaticImportAgeMs) return unverified;
-  } catch { return unverified; }
+    if (source.static_status !== "ACTIVE" || source.static_error_count !== 0 || age < 0 || age > maximumStaticImportAgeMs) return withdrawAll();
+  } catch { return withdrawAll(); }
   const marked = new Map<NormalizedAvailabilityObservation, NormalizedAvailabilityObservation>();
   await Promise.all(relevantSites.map(async site => {
+    if (options.withdrawals?.has(site.id)) return;
     try {
       const url = `${relayBase}/ocpi/3.0/locations/${site.locationId}`;
       const readings = siteReadings(site, await readJSON(url, fetcher, signal, maximumSiteBytes));
@@ -136,16 +140,22 @@ export async function verifyReportedSiteInventories(provider: GermanLiveProvider
       const evidence: Evidence = { sourceUrl: url, sourceRecordId: site.nativeSiteId, observedAt: staticImport, fetchedAt,
         contentHash: digest([site.id, site.providerId, site.locationId, site.nativeSiteId, site.relayOperator, site.latitude, site.longitude,
           site.relayAddress, site.powerKW, site.nativeEvseIds]) };
+      const confirmed: NormalizedAvailabilityObservation[] = [];
       for (const [key, reading] of readings) {
         const row = byKey.get(key);
-        if (!row || row.sourceReference.providerId !== provider || reading.state === undefined || reading.state !== row.state ||
-          reading.observedAt !== row.observedAt) continue;
-        const age = Date.parse(fetchedAt) - Date.parse(row.observedAt);
-        if (age >= 0 && age <= maximumAgeMs) {
-          marked.set(row, { ...row, sourceReference: { ...row.sourceReference, verifiedSiteInventory: site.id, siteInventoryEvidence: evidence } });
+        if (row && row.sourceReference.providerId === provider && reading.state !== undefined && reading.state === row.state &&
+          reading.observedAt === row.observedAt && Date.parse(row.observedAt) <= Date.parse(fetchedAt) && !row.sourceReference.removed) {
+          confirmed.push(row);
         }
       }
-    } catch { /* An incomplete site only loses its aggregate reading. */ }
+      if (options.recheckAll && confirmed.length !== site.evseKeys.length) {
+        options.withdrawals?.add(site.id);
+        return;
+      }
+      for (const row of confirmed) {
+        marked.set(row, { ...row, sourceReference: { ...row.sourceReference, verifiedSiteInventory: site.id, siteInventoryEvidence: evidence } });
+      }
+    } catch { options.withdrawals?.add(site.id); }
   }));
   return unverified.map(row => marked.get(row) ?? row);
 }

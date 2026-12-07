@@ -48,6 +48,13 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   const fresh = await repository.read(context, selection, now);
   assert.deepEqual(fresh.refreshProviders, []);
   assert.deepEqual(fresh.candidates[0]?.availability, { knownAvailable: 1, knownUnavailable: 1, unknown: 0, total: 2, complete: true, observedAt });
+  const reportedContext = { ...context, germanStatusPolicy: "lastReported" as const };
+  const swissExpiry = new Date(Date.parse(observedAt) + 300_000);
+  const reportedSwiss = await repository.read(reportedContext, selection, now);
+  assert.deepEqual(reportedSwiss.candidates[0]?.availability, { ...fresh.candidates[0]?.availability, validUntil: swissExpiry.toISOString() });
+  const atExpiry = await repository.read(reportedContext, selection, swissExpiry);
+  assert.deepEqual(atExpiry.candidates[0]?.availability, { knownAvailable: 0, knownUnavailable: 0, unknown: 2, total: 2, complete: false });
+  assert.equal((await repository.read(context, selection, swissExpiry)).candidates[0]?.availability.knownUnavailable, 1);
   assert.equal((await repository.read({ ...context, candidateKind: "park" }, [{ id: parkId, operatorNames: ["Visible"] }], now)).candidates[0]?.availability.total, 2);
   const german = await repository.read(context, [{ id: campusId, operatorNames: ["German"] }], now);
   assert.deepEqual(german.refreshProviders, []); assert.equal(german.candidates[0]?.availability.unknown, 1);
@@ -66,6 +73,8 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   assert.equal(found.candidates[0]?.availability.knownAvailable, 0);
   assert.equal(found.coverage.status, "complete");
   assert.deepEqual(codec.decode(found.availabilityContext, now), context);
+  assert.ok(found.reportedAvailabilityContext);
+  assert.deepEqual(codec.decode(found.reportedAvailabilityContext, now), reportedContext);
   let signals = 0;
   const application = new CandidateAvailability(codec, repository, { signal: () => { signals += 1; return Promise.resolve(true); } }, () => now);
   assert.equal((await application.read({ context: found.availabilityContext, candidates: selection })).refreshPending, false);

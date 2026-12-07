@@ -9,6 +9,7 @@ export const availabilityLimits = {
 } as const;
 
 export interface AvailabilityContext {
+  readonly germanStatusPolicy?: "lastReported";
   readonly projectionId: string;
   readonly candidateKind: "park" | "campus";
   readonly minimumPowerKW: MinimumPowerKW;
@@ -61,11 +62,13 @@ export class AvailabilityContextCodec {
           typeof value.projectionId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(value.projectionId) ||
           !("candidateKind" in value) || (value.candidateKind !== "park" && value.candidateKind !== "campus") ||
           !("minimumPowerKW" in value) || !minimumPowerOptions.includes(value.minimumPowerKW as MinimumPowerKW) ||
+          ("germanStatusPolicy" in value && value.germanStatusPolicy !== "lastReported") ||
           !("expiresAt" in value) || typeof value.expiresAt !== "number" || !Number.isSafeInteger(value.expiresAt) ||
           value.expiresAt <= now.getTime() || value.expiresAt > now.getTime() + availabilityLimits.contextLifetimeSeconds * 1_000) {
         throw new InvalidAvailabilityContextError();
       }
       return { projectionId: value.projectionId, candidateKind: value.candidateKind,
+        ...("germanStatusPolicy" in value ? { germanStatusPolicy: "lastReported" as const } : {}),
         minimumPowerKW: value.minimumPowerKW as MinimumPowerKW, expiresAt: value.expiresAt };
     } catch { throw new InvalidAvailabilityContextError(); }
   }

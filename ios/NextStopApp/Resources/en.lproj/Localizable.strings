@@ -123,8 +123,8 @@
 "ride.error.precise_location" = "Precise Location is required for the exact 5 km route corridor. Enable it for nextStop.";
 "ride.error.route_unavailable" = "Apple Maps could not calculate a driving route to this destination. Check the connection or destination.";
 "ride.error.title" = "The ride could not be prepared";
-"ride.result.availability.complete.format" = "%lld charging points available";
-"ride.result.availability.partial.format" = "%lld known available, %lld unknown";
+"ride.result.availability.complete.format" = "%lld charging points reported available";
+"ride.result.availability.partial.format" = "%lld reported available, %lld unknown";
 "ride.result.driving_distance_to_stop.format" = "%lld km to the charging stop";
 "ride.result.matching_charging_points.format" = "%lld matching charging points";
 "ride.result.navigate" = "Open in Apple Maps";
@@ -144,7 +144,7 @@
 "ride.apple_maps.error.title" = "Apple Maps could not be opened";
 "ride.apple_maps.error.description" = "Apple Maps is currently unavailable. Try again.";
 "ride.coverage.degraded.title" = "Live data partially available";
-"ride.coverage.degraded.description" = "Missing or stale reports appear as unknown. They count toward the minimum when the available charging points filter is on.";
+"ride.coverage.degraded.description" = "In Germany, availability reflects the last status reported by the provider. Charging points without a valid report appear as unknown and count toward the minimum when the available charging points filter is on.";
 "ride.coverage.stale.title" = "Charging data is not current";
 "ride.coverage.stale.description" = "The last complete dataset is shown. Refresh the search with a stable connection.";
 "ride.search.action" = "Find charging parks";

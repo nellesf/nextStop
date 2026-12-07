@@ -1,0 +1,130 @@
+import type { PoolClient } from "pg";
+import { pointLiveProvidersSQL } from "./point-live-providers.js";
+import { reviewedGermanSites } from "../providers/mobilithek/reviewed-sites.js";
+
+export const reviewedGermanKeys = reviewedGermanSites.flatMap(site => site.evseKeys);
+
+// Called only with internal SQL identifiers/parameter positions. All user/provider data remains parameterized.
+export function eligibleGermanKey(alias: string, projection: string, reviewed: string): string {
+  return `(${alias}.provider_evse_key = ANY(${reviewed}::text[]) OR EXISTS (
+    SELECT FROM nextstop.normalized_charging_points point
+    JOIN nextstop.normalized_charging_locations location ON location.projection_id = point.projection_id
+      AND location.location_id = point.location_id AND location.active
+    WHERE point.projection_id = ${projection}
+      AND point.canonical_evse_identity = ${alias}.provider_evse_key AND ${alias}.provider_id = ANY(${pointLiveProvidersSQL})))`;
+}
+
+export interface GermanPublication {
+  readonly kind: "snapshot" | "delta";
+  readonly projectionId: string | null;
+  readonly relayCursorAt?: string;
+  readonly withdrawnSiteInventoryIds?: readonly string[];
+}
+
+export interface GermanActiveSnapshot {
+  id: string;
+  sourceHash: string;
+  observedAt: Date;
+  fetchedAt: Date;
+  projectionId: string | null;
+  fullAt: Date | null;
+  cursorAt: Date | null;
+}
+
+export async function activeGermanState(client: PoolClient, provider: string, publication: GermanPublication) {
+  // Lock the pointer for the short publication transaction. Downloads and bulk writes happen beforehand.
+  const current = await client.query<{ id: string }>("SELECT id FROM nextstop.projection_versions WHERE status = 'active' FOR SHARE");
+  if ((current.rows[0]?.id ?? null) !== publication.projectionId) throw new Error("Availability projection changed during refresh.");
+  const { rows } = await client.query<GermanActiveSnapshot>(`SELECT id, source_hash AS "sourceHash", observed_at AS "observedAt",
+    fetched_at AS "fetchedAt", german_projection_id AS "projectionId", german_relay_full_at AS "fullAt",
+    german_relay_cursor_at AS "cursorAt" FROM nextstop.availability_snapshots
+    WHERE provider_id = $1 AND status = 'active' FOR UPDATE`, [provider]);
+  return rows[0];
+}
+
+export function requireMonotonePublication(active: GermanActiveSnapshot | undefined, observedAt: Date, fetchedAt: Date) {
+  if (active && (+active.observedAt > +observedAt || (+active.observedAt === +observedAt && +active.fetchedAt > +fetchedAt))) {
+    throw new Error("Out-of-order availability publication.");
+  }
+}
+
+export function cursorValues(publication: GermanPublication, fetchedAt: Date, active?: GermanActiveSnapshot) {
+  if (!publication.relayCursorAt) return [null, null] as const;
+  const cursor = new Date(publication.relayCursorAt);
+  if (!Number.isFinite(+cursor) || +cursor > +fetchedAt) throw new Error("Invalid relay refresh cursor.");
+  const sameProjection = active && active.projectionId === publication.projectionId;
+  if (sameProjection && active.cursorAt && +cursor < +active.cursorAt) throw new Error("Out-of-order relay refresh cursor.");
+  const fullAt = publication.kind === "snapshot" ? cursor : sameProjection ? active.fullAt : null;
+  return fullAt ? [fullAt, cursor] as const : [null, null] as const;
+}
+
+export async function confirmGermanState(client: PoolClient, active: GermanActiveSnapshot, publication: GermanPublication,
+  hash: string, observedAt: Date, fetchedAt: Date): Promise<void> {
+  const [fullAt, cursorAt] = cursorValues(publication, fetchedAt, active);
+  await client.query(`UPDATE nextstop.availability_snapshots SET fetched_at = greatest(fetched_at,$2), observed_at = $3,
+    source_hash = $4, german_relay_full_at = $5, german_relay_cursor_at = $6 WHERE id = $1 AND status = 'active'`,
+  [active.id, fetchedAt, observedAt, hash, fullAt, cursorAt]);
+}
+
+/** A building version receives only validated eligible EVSEs. A newer event beats a delayed report even after days. */
+export async function mergeGermanState(client: PoolClient, incoming: string, active: GermanActiveSnapshot,
+  publication: GermanPublication, observedAt: Date, fetchedAt: Date, sourceHash: string): Promise<{ added: number; unchanged: boolean }> {
+  await client.query(`UPDATE nextstop.availability_observations incoming SET
+      availability_state = CASE WHEN prior.observed_at > incoming.observed_at THEN prior.availability_state ELSE 'unknown' END,
+      observed_at = prior.observed_at, native_identity = prior.native_identity,
+      source_reference = CASE WHEN prior.observed_at > incoming.observed_at OR
+        (prior.availability_state = 'unknown' AND prior.source_reference ?| ARRAY['conflict','conflictingObservations'])
+        THEN prior.source_reference
+        ELSE incoming.source_reference || jsonb_build_object('conflict', jsonb_build_object('previousState', prior.availability_state,
+          'previousObservedAt', prior.observed_at, 'previousContentHash', prior.source_reference ->> 'contentHash',
+          'reportedState', incoming.availability_state)) END
+    FROM nextstop.availability_observations prior WHERE incoming.snapshot_id = $1 AND prior.snapshot_id = $2
+      AND incoming.provider_evse_key = prior.provider_evse_key AND (prior.observed_at > incoming.observed_at
+        OR (prior.observed_at = incoming.observed_at AND prior.availability_state <> incoming.availability_state))`, [incoming, active.id]);
+  const sameProjection = active.projectionId === publication.projectionId;
+  const withdrawn = publication.withdrawnSiteInventoryIds ?? [];
+  if (sameProjection) {
+    // Replayed overlap, empty deltas and complete polls with identical eligible rows need only advance metadata.
+    const delta = await client.query<{ changed: boolean }>(`SELECT EXISTS (
+      SELECT FROM nextstop.availability_observations i LEFT JOIN nextstop.availability_observations p
+        ON p.snapshot_id = $2 AND p.provider_evse_key = i.provider_evse_key WHERE i.snapshot_id = $1 AND (
+          p.snapshot_id IS NULL OR (i.availability_state,i.observed_at,i.native_identity,
+            (i.source_reference - 'fetchedAt') #- '{siteInventoryEvidence,fetchedAt}')
+            IS DISTINCT FROM (p.availability_state,p.observed_at,p.native_identity,
+            (p.source_reference - 'fetchedAt') #- '{siteInventoryEvidence,fetchedAt}')))
+      OR (cardinality($3::text[]) > 0 AND EXISTS (SELECT FROM nextstop.availability_observations p
+        WHERE p.snapshot_id = $2 AND p.source_reference ->> 'verifiedSiteInventory' = ANY($3)))
+      OR ($4::boolean AND EXISTS (SELECT FROM nextstop.availability_observations p
+        WHERE p.snapshot_id = $2 AND p.observed_at <= $5 AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb
+          AND NOT EXISTS (SELECT FROM nextstop.availability_observations i
+            WHERE i.snapshot_id = $1 AND i.provider_evse_key = p.provider_evse_key))) AS changed`,
+    [incoming, active.id, withdrawn, publication.kind === "snapshot", observedAt]);
+    if (!delta.rows[0]?.changed) return { added: 0, unchanged: true };
+  }
+
+  // On registry changes, retain only keys that also identify an eligible point in the new projection.
+  const appended = await client.query(`INSERT INTO nextstop.availability_observations
+    (snapshot_id,provider_id,provider_evse_key,native_identity,availability_state,observed_at,source_reference)
+    SELECT $1,p.provider_id,p.provider_evse_key,p.native_identity,
+      CASE WHEN absent THEN 'unknown' ELSE p.availability_state END,
+      CASE WHEN absent THEN $4::timestamptz ELSE p.observed_at END,
+      CASE WHEN absent THEN jsonb_build_object('providerId',p.provider_id,'sourceRecordId',p.native_identity,
+        'qualityTier',p.source_reference -> 'qualityTier','observedAt',$4::timestamptz,'fetchedAt',$5::timestamptz,
+        'contentHash',$6::text,'removed',true,'removal','absent_from_complete_inventory',
+        'previousContentHash',p.source_reference -> 'contentHash') ELSE p.source_reference END
+    FROM nextstop.availability_observations p CROSS JOIN LATERAL (SELECT $3::boolean AND p.observed_at <= $4
+      AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb AS absent) removal
+    WHERE p.snapshot_id = $2 AND ($7::boolean OR ${eligibleGermanKey("p", "$8", "$9")})
+      AND NOT EXISTS (SELECT FROM nextstop.availability_observations i
+      WHERE i.snapshot_id = $1 AND i.provider_evse_key = p.provider_evse_key)`,
+  [incoming, active.id, publication.kind === "snapshot", observedAt, fetchedAt, sourceHash,
+    sameProjection, publication.projectionId, reviewedGermanKeys]);
+  return { added: appended.rowCount ?? 0, unchanged: false };
+}
+
+export async function withdrawGermanInventories(client: PoolClient, incoming: string, withdrawn: readonly string[]): Promise<void> {
+  if (!withdrawn.length) return;
+  await client.query(`UPDATE nextstop.availability_observations SET source_reference =
+      source_reference - 'verifiedSiteInventory' - 'siteInventoryEvidence'
+      WHERE snapshot_id = $1 AND source_reference ->> 'verifiedSiteInventory' = ANY($2::text[])`, [incoming, withdrawn]);
+}

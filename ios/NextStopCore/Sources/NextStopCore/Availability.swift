@@ -45,6 +45,18 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
   public let unknownCount: Int
   public let totalCount: Int
   public let lastLiveObservationAt: Date?
+  /// The server may confirm an unchanged state until a deadline within the search context.
+  /// Legacy responses expire five minutes after the original observation.
+  public let validUntil: Date?
+
+  public var effectiveExpiry: Date? {
+    lastLiveObservationAt.map { validUntil ?? $0.addingTimeInterval(Self.maximumLiveAge) }
+  }
+
+  public func isCurrent(at date: Date) -> Bool {
+    guard let lastLiveObservationAt, let effectiveExpiry else { return false }
+    return lastLiveObservationAt <= date && date < effectiveExpiry
+  }
 
   public var isComplete: Bool {
     unknownCount == 0
@@ -55,7 +67,8 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
     knownUnavailableCount: Int,
     unknownCount: Int,
     totalCount: Int,
-    lastLiveObservationAt: Date? = nil
+    lastLiveObservationAt: Date? = nil,
+    validUntil: Date? = nil
   ) throws {
     guard knownAvailableCount >= 0,
       knownUnavailableCount >= 0,
@@ -78,5 +91,6 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
     self.unknownCount = unknownCount
     self.totalCount = totalCount
     self.lastLiveObservationAt = lastLiveObservationAt
+    self.validUntil = validUntil
   }
 }

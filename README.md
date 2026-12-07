@@ -43,8 +43,8 @@ recent-destination list are shared by the iPhone and CarPlay surfaces. A localiz
 App Intent lets Siri resolve a spoken destination through MapKit and open the same
 ride preparation. The strict
 TypeScript/Fastify backend now discovers and imports the current official
-Bundesnetzagentur register automatically, matches fresh chargecloud, Tesla, EWE Go,
-EnBW and IONITY (Eco-Movement) reports to unique German EVSEs, and can count
+Bundesnetzagentur register automatically, matches the last status reported by chargecloud,
+Tesla, EWE Go, EnBW and IONITY (Eco-Movement) to unique German EVSEs, and can count
 the complete operator inventory at four reviewed German sites. It joins the official Swiss
 `ich-tanke-strom` static and live feeds by EVSE identity, builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned
@@ -86,10 +86,10 @@ it can receive reports.
   restaurant grouping with food. Before final results, only operators confirmed by
   the existing Apple charger matcher remain visible and count toward the EVSE
   minimum, which is rechecked per campus or independently per fine park.
-- The optional minimum of free charging points counts confirmed free and unknown
-  EVSEs across the confirmed operators of each campus or individual food-matched
+- The optional minimum of free charging points counts EVSEs reported free and EVSEs of unknown status
+  across the confirmed operators of each campus or individual food-matched
   park. Fully occupied, reserved or out-of-service points cannot satisfy it.
-  Results distinguish confirmed free from unknown. The default is off. See
+  Results distinguish points reported free from points of unknown status. The default is off. See
   [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
 - A selected food chain must be within 500 m geodesic distance of the
   power-filtered fine-park navigation coordinate.

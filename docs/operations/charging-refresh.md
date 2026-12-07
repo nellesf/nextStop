@@ -13,8 +13,9 @@ an eligible provider can trigger one shared refresh. The service sends only the
 provider identifier to the private handler. Each feed has its own cooldown of
 60 seconds and a fenced ten-minute database lease. The API can return the cached
 counts and a pending flag while a worker is downloading. An upstream failure
-retains the last accepted snapshot. Individual observations expire after five
-minutes, including during an outage.
+retains the last accepted snapshot. German status-change timestamps do not expire.
+The German refresh interval uses the last successful check. Swiss observations
+expire after five minutes, including during an outage.
 
 | Worker provider ID | Operator publication | Delivery |
 | --- | --- | --- |
@@ -33,15 +34,14 @@ chargecloud and Tesla Germany publish under CC0. EnBW AG and Eco-Movement use
 publishers, identifies EVSE normalization and credits the [MobiData BW redistribution](https://mobidata-bw.de/dataset/e-ladesaulen)
 under [Data Licence Germany – Attribution 2.0](https://www.govdata.de/dl-de/by-2-0).
 
-The worker reads recent OCPI changes in pages of 1,000, up to 12 pages and
-15 seconds per provider. Chargecloud and Tesla also support direct anonymous
-DATEX downloads, which may contain a single delta. For the other three providers
-the public OCPI relay supplies both the source metadata and the observations.
-An active and error-free relay reporting old data or a valid empty change set
-completes its refresh task without publishing or renewing any observations.
-Invalid source metadata, partial pages or an entirely malformed feed fail the
-attempt. Individual EVSE status uses its own observation time. Stale and
-conflicting measurements remain unknown.
+The German worker reads the relay's materialized status for a complete baseline,
+then incorporates explicit changes. It obtains a new baseline daily and after
+a change of the active register projection. For IONITY it reads the full
+operator-filtered location list on each refresh. A full reconciliation can withdraw EVSEs
+which disappeared. Chargecloud and Tesla also support direct anonymous DATEX
+publications. Preserve the last accepted state on a download or validation
+failure. The source publication, status change, and fetch have distinct clocks.
+Keep their original timestamps when inspecting changes or retrying imports.
 
 An exact register EVSE ID must be unique across the pinned projection. For
 reviewed installations with anonymous EVSEs, the worker can corroborate an
@@ -49,8 +49,9 @@ explicit observation against the complete upstream site inventory. Check the
 entire eligible register group and current site evidence before interpreting an
 aggregate count. The initial four inventories are listed in [ADR 0022](../adr/0022-german-live-and-park-availability.md).
 
-Apply migrations through 0022 and the matching worker/backup grants before rolling
-out the new worker. EWE, EnBW and Eco-Movement lease rows live in
+Apply migrations through 0023 and the matching worker/backup grants before rolling
+out the new worker. The active German snapshot records its register projection,
+last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in
 `nextstop.additional_live_refresh_control`. Chargecloud and Tesla share
 `nextstop.german_live_refresh_control`.
 Swiss leases remain in `nextstop.live_refresh_control` so mixed worker versions

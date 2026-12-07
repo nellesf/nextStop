@@ -152,6 +152,12 @@ class RestrictedBootstrapTests(unittest.TestCase):
 
     def test_all_runtime_isolation_and_worker_session_features(self):
         self.script("nextstop_app", "database-verify.sql")
+        # 0023 extends an existing, role-protected table. Only the worker advances its cursors.
+        cursor_update = "UPDATE nextstop.availability_snapshots SET german_relay_cursor_at=now() WHERE false"
+        self.sql("nextstop_worker", cursor_update)
+        for reader in ("nextstop_api", "nextstop_backup"):
+            self.sql(reader, "SELECT german_projection_id, german_relay_full_at, german_relay_cursor_at FROM nextstop.availability_snapshots LIMIT 0")
+            self.assertNotEqual(self.sql(reader, cursor_update, check=False).returncode, 0)
         for role, allowed, denied in [
             ("nextstop_api", "projection_versions", "provider_records"),
             ("nextstop_auth", "app_attest_keys", "user_error_reports"),

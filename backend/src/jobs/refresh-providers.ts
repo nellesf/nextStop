@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import type { Pool } from "pg";
 import { liveProviderIds, type LiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
-import { availabilityLimits } from "../application/candidate-availability.js";
 import { downloadGermanLiveFeed } from "../providers/mobilithek/live-provider.js";
 
 import {
@@ -40,7 +39,6 @@ export type StaticRefreshResult =
     }>;
 
 export type LiveRefreshResult =
-  | Readonly<{ kind: "no_fresh_data" }>
   | Readonly<{ kind: "unchanged"; snapshotId: string }>
   | Readonly<{
       kind: "published";
@@ -162,18 +160,22 @@ export async function refreshLiveProvider(
 ): Promise<LiveRefreshResult> {
   if (providerId === "ich_tanke_strom") return refreshSwissLiveAvailability(pool, dependencies);
   const now = dependencies.now ?? (() => new Date());
-  const feed = await (dependencies.downloadGermanFeed ?? downloadGermanLiveFeed)(providerId);
-  if (feed.kind === "no_fresh_data") return feed;
-  const age = now().getTime() - Date.parse(feed.observedAt);
-  if (!Number.isFinite(age) || age < 0 || age > availabilityLimits.maximumAgeSeconds * 1_000) {
-    throw new Error("German availability publication is outside the freshness window.");
-  }
   const writer = new AvailabilitySnapshotWriter(pool);
-  const active = await writer.activeSnapshotIdForHash(providerId, feed.sha256);
+  const scope = await writer.germanRefreshScope(providerId);
+  const feed = await (dependencies.downloadGermanFeed ?? downloadGermanLiveFeed)(providerId, {
+    now, ...(scope.cursor ? { cursor: scope.cursor } : {}),
+  });
+  const current = now().getTime();
+  if (![feed.observedAt, feed.fetchedAt].every(time => Number.isFinite(Date.parse(time)) && Date.parse(time) <= current)) {
+    throw new Error("German availability has an invalid or future timestamp.");
+  }
+  const publication = { kind: feed.kind, projectionId: scope.projectionId,
+    ...(feed.relayCursorAt ? { relayCursorAt: feed.relayCursorAt } : {}),
+    ...(feed.withdrawnSiteInventoryIds ? { withdrawnSiteInventoryIds: feed.withdrawnSiteInventoryIds } : {}) };
+  const active = await writer.confirmGermanSourceHash(providerId, feed.sha256, feed.observedAt, feed.fetchedAt,
+    publication, dependencies.liveRefreshLease);
   if (active !== undefined) return { kind: "unchanged", snapshotId: active };
-  // The anonymous fallback may contain only one delta. Only observations actually
-  // present in this fetch can be published; absent EVSEs become unknown on read.
-  return publishLiveObservations(writer, providerId, feed, feed.observations, feed.quarantineCount, now, dependencies);
+  return publishLiveObservations(writer, providerId, feed, feed.observations, feed.quarantineCount, now, dependencies, publication);
 }
 
 async function publishLiveObservations(
@@ -181,6 +183,7 @@ async function publishLiveObservations(
   feed: { readonly sha256: string; readonly observedAt: string; readonly fetchedAt: string },
   observations: readonly NormalizedAvailabilityObservation[], quarantineCount: number,
   now: () => Date, dependencies: ProviderRefreshDependencies,
+  germanPublication?: Parameters<AvailabilitySnapshotWriter["publish"]>[5],
 ): Promise<LiveRefreshResult> {
   const snapshotId = randomUUID();
   await writer.create({
@@ -191,18 +194,21 @@ async function publishLiveObservations(
     fetchedAt: feed.fetchedAt,
   });
   try {
+    let recordCount = 0;
     for (let offset = 0; offset < observations.length; offset += writeBatchSize) {
-      await writer.write(
+      recordCount += await writer.write(
         snapshotId,
         observations.slice(offset, offset + writeBatchSize),
+        germanPublication,
       );
     }
     const publishedId = await writer.publish(
       snapshotId,
-      observations.length,
+      recordCount,
       quarantineCount,
       now().toISOString(),
       dependencies.liveRefreshLease,
+      germanPublication,
     );
     if (publishedId !== snapshotId) return { kind: "unchanged", snapshotId: publishedId };
     if (dependencies.inlineLiveRetention !== false) {
@@ -216,7 +222,7 @@ async function publishLiveObservations(
     return {
       kind: "published",
       snapshotId,
-      recordCount: observations.length,
+      recordCount,
       quarantineCount,
     };
   } catch (error) {

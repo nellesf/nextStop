@@ -12,7 +12,7 @@ import stat
 import subprocess
 
 PROJECT = "nextstop-tech-testing"
-SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22)
+SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22, 23)
 BASE_TABLES = frozenset({
     "availability_observations", "availability_snapshots", "charging_campus_park_memberships",
     "charging_campus_power_projection", "charging_campus_projection", "charging_park_food_poi_matches",

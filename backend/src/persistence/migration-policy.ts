@@ -31,6 +31,7 @@ export const migrationManifest: readonly MigrationManifestEntry[] = [
   { name: "0020_park_food_matches_parent_lookup.sql", sha256: "e6cb2fb535555b12c27089c853d4c8ab1691e1b7b38da86dba9b12ddaa6be208", compatibility: "expand" },
   { name: "0021_german_live_refresh_control.sql", sha256: "2821089b1e2695978d0e2643d3de7f341f01f7a63a2320a994734fc553d9deb7", compatibility: "expand" },
   { name: "0022_additional_live_refresh_control.sql", sha256: "5c2ccaf77a059cda5cc4f8ee141460bb5ac2f9ce8fb4ad567675501861d50a12", compatibility: "expand" },
+  { name: "0023_german_availability_cursor.sql", sha256: "daea447079fde76dbef30a0be62340f86ffe1204798129614ebccf112c67f487", compatibility: "expand" },
 ];
 
 export interface MigrationSource {

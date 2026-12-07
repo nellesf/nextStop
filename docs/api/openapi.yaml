@@ -38,7 +38,7 @@ paths:
       operationId: refreshDisplayedCandidateAvailability
       summary: Read park availability for a selected set of confirmed operators
       description: |
-        Enabled by the demand-driven runtime and advertised by availabilityContext in search.
+        Enabled by the demand-driven runtime. Prefer reportedAvailabilityContext from search when available.
         The client can request status during its optional park eligibility check or after results are displayed.
         Send only selected campus/fine-park IDs and their exact confirmed operator
         names; do not send original Apple lookup evidence or route geometry.
@@ -58,7 +58,10 @@ paths:
         once if the unknown points can change its eligibility. It reuses current
         results for the same selection. For the display overlay it uses at most an
         initial display request plus three display refresh attempts at least 10 seconds apart.
-        Values older than observedAt plus 300 seconds become unknown. Availability
+        With reportedAvailabilityContext, German status remains current until updated or removed.
+        Swiss status expires after 300 seconds. A known result has an explicit validUntil
+        bounded by the signed context and any Swiss observations. The original availabilityContext
+        retains the five-minute contract for older clients. Availability
         failure leaves displayed charging results intact. Responses are not cached
         by HTTP intermediaries; selected IDs and operators are not persisted as jobs.
       security:
@@ -748,7 +751,11 @@ components:
         availabilityContext:
           type: string
           maxLength: 1024
-          description: Optional opaque one-hour capability for separate availability requests; identical across all pages.
+          description: Opaque one-hour context for clients using five-minute availability expiry.
+        reportedAvailabilityContext:
+          type: string
+          maxLength: 1024
+          description: Optional opaque context for last-reported German availability and explicit per-result validity; identical across pages.
         nextCursor:
           type: [string, 'null']
         generatedAt:
@@ -1004,6 +1011,10 @@ components:
         total: { type: integer, minimum: 1 }
         complete: { type: boolean }
         observedAt: { type: [string, 'null'], format: date-time }
+        validUntil:
+          type: string
+          format: date-time
+          description: Latest time this result can be used in the current search. A German status-change timestamp may be days earlier.
     SourceSummary:
       type: object
       additionalProperties: false

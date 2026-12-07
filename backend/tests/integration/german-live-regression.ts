@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { PostGISCandidateSearch } from "../../src/application/postgis-candidate-search.js";
+import { AvailabilityContextCodec } from "../../src/application/candidate-availability.js";
 import { SignedPaginationCodec } from "../../src/application/signed-pagination.js";
 import { buildChargingCampusProjection, buildChargingParkProjection } from "../../src/domain/charging-park-projection.js";
 import type { NormalizedLocationObservation } from "../../src/domain/normalized-charging.js";
@@ -36,7 +37,8 @@ export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedL
   const campus = campuses.find(entry => entry.chargingPointCount === 6); assert.ok(campus);
   const park = parks.find(entry => entry.chargingPointCount === 6); assert.ok(park);
   const repo = new PostgresCandidateAvailability(pool);
-  const read = (kind: "park" | "campus" = "campus", at = now) => repo.read({ projectionId, candidateKind: kind, minimumPowerKW: 150,
+  const read = (kind: "park" | "campus" = "campus", at = now, lastReported = true) => repo.read({ projectionId, candidateKind: kind, minimumPowerKW: 150,
+    ...(lastReported ? { germanStatusPolicy: "lastReported" as const } : {}),
     expiresAt: +now + 3_600_000 }, [{ id: kind === "campus" ? campus.id : park.id, operatorNames: ["Example"] }], at);
   const request = { requestId: randomUUID(), route: { type: "LineString" as const, coordinates: [[10, 52], [10.2, 52]] as const },
     criteria: { distanceRangeMeters: { minimum: 15_000, maximum: 50_000 } as const, minimumChargingPoints: 2 as const, minimumPowerKW: 150 as const } };
@@ -65,41 +67,55 @@ export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedL
     assert.equal((await control.acquire("chargecloud")).retryable, true);
     assert.equal((await control.acquire("tesla_de")).retryable, false);
     // Duplicate E3 also exists in another park, below the requested power threshold.
-    const first = [[1, "available", -14], [2, "available", -14], [3, "available", -301], [4, "available", 1], [5, "occupied", -14]] as const;
+    const oldChange = -4 * 24 * 60 * 60;
+    const first = [[1, "available", -14], [2, "available", -14], [3, "available", oldChange], [5, "occupied", -14]] as const;
     const published = await refresh("chargecloud", -13, first);
     assert.equal(published.kind, "published");
     assert.deepEqual(await refresh("chargecloud", -13, first), { kind: "unchanged", snapshotId: published.snapshotId });
     await refresh("tesla_de", -12, [[0, "available", -15]]);
     for (const kind of ["park", "campus"] as const) {
       const result = await read(kind); assert.deepEqual(result.refreshProviders, ["enbw", "ewe_go", "ionity_ecomovement"]);
-      assert.deepEqual(result.candidates[0]?.availability, { knownAvailable: 2, knownUnavailable: 1, total: 6, unknown: 3,
-        complete: false, observedAt: time(-15) });
+      assert.deepEqual(result.candidates[0]?.availability, { knownAvailable: 3, knownUnavailable: 1, total: 6, unknown: 2,
+        complete: false, observedAt: time(oldChange), validUntil: time(3600) });
     }
-    const result = await search.search(request);
-    assert.equal(result.candidates.length, 1); assert.equal(result.candidates[0]?.availability.knownAvailable, 2);
-    assert.equal(result.candidates[0]?.availability.observedAt, time(-15));
-    assert.equal(result.candidates[0]?.availability.knownUnavailable, 1); assert.equal(result.candidates[0]?.availability.unknown, 3);
+    const oldClient = await read("park", now, false);
+    assert.deepEqual(oldClient.candidates[0]?.availability, { knownAvailable: 2, knownUnavailable: 1, total: 6, unknown: 3,
+      complete: false, observedAt: time(-15) });
+    const inline = await search.search(request);
+    assert.equal(inline.candidates.length, 1);
+    assert.equal(inline.candidates[0]?.availability.knownAvailable, 3);
+    assert.equal(inline.candidates[0]?.availability.observedAt, time(oldChange));
+    assert.equal(inline.candidates[0]?.availability.validUntil, time(3600));
+    const codec = new AvailabilityContextCodec("integration-key-for-german-live-status-only");
+    const demand = new PostGISCandidateSearch(pool, new SignedPaginationCodec("integration-key-for-german-live-status-only"), () => now, codec);
+    const page = await demand.search(request);
+    assert.ok(page.reportedAvailabilityContext && page.availabilityContext);
+    assert.equal(codec.decode(page.reportedAvailabilityContext, now).germanStatusPolicy, "lastReported");
+    assert.equal(codec.decode(page.availabilityContext, now).germanStatusPolicy, undefined);
+
+    // The operator and chargecloud disagree on the Tesla point. Omitted delta keys keep their state.
     await refresh("chargecloud", -9, [[0, "occupied", -10], [1, "available", -18]]);
-    const conflicting = await read(); assert.equal(conflicting.candidates[0]?.availability.unknown, 6);
-    assert.equal((await search.search(request)).candidates[0]?.availability.unknown, 6);
+    const conflicted = (await read()).candidates[0]?.availability;
+    assert.deepEqual(conflicted, { knownAvailable: 2, knownUnavailable: 1, total: 6, unknown: 3,
+      complete: false, observedAt: time(oldChange), validUntil: time(3600) });
+    assert.equal((await search.search(request)).candidates[0]?.availability.unknown, 3);
     await assert.rejects(refresh("chargecloud", -11, [[1, "available", -12]]), /Out-of-order/u);
-    await assert.rejects(refresh("chargecloud", -301, [[1, "available", -301]]), /freshness/u);
-    // E6 was occupied at -14 and absent from the intervening packet. A delayed free event cannot restore it.
+    // Last report for E6 was occupied at -14. A delayed free event at -15 cannot restore it.
     await refresh("chargecloud", -7, [[5, "available", -15]]);
-    assert.equal((await read()).candidates[0]?.availability.knownAvailable, 1);
-    assert.equal((await search.search(request)).candidates[0]?.availability.unknown, 5);
+    assert.deepEqual((await read()).candidates[0]?.availability, conflicted);
     await refresh("chargecloud", -4, [[5, "available", -5]]);
-    assert.equal((await read()).candidates[0]?.availability.knownAvailable, 2);
+    assert.equal((await read()).candidates[0]?.availability.knownAvailable, 3);
     await assert.rejects(refreshLiveProvider(pool, "tesla_de", { downloadGermanFeed: () => Promise.reject(new Error("offline")) }), /offline/u);
-    assert.equal((await read("park", new Date(+now + 301_000))).candidates[0]?.availability.unknown, 6);
-    await refresh("ewe_go", -2, [[1, "occupied", -3]]);
-    await refresh("enbw", -2, [[5, "available", -3]]);
-    await refresh("ionity_ecomovement", -2, [[4, "reserved", -3]]);
+    assert.equal((await read("park", new Date(+now + 301_000))).candidates[0]?.availability.knownAvailable, 3);
+    assert.equal((await read("park", new Date(+now + 301_000), false)).candidates[0]?.availability.unknown, 6);
+    await refresh("ewe_go", oldChange, [[1, "occupied", oldChange]]);
+    await refresh("enbw", oldChange, [[5, "available", oldChange]]);
+    await refresh("ionity_ecomovement", oldChange, [[4, "reserved", oldChange]]);
     for (const kind of ["park", "campus"] as const) {
       const covered = await read(kind);
       assert.deepEqual(covered.refreshProviders, []);
-      assert.deepEqual(covered.candidates[0]?.availability, { knownAvailable: 2, knownUnavailable: 2,
-        total: 6, unknown: 2, complete: false, observedAt: time(-15) });
+      assert.deepEqual(covered.candidates[0]?.availability, { knownAvailable: 2, knownUnavailable: 1,
+        total: 6, unknown: 3, complete: false, observedAt: time(oldChange), validUntil: time(3600) });
     }
   } finally {
     await pool.query("DELETE FROM nextstop.german_live_refresh_control");

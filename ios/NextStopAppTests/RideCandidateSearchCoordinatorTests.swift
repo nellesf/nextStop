@@ -471,7 +471,9 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
       try makeBackendCandidate(index: $0, lowerBoundKilometers: 10)
     }
     let now = Date()
-    let live = FilterAvailabilityStub(now: now) { _, selection in
+    let live = FilterAvailabilityStub(
+      now: now, observedAt: now.addingTimeInterval(-86_400), validUntil: now.addingTimeInterval(3_600)
+    ) { _, selection in
       if [candidates[1].id, candidates[4].id].contains(selection.id) { return (0, 3) }
       return (1, 2)  // One free and one unknown qualify for a minimum of two.
     }
@@ -883,17 +885,21 @@ private final class CandidateEnricherStub: CandidateEnriching {
 @MainActor
 private final class FilterAvailabilityStub: ChargingAvailabilityFetching {
   let now: Date
+  let observedAt: Date
+  let validUntil: Date?
   let pendingFirst: Bool
   let counts: (Int, ChargingAvailabilitySelection) throws -> (Int, Int)
   let beforeResponse: @MainActor () async -> Void
   private(set) var requests: [[ChargingAvailabilitySelection]] = []
 
   init(
-    now: Date, pendingFirst: Bool = false,
+    now: Date, observedAt: Date? = nil, validUntil: Date? = nil, pendingFirst: Bool = false,
     beforeResponse: @escaping @MainActor () async -> Void = {},
     counts: @escaping (Int, ChargingAvailabilitySelection) throws -> (Int, Int)
   ) {
     self.now = now
+    self.observedAt = observedAt ?? now
+    self.validUntil = validUntil
     self.pendingFirst = pendingFirst
     self.beforeResponse = beforeResponse
     self.counts = counts
@@ -911,7 +917,8 @@ private final class FilterAvailabilityStub: ChargingAvailabilityFetching {
         knownAvailableCount: available, knownUnavailableCount: unavailable,
         unknownCount: selection.expectedChargingPoints - available - unavailable,
         totalCount: selection.expectedChargingPoints,
-        lastLiveObservationAt: available + unavailable > 0 ? now : nil)
+        lastLiveObservationAt: available + unavailable > 0 ? observedAt : nil,
+        validUntil: validUntil)
     }
     return .init(
       generatedAt: now, contextExpiresAt: now.addingTimeInterval(3600),

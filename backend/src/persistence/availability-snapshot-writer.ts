@@ -1,7 +1,8 @@
 import type { Pool, PoolClient } from "pg";
 import { assertLiveRefreshLease, type LiveRefreshLease } from "./live-refresh-control.js";
-import { availabilityLimits } from "../application/candidate-availability.js";
-import { germanLiveProviderIds, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
+import { germanLiveProviderIds, type GermanLiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
+import { activeGermanState, confirmGermanState, cursorValues, eligibleGermanKey, mergeGermanState, requireMonotonePublication,
+  reviewedGermanKeys, withdrawGermanInventories, type GermanPublication } from "./german-availability-state.js";
 
 export interface AvailabilitySnapshotMetadata {
   readonly id: string;
@@ -20,6 +21,42 @@ export interface AvailabilitySnapshotRow {
 
 export class AvailabilitySnapshotWriter {
   constructor(private readonly pool: Pool) {}
+
+  async germanRefreshScope(providerId: GermanLiveProviderId): Promise<{
+    projectionId: string | null; cursor?: { fullFetchedAt: string; lastFetchedAt: string };
+  }> {
+    const result = await this.pool.query<{ id: string | null; full: Date | null; cursor: Date | null }>(
+      `WITH projection AS (SELECT (SELECT id FROM nextstop.projection_versions WHERE status = 'active') AS id)
+      SELECT projection.id, s.german_relay_full_at AS full, s.german_relay_cursor_at AS cursor
+      FROM projection LEFT JOIN nextstop.availability_snapshots s ON s.provider_id = $1 AND s.status = 'active'
+        AND s.german_projection_id IS NOT DISTINCT FROM projection.id`, [providerId]);
+    const row = result.rows[0]!;
+    return { projectionId: row.id, ...(row.full && row.cursor ?
+      { cursor: { fullFetchedAt: row.full.toISOString(), lastFetchedAt: row.cursor.toISOString() } } : {}) };
+  }
+
+  async confirmGermanSourceHash(providerId: GermanLiveProviderId, hash: string, sourceTime: string, fetchTime: string,
+    publication: GermanPublication, lease?: LiveRefreshLease): Promise<string | undefined> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (lease) {
+        if (lease.providerId !== providerId) throw new Error("Availability lease provider mismatch.");
+        await assertLiveRefreshLease(client, lease);
+      }
+      const active = await activeGermanState(client, providerId, publication);
+      const observedAt = new Date(sourceTime), fetchedAt = new Date(fetchTime);
+      requireMonotonePublication(active, observedAt, fetchedAt);
+      const matched = active && active.sourceHash === hash && active.projectionId === publication.projectionId &&
+        (!publication.relayCursorAt || active.fullAt !== null);
+      if (matched) await confirmGermanState(client, active, publication, hash, observedAt, fetchedAt);
+      await client.query("COMMIT");
+      return matched ? active.id : undefined;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  }
 
   async activeSnapshotIdForHash(
     providerId: string,
@@ -52,11 +89,12 @@ export class AvailabilitySnapshotWriter {
   async write(
     snapshotId: string,
     observations: readonly NormalizedAvailabilityObservation[],
-  ): Promise<void> {
+    scope?: Pick<GermanPublication, "projectionId">,
+  ): Promise<number> {
     if (observations.length === 0) {
-      return;
+      return 0;
     }
-    await this.pool.query(
+    const inserted = await this.pool.query(
       `INSERT INTO nextstop.availability_observations (
          snapshot_id, provider_id, provider_evse_key, native_identity,
          availability_state, observed_at, source_reference
@@ -75,7 +113,7 @@ export class AvailabilitySnapshotWriter {
          availability_state text,
          observed_at timestamptz,
          source_reference jsonb
-       )`,
+       ) ${scope ? "WHERE " + eligibleGermanKey("item", "$3", "$4") : ""}`,
       [
         snapshotId,
         JSON.stringify(
@@ -88,8 +126,10 @@ export class AvailabilitySnapshotWriter {
             source_reference: observation.sourceReference,
           })),
         ),
+        ...(scope ? [scope.projectionId, reviewedGermanKeys] : []),
       ],
     );
+    return inserted.rowCount ?? 0;
   }
 
   async publish(
@@ -98,8 +138,9 @@ export class AvailabilitySnapshotWriter {
     quarantineCount: number,
     publishedAt: string,
     lease?: LiveRefreshLease,
+    publication?: GermanPublication,
   ): Promise<string> {
-    if (recordCount <= 0) {
+    if (recordCount < 0 || (recordCount === 0 && !publication)) {
       throw new Error("An availability snapshot must contain observations.");
     }
     const client = await this.pool.connect();
@@ -107,8 +148,8 @@ export class AvailabilitySnapshotWriter {
       await client.query("BEGIN");
       if (lease !== undefined) await assertLiveRefreshLease(client, lease);
       await client.query("SELECT pg_advisory_xact_lock(684237155161395696)");
-      const snapshot = await client.query<{ readonly providerId: string; readonly observedAt: Date; readonly sourceHash: string }>(
-        `SELECT provider_id AS "providerId", observed_at AS "observedAt", source_hash AS "sourceHash"
+      const snapshot = await client.query<{ readonly providerId: string; readonly observedAt: Date; readonly sourceHash: string; readonly fetchedAt: Date }>(
+        `SELECT provider_id AS "providerId", observed_at AS "observedAt", source_hash AS "sourceHash", fetched_at AS "fetchedAt"
          FROM nextstop.availability_snapshots
          WHERE id = $1 AND status = 'building'
          FOR UPDATE`,
@@ -120,29 +161,44 @@ export class AvailabilitySnapshotWriter {
       }
       const { providerId } = building;
       if (lease !== undefined && providerId !== lease.providerId) throw new Error("Availability lease provider mismatch.");
-      const previous = await client.query<{ readonly id: string; readonly newer: boolean; readonly duplicate: boolean }>(
-        `SELECT id, observed_at > $2 AS newer, source_hash = $3 AS duplicate
-         FROM nextstop.availability_snapshots WHERE provider_id = $1 AND status = 'active'`,
-        [providerId, building.observedAt, building.sourceHash],
-      );
-      const active = previous.rows[0];
-      if (active?.duplicate === true) {
-        await client.query("DELETE FROM nextstop.availability_snapshots WHERE id = $1", [snapshotId]);
-        await client.query("COMMIT");
-        return active.id;
-      }
-      if (active !== undefined && germanLiveProviderIds.some(id => id === providerId)) {
-        if (active.newer) throw new Error("Out-of-order availability publication.");
-        await suppressRegressiveStatuses(client, snapshotId, providerId, building.observedAt);
-      }
-      const actual = await client.query<{ readonly count: number }>(
-        `SELECT count(*)::integer AS count
+      const actual = await client.query<{ readonly count: number; readonly foreign: boolean | null }>(
+        `SELECT count(*)::integer AS count, bool_or(provider_id <> $2) AS foreign
          FROM nextstop.availability_observations
          WHERE snapshot_id = $1`,
-        [snapshotId],
+        [snapshotId, providerId],
       );
-      if (actual.rows[0]?.count !== recordCount) {
+      if (actual.rows[0]?.count !== recordCount || actual.rows[0].foreign) {
         throw new Error("Availability snapshot row count does not match the import.");
+      }
+      let total = recordCount;
+      let fullAt: Date | null = null, cursorAt: Date | null = null;
+      let reused: string | undefined;
+      if (publication) {
+        if (!germanLiveProviderIds.some(id => id === providerId)) throw new Error("German publication metadata on a foreign provider.");
+        const active = await activeGermanState(client, providerId, publication);
+        requireMonotonePublication(active, building.observedAt, building.fetchedAt);
+        [fullAt, cursorAt] = cursorValues(publication, building.fetchedAt, active);
+        if (active) {
+          const merge = await mergeGermanState(client, snapshotId, active, publication, building.observedAt, building.fetchedAt, building.sourceHash);
+          if (merge.unchanged) {
+            await confirmGermanState(client, active, publication, building.sourceHash, building.observedAt, building.fetchedAt);
+            reused = active.id;
+          }
+          total += merge.added;
+        }
+        if (!reused && publication.withdrawnSiteInventoryIds) {
+          await withdrawGermanInventories(client, snapshotId, publication.withdrawnSiteInventoryIds);
+        }
+      } else {
+        if (germanLiveProviderIds.some(id => id === providerId)) throw new Error("Missing German publication metadata.");
+        const duplicate = await client.query<{id: string}>(`SELECT id FROM nextstop.availability_snapshots
+          WHERE provider_id = $1 AND source_hash = $2 AND status = 'active'`, [providerId, building.sourceHash]);
+        reused = duplicate.rows[0]?.id;
+      }
+      if (reused) {
+        await client.query("DELETE FROM nextstop.availability_snapshots WHERE id = $1", [snapshotId]);
+        await client.query("COMMIT");
+        return reused;
       }
       await retireActiveSnapshot(client, providerId);
       const published = await client.query(
@@ -150,9 +206,9 @@ export class AvailabilitySnapshotWriter {
          SET status = 'active',
              published_at = $2,
              record_count = $3,
-             quarantine_count = $4
+             quarantine_count = $4, german_projection_id = $5, german_relay_full_at = $6, german_relay_cursor_at = $7
          WHERE id = $1 AND status = 'building'`,
-        [snapshotId, publishedAt, recordCount, quarantineCount],
+        [snapshotId, publishedAt, total, quarantineCount, publication?.projectionId ?? null, fullAt, cursorAt],
       );
       if (published.rowCount !== 1) {
         throw new Error("Availability snapshot could not be published.");
@@ -180,6 +236,7 @@ export class AvailabilitySnapshotWriter {
     providerIds: readonly string[],
     notBefore: string,
     notAfter: string,
+    retainGermanStatuses = false,
   ): Promise<readonly AvailabilitySnapshotRow[]> {
     if (providerIds.length === 0) {
       return [];
@@ -192,9 +249,9 @@ export class AvailabilitySnapshotWriter {
        FROM nextstop.availability_snapshots
        WHERE status = 'active'
          AND provider_id = ANY($1::text[])
-         AND observed_at BETWEEN $2 AND $3
+         AND observed_at <= $3 AND (observed_at >= $2 OR provider_id = ANY($4::text[]))
        ORDER BY provider_id`,
-      [providerIds, notBefore, notAfter],
+      [providerIds, notBefore, notAfter, retainGermanStatuses ? germanLiveProviderIds : []],
     );
     return result.rows;
   }
@@ -240,28 +297,4 @@ async function retireActiveSnapshot(client: PoolClient, providerId: string): Pro
      WHERE provider_id = $1 AND status = 'active'`,
     [providerId],
   );
-}
-
-// Both the source heartbeat and the EVSE time may lag a fetch by one live window.
-// Compare all potentially overlapping publications, including sparse intervening deltas.
-async function suppressRegressiveStatuses(client: PoolClient, incomingId: string, providerId: string, observedAt: Date): Promise<void> {
-  const earliest = new Date(observedAt.getTime() - 2 * availabilityLimits.maximumAgeSeconds * 1_000);
-  await client.query(`WITH regressions AS (
-    SELECT DISTINCT ON (reported.provider_evse_key) reported.provider_evse_key, previous.observed_at,
-      previous.availability_state, previous.source_reference ->> 'contentHash' AS content_hash
-    FROM nextstop.availability_snapshots prior
-    JOIN nextstop.availability_observations previous ON previous.snapshot_id = prior.id
-    JOIN nextstop.availability_observations reported ON reported.snapshot_id = $1 AND
-      reported.provider_evse_key = previous.provider_evse_key
-    WHERE prior.provider_id = $2 AND prior.status IN ('active', 'retired') AND prior.observed_at >= $3 AND
-      (previous.observed_at > reported.observed_at OR
-        (previous.observed_at = reported.observed_at AND previous.availability_state <> reported.availability_state))
-    ORDER BY reported.provider_evse_key, previous.observed_at DESC, prior.published_at DESC, prior.id
-  ) UPDATE nextstop.availability_observations incoming SET
-      availability_state = 'unknown', observed_at = greatest(previous.observed_at, incoming.observed_at),
-      source_reference = incoming.source_reference || jsonb_build_object('conflict', jsonb_build_object(
-        'previousState', previous.availability_state, 'previousObservedAt', previous.observed_at,
-        'previousContentHash', previous.content_hash, 'reportedState', incoming.availability_state))
-    FROM regressions previous WHERE incoming.snapshot_id = $1 AND incoming.provider_evse_key = previous.provider_evse_key`,
-  [incomingId, providerId, earliest]);
 }

@@ -191,6 +191,7 @@ const availabilitySchema = {
     total: { type: "integer", minimum: 1 },
     complete: { type: "boolean" },
     observedAt: { type: ["string", "null"], format: "date-time" },
+    validUntil: { type: "string", format: "date-time" },
   },
 } as const;
 
@@ -333,6 +334,7 @@ export const searchResponseSchema = {
   properties: {
     snapshotToken: { type: "string" },
     availabilityContext: { type: "string", maxLength: 1_024 },
+    reportedAvailabilityContext: { type: "string", maxLength: 1_024 },
     nextCursor: { type: ["string", "null"] },
     generatedAt: { type: "string", format: "date-time" },
     candidates: { type: "array", maxItems: 50, items: candidateSchema },

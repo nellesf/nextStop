@@ -61,8 +61,7 @@ public struct ChargingParkSearchPolicy: Sendable {
       // count only bounds how many of the confirmed EVSEs could still be available.
       let reading = availability == nil ? candidate.park.availability : availability?[candidate.id]
       let possible: Int
-      if let reading, let observed = reading.lastLiveObservationAt,
-        (0..<ParkAvailability.maximumLiveAge).contains(now.timeIntervalSince(observed)),
+      if let reading, reading.isCurrent(at: now),
         availability == nil || reading.totalCount == confirmedCount
       {
         possible = min(confirmedCount, reading.knownAvailableCount + reading.unknownCount)

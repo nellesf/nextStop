@@ -225,6 +225,23 @@ final class SearchPolicyTests: XCTestCase {
       ).map(\.id), [full.id, partial.id])
   }
 
+  func testReportedStateFiltersOnlyFromObservationUntilExplicitDeadline() throws {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let observed = now.addingTimeInterval(-86_400)
+    let deadline = now.addingTimeInterval(2_000)
+    let park = try makeCandidate(
+      name: "full", drivingKilometers: 51,
+      availability: ParkAvailability(
+        knownAvailableCount: 0, knownUnavailableCount: 3, unknownCount: 1, totalCount: 4,
+        lastLiveObservationAt: observed, validUntil: deadline))
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.minimumAvailableChargingPoints = .two
+    XCTAssertTrue(policy.selectResults(from: [park], criteria: criteria, now: now).isEmpty)
+    for outside in [observed.addingTimeInterval(-1), deadline] {
+      XCTAssertEqual(policy.selectResults(from: [park], criteria: criteria, now: outside).map(\.id), [park.id])
+    }
+  }
+
   func testRankedResultsKeepSixthCandidateBeforeFinalPlaceConfirmation() throws {
     let candidates = try (60...65).map {
       try makeCandidate(name: "park-\($0)", drivingKilometers: $0)

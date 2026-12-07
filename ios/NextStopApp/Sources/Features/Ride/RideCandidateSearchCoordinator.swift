@@ -621,8 +621,7 @@ private final class SearchAvailabilityLookup {
               value: value,
               expiresAt: min(
                 response.contextExpiresAt,
-                value.lastLiveObservationAt?.addingTimeInterval(ParkAvailability.maximumLiveAge)
-                  ?? response.generatedAt),
+                value.effectiveExpiry ?? response.generatedAt),
               refreshAfter: min(
                 response.contextExpiresAt,
                 response.generatedAt.addingTimeInterval(

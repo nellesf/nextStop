@@ -11,9 +11,9 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertNil(LocalizedFormat.availability(reading, showAllUnknown: false))
     let text = LocalizedFormat.availability(reading, showAllUnknown: true, locale: Locale(identifier: "de")) { key in
       XCTAssertEqual(key, "ride.result.availability.partial.format")
-      return "%lld sicher frei, %lld unbekannt"
+      return "%lld als frei gemeldet, %lld unbekannt"
     }
-    XCTAssertEqual(text, "0 sicher frei, 4 unbekannt")
+    XCTAssertEqual(text, "0 als frei gemeldet, 4 unbekannt")
   }
 
   func testRestaurantRefreshUsesOnlySurvivingMembersAndAggregatesTheirConfirmedEVSEs() async throws
@@ -265,6 +265,31 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(fetcher.requests.count, 1)
   }
 
+  func testReportedStateKeepsOriginalTimeAndExpiresAtServerDeadlineInOverlay() async throws {
+    let fixture = try Fixture()
+    let observation = fixture.now.addingTimeInterval(-3 * 86_400)
+    let deadline = fixture.now.addingTimeInterval(1_200)
+    let body = mutateAvailability(try fixture.responseObject()) {
+      $0["observedAt"] = observation.ISO8601Format()
+      $0["validUntil"] = deadline.ISO8601Format()
+    }
+    let service = HTTPChargingAvailabilityService(
+      baseURL: URL(string: "https://example.invalid"), accessTokenProvider: TokenProvider(),
+      load: { _ in (try JSONSerialization.data(withJSONObject: body), response(status: 200)) }
+    )
+    var now = fixture.now
+    let controller = RideAvailabilityController(fetcher: service, now: { now })
+    defer { controller.cancel() }
+    await controller.refresh(fixture.outcome())
+    now = deadline.addingTimeInterval(-1)
+    let overlay = controller.availability(for: fixture.result, onDemand: true)
+    XCTAssertEqual(overlay.knownAvailableCount, 2)
+    XCTAssertEqual(overlay.lastLiveObservationAt, observation)
+    XCTAssertEqual(overlay.validUntil, deadline)
+    now = deadline
+    XCTAssertEqual(controller.availability(for: fixture.result, onDemand: true).unknownCount, 4)
+  }
+
   func testAlreadyCancelledScreenTaskCannotResetCurrentLiveOverlay() async throws {
     let fixture = try Fixture()
     let fetcher = Fetcher { _, _ in try fixture.batch(available: 4) }
@@ -343,6 +368,15 @@ final class ChargingAvailabilityTests: XCTestCase {
       { value in mutateAvailability(value) { $0["knownAvailable"] = Int.max } },
       { value in mutateAvailability(value) { $0["observedAt"] = "2026-01-01T00:00:00Z" } },
       { value in mutateAvailability(value) { $0["observedAt"] = NSNull() } },
+      { value in mutateAvailability(value) { $0["validUntil"] = "invalid" } },
+      { value in mutateAvailability(value) { $0["validUntil"] = fixture.now.ISO8601Format() } },
+      { value in mutateAvailability(value) {
+        $0["validUntil"] = fixture.now.addingTimeInterval(3_601).ISO8601Format()
+      } },
+      { value in mutateAvailability(value) {
+        $0["validUntil"] = fixture.now.addingTimeInterval(3_600).ISO8601Format()
+        $0["observedAt"] = fixture.now.addingTimeInterval(1).ISO8601Format()
+      } },
     ]
     for mutation in mutations {
       let body = mutation(try fixture.responseObject())

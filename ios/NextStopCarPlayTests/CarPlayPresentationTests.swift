@@ -293,7 +293,7 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertNil(presentation.points[1].summary)
     XCTAssertEqual(
       presentation.points[0].detailSummary,
-      "80 km Fahrstrecke\n4 passende Ladepunkte\nOperator · 4 Ladepunkte\n150 kW oder höher\n2 sicher frei, 2 unbekannt"
+      "80 km Fahrstrecke\n4 passende Ladepunkte\nOperator · 4 Ladepunkte\n150 kW oder höher\n2 als frei gemeldet, 2 unbekannt"
     )
     XCTAssertEqual(
       presentation.points[1].detailSummary,
@@ -308,8 +308,8 @@ final class CarPlayPresentationTests: XCTestCase {
     var filteredCriteria = try makeProfile().criteria
     filteredCriteria.minimumAvailableChargingPoints = .two
     let filtered = CarPlayPresenter(localizer: germanLocalizer()).results(outcome, criteria: filteredCriteria)
-    XCTAssertEqual(filtered.points[1].summary, "0 sicher frei, 4 unbekannt")
-    XCTAssertTrue(filtered.points[1].detailSummary?.contains("0 sicher frei, 4 unbekannt") == true)
+    XCTAssertEqual(filtered.points[1].summary, "0 als frei gemeldet, 4 unbekannt")
+    XCTAssertTrue(filtered.points[1].detailSummary?.contains("0 als frei gemeldet, 4 unbekannt") == true)
     XCTAssertEqual(presentation.coverageMessage, "Live-Daten teilweise verfügbar")
     XCTAssertEqual(presentation.attributionMessage, "© OpenStreetMap contributors")
   }
@@ -434,7 +434,7 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(point.detailSubtitle, "Wohin möchtest du fahren?")
     XCTAssertEqual(
       point.detailSummary,
-      "109 km Fahrstrecke\n4 passende Ladepunkte\nAral pulse · 1 Ladepunkt\nEnBW mobility+ · 1 Ladepunkt\nIONITY · 1 Ladepunkt\nTesla · 1 Ladepunkt\n150 kW oder höher\n4 Ladepunkte frei"
+      "109 km Fahrstrecke\n4 passende Ladepunkte\nAral pulse · 1 Ladepunkt\nEnBW mobility+ · 1 Ladepunkt\nIONITY · 1 Ladepunkt\nTesla · 1 Ladepunkt\n150 kW oder höher\n4 Ladepunkte als frei gemeldet"
     )
     XCTAssertEqual(
       presenter.operators(for: result).map(\.name),
@@ -549,8 +549,8 @@ final class CarPlayPresentationTests: XCTestCase {
       "carplay.result.restaurant.action": "Zum Restaurant",
       "carplay.operator.detail.format": "%@ · %@",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
-      "ride.result.availability.complete.format": "%lld Ladepunkte frei",
-      "ride.result.availability.partial.format": "%lld sicher frei, %lld unbekannt",
+      "ride.result.availability.complete.format": "%lld Ladepunkte als frei gemeldet",
+      "ride.result.availability.partial.format": "%lld als frei gemeldet, %lld unbekannt",
       "ride.result.navigate": "In Apple Maps öffnen",
       "ride.results.screen.title": "Passende Ladestopps",
       "carplay.coverage.degraded": "Live-Daten teilweise verfügbar",

@@ -33,6 +33,7 @@ export interface SearchRequest {
 
 export interface SearchResponse {
   readonly availabilityContext?: string;
+  readonly reportedAvailabilityContext?: string;
   readonly snapshotToken: string;
   readonly nextCursor?: string | null;
   readonly generatedAt: string;
@@ -109,6 +110,7 @@ export interface ParkAvailability {
   readonly total: number;
   readonly complete: boolean;
   readonly observedAt?: string | null;
+  readonly validUntil?: string;
 }
 
 export interface SourceSummary {

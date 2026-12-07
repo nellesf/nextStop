@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export interface SnapshotPayload {
   /** Freeze row-level freshness across pages. Older snapshot tokens omitted this field. */
   readonly availabilityAsOf?: number;
+  readonly germanStatusPolicy?: "lastReported";
   readonly availabilityExpiresAt?: number;
   readonly kind: "snapshot";
   readonly version: 3;
@@ -53,6 +54,7 @@ export class SignedPaginationCodec {
       !isOptionalUUID(value.foodProjectionId) ||
       !isSnapshotIds(value.availabilitySnapshotIds) ||
       !isFingerprint(value.requestFingerprint) ||
+      (value.germanStatusPolicy !== undefined && value.germanStatusPolicy !== "lastReported") ||
       (value.availabilityAsOf !== undefined &&
         (!Number.isSafeInteger(value.availabilityAsOf) || value.availabilityAsOf <= 0 ||
           value.availabilityAsOf > 8_640_000_000_000_000 || value.availabilitySnapshotIds.length === 0)) ||

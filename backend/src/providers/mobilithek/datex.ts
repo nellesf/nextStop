@@ -1,6 +1,6 @@
 import type { AvailabilityState } from "../../domain/normalized-charging.js";
 import { directPublications } from "./sources.js";
-import { instant, list, LiveObservations, record, requireFresh, type GermanLiveFeed } from "./observations.js";
+import { list, LiveObservations, record, sourceInstant, type GermanLiveFeed } from "./observations.js";
 
 /** The public download is one DATEX publication. A delta only describes the EVSEs it explicitly names. */
 export function readGermanDatex(provider: keyof typeof directPublications, payload: unknown, fetchedAt: string): GermanLiveFeed {
@@ -10,10 +10,10 @@ export function readGermanDatex(provider: keyof typeof directPublications, paylo
   if (protocol !== "deltaPush" && protocol !== "deltaPull" && protocol !== "snapshotPush" && protocol !== "snapshotPull") {
     throw new Error("Unsupported DATEX II exchange mode.");
   }
+  const full = protocol.startsWith("snapshot");
   const dynamic = record(exchange.dynamicInformation);
   if (record(dynamic.exchangeStatus).value !== "online" || (dynamic.completedPayload !== undefined && dynamic.completedPayload !== true)) throw new Error("DATEX II feed is offline or incomplete.");
-  const observedAt = instant(dynamic.messageGenerationTimestamp);
-  requireFresh(observedAt, fetchedAt);
+  const observedAt = sourceInstant(dynamic.messageGenerationTimestamp, fetchedAt);
   const descriptor = directPublications[provider];
   const rows = new LiveObservations(provider, `https://mobilithek.info/offers/${descriptor.publication}`, fetchedAt);
   for (const wrapper of list(container.payload)) {
@@ -24,26 +24,32 @@ export function readGermanDatex(provider: keyof typeof directPublications, paylo
     }
     const creator = record(publication.publicationCreator);
     if (creator.country !== "DE" || creator.nationalIdentifier !== descriptor.creator) throw new Error("Unexpected DATEX II publisher.");
-    const publicationTime = instant(publication.publicationTime);
-    requireFresh(publicationTime, fetchedAt);
+    const publicationTime = sourceInstant(publication.publicationTime, fetchedAt);
     for (const siteValue of list(publication.energyInfrastructureSiteStatus)) {
       const site = record(siteValue);
-      for (const stationValue of list(site.energyInfrastructureStationStatus ?? [])) {
+      for (const stationValue of list(full ? site.energyInfrastructureStationStatus : site.energyInfrastructureStationStatus ?? [])) {
         const station = record(stationValue);
-        for (const pointValue of list(station.refillPointStatus ?? [])) {
+        for (const pointValue of list(full ? station.refillPointStatus : station.refillPointStatus ?? [])) {
           try {
             const point = record(record(pointValue).aegiElectricChargingPointStatus);
             const facilities = [site, station, point].map(facilityConditions);
-            const state = availabilityUnderConditions(point.status, facilities);
-            const updated = point.lastUpdated ?? (protocol.startsWith("delta") ? station.lastUpdated ?? publicationTime : undefined);
-            rows.add(record(point.reference).idG, state ?? "unknown", updated, { point, facilities });
+            const removed = enumValue(point.status) === "removed";
+            const state = removed ? "unknown" : availabilityUnderConditions(point.status, facilities);
+            const updated = point.lastUpdated ?? (full ? undefined : station.lastUpdated ?? publicationTime);
+            rows.add(record(point.reference).idG, state ?? "unknown", updated, { point, facilities }, fetchedAt, removed);
             if (state === undefined) rows.quarantineCount++;
-          } catch { rows.quarantineCount++; }
+          } catch (error) {
+            if (full) throw error;
+            rows.quarantineCount++;
+          }
         }
       }
     }
   }
-  return rows.result(protocol.startsWith("snapshot") ? "snapshot" : "delta", observedAt);
+  if (!container.payload || !list(container.payload).length) throw new Error("Missing DATEX operator publication.");
+  const feed = rows.result(full ? "snapshot" : "delta", observedAt);
+  if (feed.quarantineCount && !feed.observations.length) throw new Error("Invalid DATEX EVSE observations.");
+  return feed;
 }
 
 function enumValue(field: unknown): unknown {
@@ -72,8 +78,8 @@ function datexStatus(value: unknown): AvailabilityState | undefined {
     case "occupied": case "charging": return "occupied";
     case "reserved": return "reserved";
     case "blocked": case "outOfOrder": case "outOfStock": case "faulted": case "inoperative":
-    case "unavailable": case "removed": case "planned": return "out_of_service";
-    case "unknown": case "extendedG": return "unknown";
+    case "unavailable": case "planned": return "out_of_service";
+    case "removed": case "unknown": case "extendedG": return "unknown";
     default: return undefined;
   }
 }
