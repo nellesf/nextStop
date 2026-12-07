@@ -247,13 +247,7 @@ operator used commit `5d4519f` and verified API readiness, auth readiness and
 the authenticated search. Production promotion still requires a full staging
 verification.
 
-On 2026-12-07 the owner authorized the manual staging promotion of release
-`1b574bb3f0fc` from 14:54 UTC until 15:54 UTC with the forwarded-prefix test
-skipped. This promotion requires `--owner-approval 1b574bb3f0fc` and a separate
-receipt with `xffPrefixResistancePassed` set to false, the exact `ownerApproval`
-record from `release.py`, and positive evidence for every other gate. The
-controller checks the release, commit, image, target and expiry before each
-traffic update and records the skipped test in its output.
+On 2026-12-07 the owner approved staging release `1b574bb3f0fc` for the physical iPhone test. Operator commit `01d19688345c0e7aaae95c5b5d6ee008416cdeac` recorded the forwarded-prefix test as skipped and verified the remaining release gates. The time-bound controller has been retired.
 
 ```bash
 python3 deploy/gcp-run/release.py promote --project nextstop-tech-testing \
