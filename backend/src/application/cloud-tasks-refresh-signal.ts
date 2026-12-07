@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { CloudTasksClient, type protos } from "@google-cloud/tasks";
 import type { LiveRefreshSignaling } from "./candidate-availability.js";
+import type { LiveProviderId } from "../domain/live-provider.js";
 import type { RuntimeEnvironment } from "../runtime/deployment-runtime.js";
 
 export const cloudLiveRefreshLimits = {
@@ -47,9 +48,9 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
   constructor(private readonly configuration: CloudLiveRefreshConfiguration,
     private readonly client: LiveTaskCreating = new CloudTasksClient(), private readonly now: () => number = Date.now) {}
 
-  async signal(): Promise<boolean> {
+  async signal(providerId: LiveProviderId): Promise<boolean> {
     const window = Math.floor(this.now() / cloudLiveRefreshLimits.taskWindowMilliseconds);
-    const id = createHash("sha256").update(`ich_tanke_strom\0${this.configuration.queue}\0${window}`).digest("hex");
+    const id = createHash("sha256").update(`${providerId}\0${this.configuration.queue}\0${window}`).digest("hex");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const operation = this.client.createTask({
@@ -61,7 +62,7 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
           httpRequest: {
             httpMethod: "POST", url: this.configuration.target,
             headers: { "Content-Type": "application/json" },
-            body: Buffer.from('{"providerId":"ich_tanke_strom"}'),
+            body: Buffer.from(JSON.stringify({ providerId })),
             oidcToken: { serviceAccountEmail: this.configuration.serviceAccount, audience: this.configuration.audience },
           },
         },

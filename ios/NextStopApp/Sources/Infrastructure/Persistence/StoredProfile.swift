@@ -19,6 +19,8 @@ final class StoredProfile {
   var minimumChargingPointsRawValue: Int
   // Retained for lightweight compatibility with profiles saved before 2026-08-17.
   var minimumAvailablePointsRawValue: Int?
+  // A separate optional column leaves historical filter choices disabled after migration.
+  var minimumAvailableChargingPointsRawValue: Int?
   var minimumPowerRawValue: Int
   var foodChainRawValue: String?
   var createdAt: Date
@@ -35,6 +37,7 @@ final class StoredProfile {
     distanceRangeRawValue = profile.criteria.distanceRange.rawValue
     minimumChargingPointsRawValue = profile.criteria.minimumChargingPoints.rawValue
     minimumAvailablePointsRawValue = nil
+    minimumAvailableChargingPointsRawValue = profile.criteria.minimumAvailableChargingPoints?.rawValue
     minimumPowerRawValue = profile.criteria.minimumPower.rawValue
     foodChainRawValue = profile.criteria.foodChain?.rawValue
     createdAt = profile.createdAt
@@ -51,6 +54,7 @@ final class StoredProfile {
     distanceRangeRawValue = profile.criteria.distanceRange.rawValue
     minimumChargingPointsRawValue = profile.criteria.minimumChargingPoints.rawValue
     minimumAvailablePointsRawValue = nil
+    minimumAvailableChargingPointsRawValue = profile.criteria.minimumAvailableChargingPoints?.rawValue
     minimumPowerRawValue = profile.criteria.minimumPower.rawValue
     foodChainRawValue = profile.criteria.foodChain?.rawValue
     createdAt = profile.createdAt
@@ -80,6 +84,12 @@ final class StoredProfile {
         value: String(minimumPowerRawValue)
       )
     }
+    let minimumAvailableChargingPoints = try minimumAvailableChargingPointsRawValue.map { raw in
+      guard let option = MinimumAvailableChargingPointsOption(rawValue: raw) else {
+        throw ProfilePersistenceError.invalidStoredValue(field: "minimumAvailableChargingPoints", value: String(raw))
+      }
+      return option
+    }
     let foodChain = try optionalFoodChain()
     let coordinate = try Coordinate(
       latitude: destinationLatitude,
@@ -99,6 +109,7 @@ final class StoredProfile {
       criteria: RideCriteria(
         distanceRange: distanceRange,
         minimumChargingPoints: minimumChargingPoints,
+        minimumAvailableChargingPoints: minimumAvailableChargingPoints,
         minimumPower: minimumPower,
         foodChain: foodChain
       ),

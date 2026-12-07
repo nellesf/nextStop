@@ -1,6 +1,26 @@
 import Foundation
+import NextStopCore
 
 enum LocalizedFormat {
+  static func availability(
+    _ availability: ParkAvailability,
+    showAllUnknown: Bool,
+    locale: Locale = .current,
+    localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
+  ) -> String? {
+    guard availability.totalCount > 0,
+      showAllUnknown || availability.unknownCount < availability.totalCount
+    else { return nil }
+    let available = Int64(availability.knownAvailableCount)
+    if availability.isComplete {
+      return String(format: localize("ride.result.availability.complete.format"), locale: locale, available)
+    }
+    return String(
+      format: localize("ride.result.availability.partial.format"), locale: locale,
+      available, Int64(availability.unknownCount)
+    )
+  }
+
   static func kilowatts(_ value: Int) -> String {
     String.localizedStringWithFormat(
       NSLocalizedString("unit.kilowatts.format", comment: "Power in kilowatts"),

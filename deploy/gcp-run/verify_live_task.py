@@ -50,8 +50,8 @@ SAFE_DIAGNOSTICS = frozenset({
     "Availability observations are not fresh.",
     "Gate requires an idle queue, no lease/cooldown and a cold Swiss cache; no reset was attempted.",
     "Private candidate token mint failed.",
-    "DE-only fixture unexpectedly requested live refresh.",
-    "Static searches or DE-only availability changed live state.",
+    "German fixture without live IDs unexpectedly requested refresh.",
+    "Static searches or the German fixture without live IDs changed live state.",
     "Concurrent refresh was not accepted within one task window.",
     "Live task gate failed without exposing diagnostic payloads.",
     "Release binding or create-only evidence destination failed.",
@@ -138,21 +138,44 @@ class Database:
                                 PGOPTIONS="-c default_transaction_read_only=on")
         self.psql = str(psql)
 
-    def __call__(self):
+    def read_json(self, sql, *variables):
         try:
-            result = subprocess.run([self.psql, "-XqAt", "--no-password", "-v", "ON_ERROR_STOP=1"],
-                input=SQL, env=self.environment, capture_output=True, text=True, timeout=20)
+            result = subprocess.run([self.psql, "-XqAt", "--no-password", "-v", "ON_ERROR_STOP=1", *variables],
+                input=sql, env=self.environment, capture_output=True, text=True, timeout=20)
             if result.returncode or len(result.stdout) > 8192:
                 raise VerificationError("Read-only live control query failed.")
-            value = json.loads(result.stdout)
-            if value.get("database") != "nextstop" or value.get("role") != "nextstop_app":
-                raise VerificationError("Unexpected live control database identity.")
-            instant(value.get("now"))
-            if not isinstance(value.get("snapshots"), dict):
-                raise VerificationError("Live snapshot metadata is missing.")
-            return value
+            return json.loads(result.stdout)
         except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
             raise VerificationError("Read-only live control query failed.") from None
+
+    def __call__(self):
+        value = self.read_json(SQL)
+        if value.get("database") != "nextstop" or value.get("role") != "nextstop_app":
+            raise VerificationError("Unexpected live control database identity.")
+        instant(value.get("now"))
+        if not isinstance(value.get("snapshots"), dict):
+            raise VerificationError("Live snapshot metadata is missing.")
+        return value
+
+    def campuses_without_live_ids(self, ids):
+        # The negative control must have no matchable EVSE. Country alone no
+        # longer determines eligibility. Only fixed synthetic search IDs enter.
+        return self.read_json("""
+            BEGIN READ ONLY;
+            SET LOCAL statement_timeout = '5s';
+            WITH candidates AS (
+              SELECT campus.campus_id
+              FROM nextstop.charging_campus_park_memberships campus
+              JOIN nextstop.charging_park_location_memberships park USING (projection_id, park_id)
+              JOIN nextstop.normalized_charging_points point USING (projection_id, location_id)
+              WHERE campus.campus_id = ANY(:'ids'::uuid[])
+              GROUP BY campus.campus_id
+              HAVING NOT bool_or(coalesce(point.provider_id = 'ich_tanke_strom'
+                 OR point.canonical_evse_identity LIKE 'DE%', false))
+            )
+            SELECT coalesce(json_agg(campus_id), '[]'::json) FROM candidates;
+            ROLLBACK;
+            """, "-v", "ids={" + ",".join(str(uuid.UUID(value)) for value in ids) + "}")
 
 
 class CloudMetadata:
@@ -232,11 +255,14 @@ def stable_database(first, second):
     return first["control"] == second["control"] and first["snapshots"] == second["snapshots"]
 
 
-def selection(body, swiss):
+def selection(body, swiss, campuses_without_live_ids):
     candidates = body.get("candidates")
     if not isinstance(candidates, list) or not 1 <= len(candidates) <= 100 or not isinstance(body.get("availabilityContext"), str):
         raise VerificationError("Synthetic search lacks bounded demand availability candidates.")
+    allowed = None if swiss else set(campuses_without_live_ids([item["id"] for item in candidates]))
     for candidate in candidates:
+        if allowed is not None and candidate["id"] not in allowed:
+            continue
         sources = candidate.get("sources", [])
         operators = candidate.get("operators", [])
         if (any(source.get("id") == "ich_tanke_strom" for source in sources) is swiss
@@ -269,7 +295,7 @@ def validate_availability(body, payload, total):
     return body["refreshPending"]
 
 
-def verify(config, token_provider, database, queue, request=request_json, sleep=time.sleep,
+def verify(config, token_provider, database, queue, campuses_without_live_ids, request=request_json, sleep=time.sleep,
            wall=time.time, monotonic=time.monotonic):
     """Two fixed searches, one DE availability, two concurrent CH requests, one final cache read."""
     validate(config)
@@ -333,7 +359,7 @@ def verify(config, token_provider, database, queue, request=request_json, sleep=
             status, body, _ = request(gateway + "/v1/charging-parks/search", "POST", headers, payload)
             if status != 200:
                 raise VerificationError("Synthetic static search failed.")
-            selections.append(selection(body, swiss))
+            selections.append(selection(body, swiss, campuses_without_live_ids))
         def availability(item):
             payload, total = item
             started = monotonic()
@@ -342,10 +368,10 @@ def verify(config, token_provider, database, queue, request=request_json, sleep=
                 raise VerificationError("Nonblocking availability request failed or exceeded its bound.")
             return validate_availability(body, payload, total)
         if availability(selections[0]):
-            raise VerificationError("DE-only fixture unexpectedly requested live refresh.")
+            raise VerificationError("German fixture without live IDs unexpectedly requested refresh.")
         sleep(3)
         if not quiet(queue()) or not stable_database(before, database()):
-            raise VerificationError("Static searches or DE-only availability changed live state.")
+            raise VerificationError("Static searches or the German fixture without live IDs changed live state.")
         # Keep both enqueue attempts comfortably inside the same deterministic
         # minute window. Never change cache/lease state to force a refresh.
         offset = wall() % 60
@@ -433,7 +459,8 @@ def main():
         database = Database(args.psql)
         metadata = CloudMetadata(config)
         metadata.verify_live_target()
-        report = verify(config, identity_provider(args.impersonate_service_account), database, metadata)
+        report = verify(config, identity_provider(args.impersonate_service_account), database, metadata,
+                        database.campuses_without_live_ids)
         write_report(args.output, report)
         print(json.dumps(report, sort_keys=True))
     except Exception as error:

@@ -38,6 +38,8 @@ public struct Availability: Hashable, Codable, Sendable {
 }
 
 public struct ParkAvailability: Hashable, Codable, Sendable {
+  public static let maximumLiveAge: TimeInterval = 300
+
   public let knownAvailableCount: Int
   public let knownUnavailableCount: Int
   public let unknownCount: Int

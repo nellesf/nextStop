@@ -12,6 +12,7 @@ final class ProfileDraftTests: XCTestCase {
     let profileCriteria = RideCriteria(
       distanceRange: .kilometers100To150,
       minimumChargingPoints: .eight,
+      minimumAvailableChargingPoints: .two,
       minimumPower: .oneHundredFifty,
       foodChain: .mcdonalds
     )
@@ -24,9 +25,12 @@ final class ProfileDraftTests: XCTestCase {
     )
 
     var draft = RideSearchDraft(profile: profile)
+    XCTAssertEqual(draft.criteria.minimumAvailableChargingPoints, .two)
+    draft.criteria.minimumAvailableChargingPoints = nil
     draft.criteria.minimumPower = .fifty
     draft.criteria.foodChain = nil
 
+    XCTAssertEqual(profile.criteria.minimumAvailableChargingPoints, .two)
     XCTAssertEqual(profile.criteria.minimumPower, .oneHundredFifty)
     XCTAssertEqual(profile.criteria.foodChain, .mcdonalds)
     XCTAssertEqual(draft.sourceProfileID, profile.id)

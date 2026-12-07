@@ -16,6 +16,7 @@
 "carplay.filters.action" = "Filter ändern";
 "carplay.filters.action.detail" = "Nur für diese Fahrt";
 "carplay.filters.title" = "Filter für diese Fahrt";
+"carplay.criteria.available.value.format" = "mind. %lld frei oder unbekannt";
 "carplay.criteria.summary.title.format" = "%@ · mind. %lld Ladepunkte";
 "carplay.criteria.summary.detail.format" = "ab %lld kW · %@";
 "carplay.criteria.no_restaurant" = "Ohne Restaurantfilter";
@@ -72,6 +73,9 @@
 "profile.distance_range" = "Ladestopp";
 "profile.distance_to_stop" = "Entfernung bis zum Ladestopp";
 "profile.food_distance.info.format" = "Max. %lld m vom Ladepark entfernt";
+"profile.available_charging_points" = "Freie Ladepunkte";
+"profile.available_charging_points.description" = "Für die Mindestzahl zählen passende Ladepunkte aller bestätigten Betreiber im Park, die frei sind oder deren Belegung unbekannt ist.";
+"profile.available_charging_points.off" = "Aus";
 "profile.minimum_charging_points" = "Mindestens Ladepunkte";
 "profile.minimum_power" = "Mindestleistung";
 "profile.minimum_power.option_count.format" = "%lld Leistungsstufen";
@@ -106,6 +110,9 @@
 "licenses.geofabrik" = "Geofabrik-Downloadseite";
 "licenses.charging.title" = "Ladestationen";
 "licenses.charging.description" = "Deutsche Ladedaten stammen aus dem Ladesäulenregister der Bundesnetzagentur (CC BY 4.0), Schweizer Daten vom Bundesamt für Energie BFE über ich-tanke-strom.ch.";
+"licenses.charging.live.description" = "Die Belegung einzelner deutscher Ladepunkte melden chargecloud und Tesla (CC0). nextStop gleicht die Meldungen aus der Mobilithek und von MobiData BW mit dem Ladesäulenregister ab und fasst sie pro Ladepark zusammen.";
+"licenses.charging.live.relayLicense" = "MobiData BW · Datenlizenz Deutschland – Namensnennung 2.0";
+"licenses.charging.live.relaySource" = "MobiData BW · E-Ladesäulen";
 "licenses.maps.title" = "Route & Navigation";
 "licenses.maps.description" = "Apple MapKit berechnet Route und echte Fahrstrecken. Apple Maps übernimmt die Navigation.";
 "ride.criteria" = "Kriterien für diese Fahrt";
@@ -137,7 +144,7 @@
 "ride.apple_maps.error.title" = "Apple Karten konnte nicht geöffnet werden";
 "ride.apple_maps.error.description" = "Apple Karten ist gerade nicht verfügbar. Versuche es erneut.";
 "ride.coverage.degraded.title" = "Live-Daten teilweise verfügbar";
-"ride.coverage.degraded.description" = "Fehlende oder nicht mehr aktuelle Statuswerte bleiben unbekannt und schließen keinen Ladepark fälschlich aus.";
+"ride.coverage.degraded.description" = "Fehlende oder veraltete Meldungen erscheinen als „unbekannt“. Beim Filter für freie Ladepunkte zählen sie zur Mindestzahl.";
 "ride.coverage.stale.title" = "Ladedaten nicht aktuell";
 "ride.coverage.stale.description" = "Die letzte vollständige Datenbasis wird angezeigt. Aktualisiere die Suche bei stabiler Verbindung.";
 "ride.search.action" = "Ladeparks suchen";

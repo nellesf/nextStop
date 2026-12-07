@@ -7,7 +7,7 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
   let expectedChargingPoints: Int
 
   static func from(_ results: [RouteSearchResult]) -> [Self] {
-    var selections: [UUID: Self] = [:]
+    var selections: [UUID: (selection: Self, drivingDistance: Meters)] = [:]
     for result in results {
       for candidate in result.candidates {
         let operators = candidate.park.operatorChargingPoints.filter {
@@ -15,13 +15,20 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
         }
         // Never truncate a unit's operators: its live total must cover the exact displayed subset.
         guard !operators.isEmpty, operators.count <= 20 else { continue }
-        selections[candidate.id] = Self(
-          id: candidate.id, operatorNames: operators.map(\.name).sorted(),
-          expectedChargingPoints: operators.reduce(0) { $0 + $1.chargingPointCount }
+        selections[candidate.id] = (
+          Self(
+            id: candidate.id, operatorNames: operators.map(\.name).sorted(),
+            expectedChargingPoints: operators.reduce(0) { $0 + $1.chargingPointCount }
+          ), candidate.actualDrivingDistance
         )
       }
     }
-    return selections.values.sorted { $0.id.uuidString < $1.id.uuidString }
+    return selections.values.sorted { lhs, rhs in
+      if lhs.drivingDistance == rhs.drivingDistance {
+        return lhs.selection.id.uuidString < rhs.selection.id.uuidString
+      }
+      return lhs.drivingDistance < rhs.drivingDistance
+    }.map(\.selection)
   }
 }
 
@@ -170,7 +177,8 @@ private struct AvailabilityResponseDTO: Decodable {
       guard availability.observedAt == nil || observedAt != nil,
         observedAt.map({ $0 <= generated }) ?? true,
         availability.unknown == availability.total
-          || observedAt.map({ generated.timeIntervalSince($0) <= 300 }) == true
+          || observedAt.map({ generated.timeIntervalSince($0) <= ParkAvailability.maximumLiveAge })
+            == true
       else { throw ChargingAvailabilityError.invalidResponse }
       values[candidate.id] = try ParkAvailability(
         knownAvailableCount: availability.knownAvailable,

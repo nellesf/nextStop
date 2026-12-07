@@ -1,6 +1,7 @@
 # Free charging data source research
 
-Research date: 2026-08-13; German and Swiss source evidence rechecked on 2026-08-15.
+Initial research: 2026-08-13. German and Swiss authority feeds checked on 2026-08-15.
+German operator availability checked on 2026-12-07.
 “Free/open” here is a technical screening, not legal advice. Re-check terms,
 attribution, caching, and redistribution before enabling a provider.
 
@@ -39,6 +40,7 @@ appears.
 |---|---|---|---|---|
 | EU | Country NAPs through AFIR/NAPCORE directory | Heterogeneous static/dynamic metadata/API catalogs | Statutory open access; protocols and operational quality vary | Discovery layer and country-by-country adapters |
 | Germany | Bundesnetzagentur Ladesäulenregister | Authoritative static locations, EVSE/power data; downloadable CSV | Official public register; no useful live availability in the register | Recommended first ingestion; exercises unknown-live behavior |
+| Germany | chargecloud and Tesla Germany via Mobilithek or MobiData BW | Dynamic EVSE status for a subset of register points | Operator data CC0. MobiData BW relay under DL-DE/BY 2.0 with attribution. See [ADR 0022](../adr/0022-german-live-and-park-availability.md). | Implemented for exact EVSE matches |
 | France | data.gouv.fr national IRVE base | Large consolidated static CSV/GeoJSON and APIs | Licence Ouverte / Open Licence | Early authority provider after vertical slice |
 | Netherlands | NDW DOT-NL | AFIR charging data, locations and dynamic status; OCPI/DATEX/GeoJSON access evolves | Official NAP platform managed for the ministry; open-data downloads/API | High-priority live provider |
 | Norway | NOBIL / Enova | Broad Norway/Sweden static and real-time data | Free registered API; CC BY 3.0 NO/NLOD references | High-priority non-EU provider |
@@ -144,6 +146,13 @@ as CC BY 4.0 and requires attribution as `bundesnetzagentur.de`. Each numbered
 `SteckertypenN` / `EVSE-IDN` block is one EVSE; semicolon-separated connector
 types inside that block do not increase the count. Static register rows always
 normalize to unknown, non-live availability.
+
+On 2026-12-07, the implemented adapter retrieved current chargecloud observations
+from the MobiData BW relay and a Tesla status delta directly from Mobilithek,
+both without credentials. A register match establishes only that a point can be
+identified. Its live status still needs an explicit observation within five
+minutes. The [charging refresh runbook](../operations/charging-refresh.md) records
+the publications, attribution, and delivery limits.
 
 The complete combined shadow import on 2026-08-15 used the current 2026-07-28
 German CSV plus the current Swiss static feed. It produced 133,206 valid

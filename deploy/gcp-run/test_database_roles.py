@@ -146,7 +146,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
           to_regnamespace('tiger') IS NULL,
           (SELECT indisvalid AND indisready FROM pg_index
            WHERE indexrelid = 'nextstop.charging_park_food_matches_park_lookup'::regclass)""", database=target)
-        self.assertEqual(result.stdout.strip(), "20|1|0|t|t")
+        self.assertEqual(result.stdout.strip(), f"{len(migrations)}|1|0|t|t")
         self.assertEqual(self.sql("nextstop_app", spatial_read, database=target).stdout, expected_park)
         self.assertEqual(self.sql("nextstop_app", spatial_read, database=source).stdout, expected_park)
 

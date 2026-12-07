@@ -82,10 +82,16 @@ class Fixture:
         args = {"config": self.config, "token_provider": lambda _: "private-identity" * 4,
                 "database": self.database, "queue": self.queue, "request": self.request,
                 "sleep": self.clock.sleep, "wall": self.clock.now, "monotonic": self.clock.now}
-        return live.verify(**(args | overrides))
+        return live.verify(**(args | {"campuses_without_live_ids": lambda ids: ids} | overrides))
 
 
 class LiveGateTests(unittest.TestCase):
+    def test_swiss_gate_requires_a_german_negative_control_without_live_ids(self):
+        fixture = Fixture()
+        with self.assertRaisesRegex(live.VerificationError, "No eligible"):
+            fixture.run(campuses_without_live_ids=lambda ids: [])
+        self.assertEqual(fixture.ch_requests, 0)
+
     def test_full_gate_binds_release_and_observes_one_publish_without_logging_private_payloads(self):
         fixture = Fixture()
         report = fixture.run()
@@ -118,7 +124,7 @@ class LiveGateTests(unittest.TestCase):
         def queue():
             fixture.queue_reads += 1
             return {**quiet(), "completedLastMinute": int(fixture.queue_reads > 1)}
-        with self.assertRaisesRegex(live.VerificationError, "DE-only"):
+        with self.assertRaisesRegex(live.VerificationError, "German fixture without live IDs"):
             fixture.run(queue=queue)
         self.assertEqual(fixture.ch_requests, 0)
 

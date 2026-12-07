@@ -176,11 +176,12 @@ final class CarPlayPresentationTests: XCTestCase {
 
     XCTAssertEqual(summary.title, "Fahrt")
     XCTAssertEqual(summary.destination, "Berlin Hauptbahnhof")
-    XCTAssertEqual(summary.criteria.count, 4)
+    XCTAssertEqual(summary.criteria.count, 5)
     XCTAssertEqual(summary.criteria[0].value, "100–150 km")
     XCTAssertEqual(summary.criteria[1].value, "mindestens 8")
-    XCTAssertEqual(summary.criteria[2].value, "150 kW")
-    XCTAssertEqual(summary.criteria[3].value, "McDonald's")
+    XCTAssertEqual(summary.criteria[2].value, "Aus")
+    XCTAssertEqual(summary.criteria[3].value, "150 kW")
+    XCTAssertEqual(summary.criteria[4].value, "McDonald's")
     XCTAssertEqual(summary.searchActionTitle, "Suche starten")
     XCTAssertEqual(summary.searchActionDetail, "Mit den aktuellen Filtern")
     XCTAssertEqual(summary.editActionTitle, "Filter ändern")
@@ -198,7 +199,7 @@ final class CarPlayPresentationTests: XCTestCase {
     let draft = RideSearchDraft(profile: profile)
     let presenter = CarPlayPresenter(localizer: germanLocalizer())
 
-    let restaurantCriterion = presenter.rideSummary(draft).criteria[3]
+    let restaurantCriterion = presenter.rideSummary(draft).criteria[4]
     let restaurantOptions = presenter.options(for: .foodChain, draft: draft)
 
     XCTAssertEqual(restaurantCriterion.title, "Restaurant")
@@ -218,12 +219,21 @@ final class CarPlayPresentationTests: XCTestCase {
 
     controller.apply(.distanceRange(.kilometers50To100))
     controller.apply(.minimumChargingPoints(.four))
+    controller.apply(.minimumAvailableChargingPoints(.two))
     controller.apply(.minimumPower(.threeHundredFifty))
     controller.apply(.foodChain(nil))
 
     let draft = try XCTUnwrap(controller.draft)
     let summary = CarPlayPresenter(localizer: germanLocalizer()).rideSummary(draft)
     XCTAssertEqual(summary.criteriaSummaryTitle, "50–100 km · mind. 4 Ladepunkte")
+    XCTAssertEqual(summary.criteria[2].value, "mind. 2 frei oder unbekannt")
+    let presenter = CarPlayPresenter(localizer: germanLocalizer())
+    let options = presenter.options(for: .minimumAvailableChargingPoints, draft: draft)
+    XCTAssertEqual(options.filter(\.selected).map(\.selection), [.minimumAvailableChargingPoints(.two)])
+    XCTAssertEqual(options.first?.selection, .minimumAvailableChargingPoints(nil))
+    controller.apply(.minimumAvailableChargingPoints(nil))
+    XCTAssertNil(controller.draft?.criteria.minimumAvailableChargingPoints)
+    XCTAssertNil(profile.criteria.minimumAvailableChargingPoints)
     XCTAssertEqual(summary.criteriaSummaryDetail, "ab 350 kW · Ohne Restaurantfilter")
     XCTAssertEqual(draft.sourceProfileID, profile.id)
     XCTAssertEqual(profile.criteria.distanceRange, .kilometers100To150)
@@ -295,6 +305,11 @@ final class CarPlayPresentationTests: XCTestCase {
     )
     XCTAssertEqual(presentation.points[0].operatorsActionTitle, "Ladeanbieter")
     XCTAssertNil(presentation.points[0].restaurantActionTitle)
+    var filteredCriteria = try makeProfile().criteria
+    filteredCriteria.minimumAvailableChargingPoints = .two
+    let filtered = CarPlayPresenter(localizer: germanLocalizer()).results(outcome, criteria: filteredCriteria)
+    XCTAssertEqual(filtered.points[1].summary, "0 sicher frei, 4 unbekannt")
+    XCTAssertTrue(filtered.points[1].detailSummary?.contains("0 sicher frei, 4 unbekannt") == true)
     XCTAssertEqual(presentation.coverageMessage, "Live-Daten teilweise verfügbar")
     XCTAssertEqual(presentation.attributionMessage, "© OpenStreetMap contributors")
   }
@@ -507,6 +522,9 @@ final class CarPlayPresentationTests: XCTestCase {
       "carplay.search.action.detail": "Mit den aktuellen Filtern",
       "carplay.filters.action": "Filter ändern",
       "carplay.filters.action.detail": "Nur für diese Fahrt",
+      "profile.available_charging_points": "Freie Ladepunkte",
+      "profile.available_charging_points.off": "Aus",
+      "carplay.criteria.available.value.format": "mind. %lld frei oder unbekannt",
       "carplay.criteria.summary.title.format": "%@ · mind. %lld Ladepunkte",
       "carplay.criteria.summary.detail.format": "ab %lld kW · %@",
       "carplay.criteria.no_restaurant": "Ohne Restaurantfilter",

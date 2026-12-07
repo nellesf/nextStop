@@ -8,6 +8,7 @@ final class ProfileFormStateTests: XCTestCase {
   func testNewProfileUsesCentralDefaultCriteria() {
     let state = ProfileFormState()
 
+    XCTAssertNil(state.minimumAvailableChargingPoints)
     XCTAssertEqual(state.distanceRange, SearchConfiguration.defaultCriteria.distanceRange)
     XCTAssertEqual(
       state.minimumChargingPoints,
@@ -84,6 +85,7 @@ final class ProfileFormStateTests: XCTestCase {
     let criteria = RideCriteria(
       distanceRange: .kilometers100To150,
       minimumChargingPoints: .sixteen,
+      minimumAvailableChargingPoints: .four,
       minimumPower: .threeHundred,
       foodChain: .burgerKing
     )
@@ -95,17 +97,21 @@ final class ProfileFormStateTests: XCTestCase {
       updatedAt: timestamp
     )
 
-    let state = ProfileFormState(profile: profile)
+    var state = ProfileFormState(profile: profile)
     let savedProfile = try state.makeProfile(now: timestamp.addingTimeInterval(60))
 
     XCTAssertEqual(state.destination, destination)
     XCTAssertEqual(state.distanceRange, criteria.distanceRange)
     XCTAssertEqual(state.minimumChargingPoints, criteria.minimumChargingPoints)
+    XCTAssertEqual(state.minimumAvailableChargingPoints, .four)
     XCTAssertEqual(state.minimumPower, criteria.minimumPower)
     XCTAssertTrue(state.requiresNearbyRestaurant)
     XCTAssertEqual(state.foodChain, criteria.foodChain)
     XCTAssertEqual(savedProfile.destination, destination)
     XCTAssertEqual(savedProfile.criteria, criteria)
+    state.minimumAvailableChargingPoints = nil
+    XCTAssertNil(try state.makeProfile(now: timestamp).criteria.minimumAvailableChargingPoints)
+    XCTAssertEqual(state.minimumChargingPoints, .sixteen)
   }
 
   func testRestaurantModeRequiresAChainBeforeSaving() throws {

@@ -59,6 +59,7 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
       criteria: RideCriteria(
         distanceRange: .kilometers100To150,
         minimumChargingPoints: .eight,
+        minimumAvailableChargingPoints: .two,
         minimumPower: .oneHundredFifty,
         foodChain: .burgerKing
       )

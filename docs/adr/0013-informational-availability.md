@@ -1,6 +1,6 @@
 # ADR 0013: Availability is informational
 
-- Status: Accepted
+- Status: Partially superseded by [ADR 0022](0022-german-live-and-park-availability.md) on 2026-12-07. The informational behavior remains the default.
 - Date: 2026-08-17
 
 ## Context

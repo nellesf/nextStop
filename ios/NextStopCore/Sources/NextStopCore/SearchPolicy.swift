@@ -5,12 +5,26 @@ public struct ChargingParkSearchPolicy: Sendable {
 
   public func selectResults(
     from candidates: [EnrichedChargingParkCandidate],
-    criteria: RideCriteria
+    criteria: RideCriteria,
+    now: Date = Date()
   ) -> [RouteSearchResult] {
-    Array(
-      rankedResults(from: candidates, criteria: criteria)
-        .prefix(SearchConfiguration.maximumResultCount)
-    )
+    let ranked = rankedResults(from: candidates, criteria: criteria)
+    guard criteria.minimumAvailableChargingPoints != nil else {
+      return Array(ranked.prefix(SearchConfiguration.maximumResultCount))
+    }
+    let checked = ranked.compactMap { result in
+      restrictToOperators(
+        result, operatorNames: Set(result.operatorChargingPoints.map(\.name)),
+        criteria: criteria, now: now)
+    }
+    return Array(checked.sorted(by: Self.precedes).prefix(SearchConfiguration.maximumResultCount))
+  }
+
+  public static func precedes(_ lhs: RouteSearchResult, _ rhs: RouteSearchResult) -> Bool {
+    if lhs.candidate.actualDrivingDistance == rhs.candidate.actualDrivingDistance {
+      return lhs.id.uuidString < rhs.id.uuidString
+    }
+    return lhs.candidate.actualDrivingDistance < rhs.candidate.actualDrivingDistance
   }
 
   /// All qualified results, before application-level place confirmation and the final limit.
@@ -22,13 +36,7 @@ public struct ChargingParkSearchPolicy: Sendable {
       evaluate(candidate, criteria: criteria)
     }
 
-    return groupByRestaurant(matchingResults, criteria: criteria)
-      .sorted { lhs, rhs in
-        if lhs.candidate.actualDrivingDistance == rhs.candidate.actualDrivingDistance {
-          return lhs.id.uuidString < rhs.id.uuidString
-        }
-        return lhs.candidate.actualDrivingDistance < rhs.candidate.actualDrivingDistance
-      }
+    return groupByRestaurant(matchingResults, criteria: criteria).sorted(by: Self.precedes)
   }
 
   /// Restricts an already qualified result without changing its park boundaries or route evidence.
@@ -36,14 +44,32 @@ public struct ChargingParkSearchPolicy: Sendable {
   public func restrictToOperators(
     _ result: RouteSearchResult,
     operatorNames: Set<String>,
-    criteria: RideCriteria
+    criteria: RideCriteria,
+    availability: [UUID: ParkAvailability]? = nil,
+    candidateIDs: Set<UUID>? = nil,
+    now: Date = Date()
   ) -> RouteSearchResult? {
     let confirmedNames = operatorNames.intersection(result.operatorChargingPoints.map(\.name))
     let retainedCandidates = result.candidates.filter { candidate in
-      candidate.park.operatorChargingPoints
+      guard candidateIDs?.contains(candidate.id) ?? true else { return false }
+      let confirmedCount = candidate.park.operatorChargingPoints
         .filter { confirmedNames.contains($0.name) }
         .reduce(0) { $0 + $1.chargingPointCount }
-        >= criteria.minimumChargingPoints.rawValue
+      guard confirmedCount >= criteria.minimumChargingPoints.rawValue else { return false }
+      guard let minimum = criteria.minimumAvailableChargingPoints else { return true }
+      // A demand response covers the selected operators. On older servers the park-wide
+      // count only bounds how many of the confirmed EVSEs could still be available.
+      let reading = availability == nil ? candidate.park.availability : availability?[candidate.id]
+      let possible: Int
+      if let reading, let observed = reading.lastLiveObservationAt,
+        (0..<ParkAvailability.maximumLiveAge).contains(now.timeIntervalSince(observed)),
+        availability == nil || reading.totalCount == confirmedCount
+      {
+        possible = min(confirmedCount, reading.knownAvailableCount + reading.unknownCount)
+      } else {
+        possible = confirmedCount
+      }
+      return possible >= minimum.rawValue
     }.sorted { lhs, rhs in
       if lhs.actualDrivingDistance == rhs.actualDrivingDistance {
         return lhs.id.uuidString < rhs.id.uuidString

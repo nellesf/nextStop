@@ -113,9 +113,9 @@ may remain visible only with an explicit stale label.
 - `complete`: all deduplicated EVSEs have fresh usable live state
 - `lastLiveObservationAt?`
 
-Availability is informational only. Neither complete nor partial live state can
-include or exclude a candidate. UI copy must distinguish complete counts from
-partial/unknown availability.
+The optional park minimum uses `knownAvailableCount + unknownCount`. Display
+confirmed availability and unknown coverage separately; apply the minimum only
+after power qualification, deduplication and Apple operator confirmation.
 
 ### `PowerCapability`
 
@@ -140,8 +140,8 @@ The static projection build materializes these summaries once per centrally
 supported `minimumPowerKW` option. The search selects one row instead of joining,
 deduplicating, and aggregating every EVSE for every request. Fine-park and campus
 membership are stored as normalized relational rows for efficient joins. Fresh
-live observations remain separate and are merged only for the selected result
-page, preserving the rule that availability is informational.
+live observations remain separate. The demand endpoint aggregates the selected
+park IDs and operators. The legacy endpoint includes counts on the requested page.
 
 Passenger-car access is a boundary of the search projection. An evidence-backed
 exact-operator policy removes locations known to forbid passenger cars before
@@ -274,6 +274,7 @@ The domain exposes ordered configuration rather than scattering literals:
 
 - distance: 15–50, 50–100, 100–150 km;
 - minimum EVSEs: 2, 4, 6, 8, 10, 12, 16, 20;
+- optional free EVSE minimum: off, 1, 2, 4, 6, 8 or 10;
 - power: 11, 22, 50, 100, 150, 200, 250, 300, 350, 400 kW;
 - restaurant: not required (`foodChain = nil`), or required with McDonald's,
   Burger King, KFC, or Subway;
@@ -283,8 +284,7 @@ The domain exposes ordered configuration rather than scattering literals:
 
 Approved non-profile defaults are 50–100 km, at least 4 EVSEs, at least 100 kW, and
 no required nearby restaurant (`foodChain = nil`). They are visible on the ride
-summary and are never hidden or automatically adjusted. Availability is displayed
-only as information and is not a criterion.
+summary and are never hidden or automatically adjusted. The free-EVSE minimum defaults to off.
 
 Each option has a stable machine ID and localization key. API DTOs transmit stable
 values, never localized labels.

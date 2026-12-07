@@ -38,9 +38,9 @@ void test("separate API instances enqueue identical provider-only tasks in a min
   };
   const now = Date.parse("2026-10-04T10:00:00Z");
   const first = new CloudTasksRefreshSignal(configuration, client, () => now);
-  assert.equal(await first.signal(), true);
-  assert.equal(await new CloudTasksRefreshSignal(configuration, client, () => now + 59_999).signal(), true);
-  assert.equal(await new CloudTasksRefreshSignal(configuration, client, () => now + 60_000).signal(), true);
+  assert.equal(await first.signal("ich_tanke_strom"), true);
+  assert.equal(await new CloudTasksRefreshSignal(configuration, client, () => now + 59_999).signal("ich_tanke_strom"), true);
+  assert.equal(await new CloudTasksRefreshSignal(configuration, client, () => now + 60_000).signal("ich_tanke_strom"), true);
   assert.equal(requests[0]?.task?.name, requests[1]?.task?.name);
   assert.notEqual(requests[0]?.task?.name, requests[2]?.task?.name);
   for (const request of requests) {
@@ -57,6 +57,11 @@ void test("separate API instances enqueue identical provider-only tasks in a min
     assert.deepEqual(request.task?.dispatchDeadline, { seconds: 300 });
     assert.doesNotMatch(http.body.toString(), /candidate|route|profile|key|token|operator/u);
   }
+  assert.ok(await first.signal("tesla_de"));
+  assert.ok(await first.signal("chargecloud"));
+  assert.equal(new Set([requests[0]?.task?.name, requests[3]?.task?.name, requests[4]?.task?.name]).size, 3);
+  assert.deepEqual(requests.slice(3).map((entry) => entry.task?.httpRequest?.body?.toString()),
+    ['{"providerId":"tesla_de"}', '{"providerId":"chargecloud"}']);
   await first.close(); assert.equal(closed, 1);
 });
 
@@ -65,7 +70,7 @@ void test("only ALREADY_EXISTS counts as accepted; credential/permission/provide
     const signal = new CloudTasksRefreshSignal(configuration, {
       createTask: () => Promise.reject(Object.assign(new Error("private credential and task body"), { code })), close: () => Promise.resolve(),
     });
-    assert.equal(await signal.signal(), expected);
+    assert.equal(await signal.signal("ich_tanke_strom"), expected);
   }
 });
 
@@ -74,7 +79,7 @@ void test("enqueue has an overall deadline even when lazy client initialization 
   const waiting = Object.assign(new Promise<never>(() => {}), { cancel: () => { cancelled = true; } });
   const signal = new CloudTasksRefreshSignal(configuration, { createTask: () => waiting, close: () => Promise.resolve() });
   const started = performance.now();
-  assert.equal(await signal.signal(), false);
+  assert.equal(await signal.signal("ich_tanke_strom"), false);
   assert.equal(cancelled, true);
   assert.ok(performance.now() - started < cloudLiveRefreshLimits.enqueueMilliseconds + 1_500);
 });

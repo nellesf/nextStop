@@ -29,7 +29,7 @@ counts and native-place handoff. Neither surface opens a guessed place; the user
 may start navigation from Apple Maps.
 The same application flow is connected to a template-native CarPlay scene with
 profile and saved-destination selection, a ride summary with immediate search or
-filter-edit actions and all four current criteria, ride-scoped fixed filter
+filter-edit actions and the current criteria, ride-scoped fixed filter
 choices, and stable maximum-five POI results. Each picker result shows its qualifying
 EVSE total and actual driving distance on two lines. The selected result keeps its
 place name and asks where to go when a restaurant is available; without a
@@ -43,7 +43,8 @@ recent-destination list are shared by the iPhone and CarPlay surfaces. A localiz
 App Intent lets Siri resolve a spoken destination through MapKit and open the same
 ride preparation. The strict
 TypeScript/Fastify backend now discovers and imports the current official
-Bundesnetzagentur register automatically, joins the official Swiss
+Bundesnetzagentur register automatically, matches fresh chargecloud and Tesla status
+reports to unique German EVSEs, joins the official Swiss
 `ich-tanke-strom` static and live feeds by EVSE identity, builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned
 PostGIS static/live snapshots atomically, and serves exact 5 km route-corridor
@@ -79,12 +80,16 @@ it can receive reports.
 - EVSEs (simultaneously usable charging positions), not cabinets or connectors,
   are counted.
 - The minimum-power filter is applied to individual EVSEs before candidate-wide
-  deduplication, per-operator counts, minimum size, and informational availability
+  deduplication, per-operator counts, minimum size, and availability
   are derived. Counts cover the whole campus without food and one fine park before
   restaurant grouping with food. Before final results, only operators confirmed by
   the existing Apple charger matcher remain visible and count toward the EVSE
   minimum, which is rechecked per campus or independently per fine park.
-- Availability remains informational and never filters a candidate.
+- The optional minimum of free charging points counts confirmed free and unknown
+  EVSEs across the confirmed operators of each campus or individual food-matched
+  park. Fully occupied, reserved or out-of-service points cannot satisfy it.
+  Results distinguish confirmed free from unknown. The default is off. See
+  [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
 - A selected food chain must be within 500 m geodesic distance of the
   power-filtered fine-park navigation coordinate.
 - With a selected food chain, fine parks that match the same stable restaurant POI
@@ -110,10 +115,10 @@ it can receive reports.
 
 ## Architecture
 
-Staging can opt into [monthly static imports and demand-driven Swiss
-availability](docs/adr/0019-demand-driven-staging-ingestion.md). Availability is
-loaded separately after results appear and never blocks or changes search. Its
-shared cache and worker lease replace idle live polling. Production keeps its
+Staging can opt into [monthly static imports and demand-driven
+availability](docs/adr/0019-demand-driven-staging-ingestion.md). The app requests
+status while selecting parks when a minimum availability is set, or after results
+appear when it is off. Shared snapshots and worker leases replace idle live polling. Production keeps its
 existing schedule until separately released. The subsequent staging hosting
 decision uses [Cloud Run and small Cloud SQL](docs/adr/0020-cloud-run-cloud-sql-staging.md),
 with bounded jobs and private provider caches. Application instances can scale to

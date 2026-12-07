@@ -300,8 +300,8 @@ TEST_DATABASE_URL=postgresql://127.0.0.1/nextstop_test npm run test:integration
 
 The suite recreates only the `nextstop` schema in that dedicated test database.
 It verifies the inclusive 5 km corridor boundary, a bounding-box false positive,
-informational availability behavior, GiST index use, automatic authority-feed refresh,
-Swiss live-status joins, atomic publication, and stable pagination across
+availability counts independent of static candidate eligibility, GiST index use, automatic authority-feed refresh,
+German and Swiss live-status joins, atomic publication, and stable pagination across
 projection changes.
 
 With `DATABASE_URL` configured, run pending migrations explicitly and start the
@@ -309,7 +309,8 @@ search API and provider worker as separate processes. Physical-device App Attest
 also uses the separately started authentication service described below. The
 worker immediately discovers and downloads the current official
 Bundesnetzagentur CSV, downloads Swiss static data, publishes the combined
-projection, and refreshes Swiss live availability every minute. Neither HTTP
+projection, and refreshes live availability for the configured runtime. In demand mode
+the secondary availability endpoint triggers per-provider refreshes. Neither HTTP
 service runs migrations or ingestion. The manual import command remains a
 recovery tool documented in
 [`docs/operations/bundesnetzagentur-import.md`](operations/bundesnetzagentur-import.md).
@@ -528,9 +529,11 @@ target, refresh signing assets, and run one integrated acceptance pass:
    and disconnect/reconnect CarPlay. Each abandoned lookup must be cancelled or
    invalidated; a late result must neither open Maps nor show an error over the
    current screen. Repeat one successful target to verify ride-local cache reuse.
-7. Use a Swiss route to verify current `ich-tanke-strom` availability. On German
-   Bundesnetzagentur-only records, verify the honest “unbekannt” state; the static
-   German authority feed does not contain nationwide live availability.
+7. Test a Swiss route with `ich-tanke-strom` and a German route with exact EVSE
+   matches for chargecloud or Tesla. Check that confirmed free and unknown are
+   distinct and that an unmatched German park can qualify through unknown EVSEs.
+   With the minimum on, a park known to have too few qualifying points must give
+   way to the next eligible park by driving distance.
 
 This is the single user acceptance build requested for the integrated milestone;
 CI builds before entitlement approval are verification runs, not user acceptance

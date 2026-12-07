@@ -28,6 +28,7 @@ final class ProfileRepositoryTests: XCTestCase {
       criteria: RideCriteria(
         distanceRange: .kilometers100To150,
         minimumChargingPoints: .eight,
+        minimumAvailableChargingPoints: .two,
         minimumPower: .oneHundredFifty,
         foodChain: .mcdonalds
       ),
@@ -83,7 +84,7 @@ final class ProfileRepositoryTests: XCTestCase {
       timestamp: Date(timeIntervalSince1970: 1_700_000_000)
     )
     let stored = StoredProfile(profile: profile)
-    stored.minimumAvailablePointsRawValue = 999
+    stored.minimumAvailablePointsRawValue = 2
     container.mainContext.insert(stored)
     try container.mainContext.save()
 

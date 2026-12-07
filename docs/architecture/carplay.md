@@ -41,7 +41,7 @@ Root list
       +-- Favorites                              |
                                                    v
 Ride summary (ride-scoped copy)
-  Destination + compact summary of all four current criteria
+  Destination + compact summary of the current criteria
   [Search] -----------------------------------------+
   [Edit filters]                                    |
       |                                            |
@@ -110,8 +110,8 @@ truncation, and touch/knob layout; visual mockups illustrate content and flow, n
 a custom vehicle UI.
 
 If availability is incomplete, never print a fully known-looking count. Use a
-localized variant such as “mind. 3 frei · teilweise unbekannt”. When every EVSE has
-unknown availability, omit the redundant unknown status line. Opening status is
+localized count such as “3 sicher frei, 2 unbekannt”. With the minimum enabled,
+show the unknown count even if every EVSE is unknown. Opening status is
 added only from reliable explicit data.
 
 ## Apple Maps actions
@@ -213,16 +213,15 @@ components as the iPhone flow.
 Results use `CPPointOfInterestTemplate`; its picker and map receive the same stable
 zero-to-five result snapshot. Partial or unavailable live coverage remains visible
 in detail text, a manual refresh creates a new snapshot, and panning never changes
-or re-ranks the result. No-results keeps all four criteria available for an
+or re-ranks the result. No-results keeps the criteria available for an
 explicit user change. Selecting a no-food result opens the operator list directly;
 restaurant results offer the operator list and restaurant action in their detail
 card. Both use the native Apple place handoff described above.
 
 Each result labels the applied minimum-power criterion as “N kW or higher”; it does
 not present the park's highest observed EVSE power as though every EVSE provided
-that value. Known complete or partial live availability remains informational.
-When every EVSE has unknown availability, the result omits the redundant unknown
-status line.
+that value. The optional free-EVSE minimum is checked per park. Counts in the result continue to distinguish confirmed free and unknown.
+With the minimum off, the result can omit an all-unknown status line.
 
 CarPlay performs a location-readiness preflight and never triggers first-time or
 reduced-accuracy permission UI while driving. Missing setup is explained on the

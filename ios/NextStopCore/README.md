@@ -11,7 +11,8 @@ as a local package.
 - Approved defaults for rides without a profile.
 - Integer meter/kilowatt value types with decoding validation.
 - Charging-park, availability, source, POI, profile, and ride-draft models.
-- Informational partial/unknown availability modeling without filtering.
+- Separate available, unavailable, and unknown EVSE counts. The optional availability
+  minimum counts confirmed available and unknown EVSEs at the selected power.
 - Exact domain filters for corridor, driving range, EVSE count, power, and food.
 - Actual-driving-distance-only ordering and maximum-five result cap.
 - Ride-scoped profile copy semantics.

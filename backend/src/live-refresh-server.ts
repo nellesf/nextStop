@@ -1,6 +1,6 @@
 import { cloudLiveRefreshConfiguration } from "./application/cloud-tasks-refresh-signal.js";
 import { CloudLiveRefresh, createCloudLiveRefreshApp, GoogleTaskAuthenticator } from "./jobs/cloud-live-refresh.js";
-import { refreshSwissLiveAvailability } from "./jobs/refresh-providers.js";
+import { refreshLiveProvider } from "./jobs/refresh-providers.js";
 import { createDatabasePool } from "./persistence/database.js";
 import { PostgresLiveRefreshControl } from "./persistence/live-refresh-control.js";
 import { deploymentRuntime, httpShutdownGraceMilliseconds } from "./runtime/deployment-runtime.js";
@@ -23,7 +23,7 @@ const controlPool = createDatabasePool(databaseURL, {
   queryTimeoutMilliseconds: 5_000, statementTimeoutMilliseconds: 3_000,
 });
 const controller = new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPool),
-  (lease) => refreshSwissLiveAvailability(pool, { liveRefreshLease: lease, inlineLiveRetention: false }));
+  (lease) => refreshLiveProvider(pool, lease.providerId, { liveRefreshLease: lease, inlineLiveRetention: false }));
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), () => {
   process.stderr.write('{"event":"live_task_refresh_failed"}\n');
 });

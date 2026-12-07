@@ -89,10 +89,27 @@ final class RideAvailabilityController: ObservableObject {
     cancel()
     let currentGeneration = generation
     guard isActive, let context = outcome.availabilityContext, let fetcher else { return }
-    let selections = ChargingAvailabilitySelection.from(outcome.results)
+    let selections = ChargingAvailabilitySelection.from(outcome.results).filter { selection in
+      guard let initial = outcome.initialAvailability[selection] else { return true }
+      if initial.expiresAt > now() {
+        values[selection.id] = initial.value
+        expires[selection.id] = initial.expiresAt
+      }
+      return initial.refreshPending || initial.refreshAfter <= now()
+    }
+    if !values.isEmpty {
+      onChange()
+      scheduleExpiration(generation: currentGeneration, onChange: onChange)
+    }
     guard !selections.isEmpty else { return }
     for offset in stride(from: 0, to: selections.count, by: 50) {
       let batch = Array(selections[offset..<min(offset + 50, selections.count)])
+      if let retryAt = batch.compactMap({ outcome.initialAvailability[$0]?.refreshAfter }).min(),
+        retryAt > now(),
+        batch.allSatisfy({ outcome.initialAvailability[$0]?.refreshPending == true })
+      {
+        do { try await sleep(min(30, retryAt.timeIntervalSince(now()))) } catch { return }
+      }
       for attempt in 0...3 {
         do {
           try Task.checkCancellation()
@@ -116,7 +133,8 @@ final class RideAvailabilityController: ObservableObject {
           for (id, value) in response.candidates {
             let expiry = min(
               response.contextExpiresAt,
-              value.lastLiveObservationAt?.addingTimeInterval(300) ?? response.generatedAt
+              value.lastLiveObservationAt?.addingTimeInterval(ParkAvailability.maximumLiveAge)
+                ?? response.generatedAt
             )
             if expiry > now() {
               values[id] = value

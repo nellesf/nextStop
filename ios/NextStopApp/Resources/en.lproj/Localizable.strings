@@ -16,6 +16,7 @@
 "carplay.filters.action" = "Edit filters";
 "carplay.filters.action.detail" = "For this ride only";
 "carplay.filters.title" = "Filters for this ride";
+"carplay.criteria.available.value.format" = "min. %lld available or unknown";
 "carplay.criteria.summary.title.format" = "%@ · min. %lld charging points";
 "carplay.criteria.summary.detail.format" = "%lld kW or higher · %@";
 "carplay.criteria.no_restaurant" = "No restaurant filter";
@@ -72,6 +73,9 @@
 "profile.distance_range" = "Charging stop";
 "profile.distance_to_stop" = "Distance to charging stop";
 "profile.food_distance.info.format" = "At most %lld m from the charging park";
+"profile.available_charging_points" = "Available charging points";
+"profile.available_charging_points.description" = "The minimum includes charging points at the selected power across all confirmed operators in the park when they are available or their status is unknown.";
+"profile.available_charging_points.off" = "Off";
 "profile.minimum_charging_points" = "Minimum charging points";
 "profile.minimum_power" = "Minimum power";
 "profile.minimum_power.option_count.format" = "%lld power levels";
@@ -106,6 +110,9 @@
 "licenses.geofabrik" = "Geofabrik download page";
 "licenses.charging.title" = "Charging stations";
 "licenses.charging.description" = "German charging data comes from the Bundesnetzagentur charging-station register (CC BY 4.0); Swiss data comes from the Swiss Federal Office of Energy via ich-tanke-strom.ch.";
+"licenses.charging.live.description" = "chargecloud and Tesla publish the status of individual German charging points under CC0. nextStop matches reports from Mobilithek and MobiData BW to the charging register and summarizes them by charging park.";
+"licenses.charging.live.relayLicense" = "MobiData BW · Data Licence Germany – Attribution 2.0";
+"licenses.charging.live.relaySource" = "MobiData BW · EV charging stations";
 "licenses.maps.title" = "Route & Navigation";
 "licenses.maps.description" = "Apple MapKit calculates the route and actual driving distances. Apple Maps provides navigation.";
 "ride.criteria" = "Criteria for this ride";
@@ -137,7 +144,7 @@
 "ride.apple_maps.error.title" = "Apple Maps could not be opened";
 "ride.apple_maps.error.description" = "Apple Maps is currently unavailable. Try again.";
 "ride.coverage.degraded.title" = "Live data partially available";
-"ride.coverage.degraded.description" = "Missing or stale status remains unknown and never falsely excludes a charging park.";
+"ride.coverage.degraded.description" = "Missing or stale reports appear as unknown. They count toward the minimum when the available charging points filter is on.";
 "ride.coverage.stale.title" = "Charging data is not current";
 "ride.coverage.stale.description" = "The last complete dataset is shown. Refresh the search with a stable connection.";
 "ride.search.action" = "Find charging parks";

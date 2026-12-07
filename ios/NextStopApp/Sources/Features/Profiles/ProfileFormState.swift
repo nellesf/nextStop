@@ -27,6 +27,7 @@ struct ProfileFormState: Equatable {
   var destination: SavedDestination?
   var distanceRange: DistanceRangeOption
   var minimumChargingPoints: MinimumChargingPointsOption
+  var minimumAvailableChargingPoints: MinimumAvailableChargingPointsOption?
   var minimumPower: MinimumPowerOption
   var requiresNearbyRestaurant: Bool
   var foodChain: FoodChain?
@@ -41,6 +42,7 @@ struct ProfileFormState: Equatable {
     minimumChargingPoints =
       profile?.criteria.minimumChargingPoints
       ?? SearchConfiguration.defaultCriteria.minimumChargingPoints
+    minimumAvailableChargingPoints = profile?.criteria.minimumAvailableChargingPoints
     minimumPower =
       profile?.criteria.minimumPower ?? SearchConfiguration.defaultCriteria.minimumPower
     let initialFoodChain =
@@ -76,6 +78,7 @@ struct ProfileFormState: Equatable {
       criteria: RideCriteria(
         distanceRange: distanceRange,
         minimumChargingPoints: minimumChargingPoints,
+        minimumAvailableChargingPoints: minimumAvailableChargingPoints,
         minimumPower: minimumPower,
         foodChain: requiresNearbyRestaurant ? foodChain : nil
       ),

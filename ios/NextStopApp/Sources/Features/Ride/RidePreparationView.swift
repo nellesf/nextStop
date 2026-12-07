@@ -58,7 +58,8 @@ struct RidePreparationView: View {
     let candidateSearcher = RideCandidateSearchCoordinator(
       pageSearcher: candidatePageSearcher,
       enricher: MapKitCandidateEnricher(distanceProvider: routePlanner),
-      resultChecker: AppleChargingResultChecker(placeChecker: resolver)
+      resultChecker: AppleChargingResultChecker(placeChecker: resolver),
+      availabilityFetcher: candidatePageSearcher as? any ChargingAvailabilityFetching
     )
     _viewModel = StateObject(
       wrappedValue: RidePreparationViewModel(
@@ -149,6 +150,11 @@ struct RidePreparationView: View {
       }
       LabeledContent("profile.minimum_charging_points") {
         Text(LocalizedFormat.minimumCount(viewModel.draft.criteria.minimumChargingPoints.rawValue))
+      }
+      if let minimum = viewModel.draft.criteria.minimumAvailableChargingPoints {
+        LabeledContent("profile.available_charging_points") {
+          Text(verbatim: LocalizedFormat.minimumCount(minimum.rawValue))
+        }
       }
       LabeledContent("profile.minimum_power") {
         Text(LocalizedFormat.kilowatts(viewModel.draft.criteria.minimumPower.rawValue))
@@ -626,7 +632,9 @@ struct RidePreparationView: View {
 
   @ViewBuilder
   private func availabilityContent(_ availability: ParkAvailability) -> some View {
-    if let availability = availabilityText(availability) {
+    if let availability = LocalizedFormat.availability(
+      availability, showAllUnknown: viewModel.draft.criteria.minimumAvailableChargingPoints != nil
+    ) {
       Divider()
 
       Label {
@@ -639,29 +647,6 @@ struct RidePreparationView: View {
       .foregroundStyle(.secondary)
       .padding(.vertical, 8)
     }
-  }
-
-  private func availabilityText(_ availability: ParkAvailability) -> String? {
-    if availability.unknownCount == availability.totalCount {
-      return nil
-    }
-    if availability.isComplete {
-      return String.localizedStringWithFormat(
-        NSLocalizedString(
-          "ride.result.availability.complete.format",
-          comment: "Known available charging points"
-        ),
-        Int64(availability.knownAvailableCount)
-      )
-    }
-    return String.localizedStringWithFormat(
-      NSLocalizedString(
-        "ride.result.availability.partial.format",
-        comment: "Known available and unknown charging points"
-      ),
-      Int64(availability.knownAvailableCount),
-      Int64(availability.unknownCount)
-    )
   }
 
   private func failureCard(_ failure: RidePreparationFailure) -> some View {

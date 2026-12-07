@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import type { NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
+export type { NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import { normalizeProviderEVSEKey } from "../../domain/evse-identity.js";
 import type {
   AvailabilityState,
@@ -10,14 +12,6 @@ import { ichTankeStromDescriptor } from "./descriptor.js";
 
 const maximumOperatorBatches = 1_000;
 const maximumRecords = 100_000;
-
-export interface NormalizedAvailabilityObservation {
-  readonly providerEVSEKey: string;
-  readonly nativeIdentity: string;
-  readonly state: AvailabilityState;
-  readonly observedAt: string;
-  readonly sourceReference: SourceReference;
-}
 
 export interface IchTankeStromLiveFeedResult {
   readonly observations: readonly NormalizedAvailabilityObservation[];

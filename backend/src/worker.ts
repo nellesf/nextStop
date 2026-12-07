@@ -1,5 +1,5 @@
 import { createLiveRefreshApp, DemandLiveRefresh } from "./jobs/demand-live-refresh.js";
-import { refreshSwissLiveAvailability } from "./jobs/refresh-providers.js";
+import { refreshLiveProvider } from "./jobs/refresh-providers.js";
 import { PostgresLiveRefreshControl } from "./persistence/live-refresh-control.js";
 import { ProviderIngestionCoordinator } from "./jobs/provider-ingestion-coordinator.js";
 import { createDatabasePool } from "./persistence/database.js";
@@ -23,7 +23,7 @@ const refreshControlPool = demandLiveAvailability ? createDatabasePool(databaseU
 }) : undefined;
 const demandRefresh = refreshControlPool === undefined ? undefined : new DemandLiveRefresh(
   new PostgresLiveRefreshControl(refreshControlPool),
-  (lease) => refreshSwissLiveAvailability(pool, { liveRefreshLease: lease }),
+  (lease) => refreshLiveProvider(pool, lease.providerId, { liveRefreshLease: lease }),
   () => writeOperationalLog("warn", { event: "live-provider-refresh-failed" }, "On-demand availability refresh failed; existing data retained."),
 );
 const refreshApp = demandRefresh === undefined ? undefined : createLiveRefreshApp(demandRefresh, process.env.LIVE_REFRESH_TOKEN ?? "");

@@ -33,7 +33,9 @@ documented harness and preserve the requested main app source.
    the charging park, including the exit/detour. Never label straight-line or
    main-route progress as driving distance.
 3. Count EVSEs, not cabinets and not connectors.
-4. Availability is informational only and never affects candidate inclusion.
+4. The optional free-EVSE minimum counts confirmed free plus unknown, once per
+   power-qualified EVSE across confirmed operators in a campus or individual food-matched park.
+   Apply it before restaurant grouping and the five-result limit. Show free and unknown separately.
 5. The selected food chain must be within 500 m geodesic distance. Opening status
    is informational and missing hours never fail a filter.
 6. Apply all filters first, sort only by actual driving distance ascending, and

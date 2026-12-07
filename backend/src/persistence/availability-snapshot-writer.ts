@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { assertLiveRefreshLease, type LiveRefreshLease } from "./live-refresh-control.js";
-
-import type { NormalizedAvailabilityObservation } from "../providers/ich-tanke-strom/live-provider.js";
+import { availabilityLimits } from "../application/candidate-availability.js";
+import type { NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 
 export interface AvailabilitySnapshotMetadata {
   readonly id: string;
@@ -98,7 +98,7 @@ export class AvailabilitySnapshotWriter {
     quarantineCount: number,
     publishedAt: string,
     lease?: LiveRefreshLease,
-  ): Promise<void> {
+  ): Promise<string> {
     if (recordCount <= 0) {
       throw new Error("An availability snapshot must contain observations.");
     }
@@ -107,16 +107,33 @@ export class AvailabilitySnapshotWriter {
       await client.query("BEGIN");
       if (lease !== undefined) await assertLiveRefreshLease(client, lease);
       await client.query("SELECT pg_advisory_xact_lock(684237155161395696)");
-      const snapshot = await client.query<{ readonly providerId: string }>(
-        `SELECT provider_id AS "providerId"
+      const snapshot = await client.query<{ readonly providerId: string; readonly observedAt: Date; readonly sourceHash: string }>(
+        `SELECT provider_id AS "providerId", observed_at AS "observedAt", source_hash AS "sourceHash"
          FROM nextstop.availability_snapshots
          WHERE id = $1 AND status = 'building'
          FOR UPDATE`,
         [snapshotId],
       );
-      const providerId = snapshot.rows[0]?.providerId;
-      if (providerId === undefined) {
+      const building = snapshot.rows[0];
+      if (building === undefined) {
         throw new Error("Availability snapshot is not in the building state.");
+      }
+      const { providerId } = building;
+      if (lease !== undefined && providerId !== lease.providerId) throw new Error("Availability lease provider mismatch.");
+      const previous = await client.query<{ readonly id: string; readonly newer: boolean; readonly duplicate: boolean }>(
+        `SELECT id, observed_at > $2 AS newer, source_hash = $3 AS duplicate
+         FROM nextstop.availability_snapshots WHERE provider_id = $1 AND status = 'active'`,
+        [providerId, building.observedAt, building.sourceHash],
+      );
+      const active = previous.rows[0];
+      if (active?.duplicate === true) {
+        await client.query("DELETE FROM nextstop.availability_snapshots WHERE id = $1", [snapshotId]);
+        await client.query("COMMIT");
+        return active.id;
+      }
+      if (active !== undefined && (providerId === "chargecloud" || providerId === "tesla_de")) {
+        if (active.newer) throw new Error("Out-of-order availability publication.");
+        await suppressRegressiveStatuses(client, snapshotId, providerId, building.observedAt);
       }
       const actual = await client.query<{ readonly count: number }>(
         `SELECT count(*)::integer AS count
@@ -141,6 +158,7 @@ export class AvailabilitySnapshotWriter {
         throw new Error("Availability snapshot could not be published.");
       }
       await client.query("COMMIT");
+      return snapshotId;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -161,6 +179,7 @@ export class AvailabilitySnapshotWriter {
   async activeFresh(
     providerIds: readonly string[],
     notBefore: string,
+    notAfter: string,
   ): Promise<readonly AvailabilitySnapshotRow[]> {
     if (providerIds.length === 0) {
       return [];
@@ -173,9 +192,9 @@ export class AvailabilitySnapshotWriter {
        FROM nextstop.availability_snapshots
        WHERE status = 'active'
          AND provider_id = ANY($1::text[])
-         AND observed_at >= $2
+         AND observed_at BETWEEN $2 AND $3
        ORDER BY provider_id`,
-      [providerIds, notBefore],
+      [providerIds, notBefore, notAfter],
     );
     return result.rows;
   }
@@ -221,4 +240,28 @@ async function retireActiveSnapshot(client: PoolClient, providerId: string): Pro
      WHERE provider_id = $1 AND status = 'active'`,
     [providerId],
   );
+}
+
+// Both the source heartbeat and the EVSE time may lag a fetch by one live window.
+// Compare all potentially overlapping publications, including sparse intervening deltas.
+async function suppressRegressiveStatuses(client: PoolClient, incomingId: string, providerId: string, observedAt: Date): Promise<void> {
+  const earliest = new Date(observedAt.getTime() - 2 * availabilityLimits.maximumAgeSeconds * 1_000);
+  await client.query(`WITH regressions AS (
+    SELECT DISTINCT ON (reported.provider_evse_key) reported.provider_evse_key, previous.observed_at,
+      previous.availability_state, previous.source_reference ->> 'contentHash' AS content_hash
+    FROM nextstop.availability_snapshots prior
+    JOIN nextstop.availability_observations previous ON previous.snapshot_id = prior.id
+    JOIN nextstop.availability_observations reported ON reported.snapshot_id = $1 AND
+      reported.provider_evse_key = previous.provider_evse_key
+    WHERE prior.provider_id = $2 AND prior.status IN ('active', 'retired') AND prior.observed_at >= $3 AND
+      (previous.observed_at > reported.observed_at OR
+        (previous.observed_at = reported.observed_at AND previous.availability_state <> reported.availability_state))
+    ORDER BY reported.provider_evse_key, previous.observed_at DESC, prior.published_at DESC, prior.id
+  ) UPDATE nextstop.availability_observations incoming SET
+      availability_state = 'unknown', observed_at = greatest(previous.observed_at, incoming.observed_at),
+      source_reference = incoming.source_reference || jsonb_build_object('conflict', jsonb_build_object(
+        'previousState', previous.availability_state, 'previousObservedAt', previous.observed_at,
+        'previousContentHash', previous.content_hash, 'reportedState', incoming.availability_state))
+    FROM regressions previous WHERE incoming.snapshot_id = $1 AND incoming.provider_evse_key = previous.provider_evse_key`,
+  [incomingId, providerId, earliest]);
 }

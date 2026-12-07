@@ -1,6 +1,7 @@
 # ADR 0019: Monthly staging imports and demand-driven availability
 
 - Status: Accepted for staging
+- Subsequent change: [ADR 0022](0022-german-live-and-park-availability.md) adds two German feeds and a pre-display lookup when a minimum availability is selected.
 - Date: 2026-10-04
 - Owner authorization: implement the discussed monthly static imports and live
   availability on demand in staging, validate costs early, and do not exceed the

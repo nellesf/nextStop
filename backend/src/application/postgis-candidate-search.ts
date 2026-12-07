@@ -27,9 +27,22 @@ import {
   type AvailabilitySnapshotRow,
 } from "../persistence/availability-snapshot-writer.js";
 import { ichTankeStromDescriptor } from "../providers/ich-tanke-strom/descriptor.js";
+import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
+import { mobiDataAttribution } from "../providers/mobilithek/observations.js";
+import { pointLiveProvidersSQL } from "../persistence/point-live-providers.js";
 import { openStreetMapFoodPOIDescriptor } from "../providers/openstreetmap/descriptor.js";
 
 const pageSize = 50;
+
+const openStreetMapAttribution = {
+  id: openStreetMapFoodPOIDescriptor.id,
+  name: openStreetMapFoodPOIDescriptor.name,
+  notice: openStreetMapFoodPOIDescriptor.attributionNotice,
+  licenseName: openStreetMapFoodPOIDescriptor.licenseName,
+  licenseURL: openStreetMapFoodPOIDescriptor.licenseURL,
+  transportName: openStreetMapFoodPOIDescriptor.transportName,
+  transportURL: openStreetMapFoodPOIDescriptor.transportURL,
+};
 
 interface ProjectionRow {
   readonly id: string;
@@ -114,9 +127,11 @@ export class PostGISCandidateSearch implements CandidateSearching {
     if (demandLiveAvailability && this.availabilityContext === undefined) {
       throw new InvalidPaginationTokenError();
     }
+    const queryTime = this.now();
     const availabilitySnapshots = !demandLiveAvailability ? await this.resolveAvailabilitySnapshots(
       projection,
       page.snapshot,
+      queryTime,
     ) : [];
     const availabilitySnapshotIds = availabilitySnapshots
       .map(({ id }) => id)
@@ -128,6 +143,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       foodProjectionId,
       availabilitySnapshotIds,
       requestFingerprint,
+      ...(availabilitySnapshotIds.length > 0 ? { availabilityAsOf: queryTime.getTime() } : {}),
       ...(!demandLiveAvailability ? {} : { availabilityExpiresAt: this.now().getTime() + availabilityLimits.contextLifetimeSeconds * 1_000 }),
     };
     const rows = await this.candidates(
@@ -136,6 +152,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       request,
       page.cursor,
       foodProjectionId,
+      snapshot.availabilityAsOf,
     );
     // A retention batch may start between token validation and the candidate
     // statement. Recheck after reading so a partially removed retired projection
@@ -171,17 +188,10 @@ export class PostGISCandidateSearch implements CandidateSearching {
       generatedAt: this.now().toISOString(),
       candidates: visibleRows.map((row) => mapCandidate(row, availabilitySnapshots)),
       coverage: mapCoverage(projection, availabilitySnapshots, !demandLiveAvailability),
-      attributions: request.criteria.foodChain == null
-        ? []
-        : [{
-            id: openStreetMapFoodPOIDescriptor.id,
-            name: openStreetMapFoodPOIDescriptor.name,
-            notice: openStreetMapFoodPOIDescriptor.attributionNotice,
-            licenseName: openStreetMapFoodPOIDescriptor.licenseName,
-            licenseURL: openStreetMapFoodPOIDescriptor.licenseURL,
-            transportName: openStreetMapFoodPOIDescriptor.transportName,
-            transportURL: openStreetMapFoodPOIDescriptor.transportURL,
-          }],
+      attributions: [
+        ...(request.criteria.foodChain == null ? [] : [openStreetMapAttribution]),
+        ...(projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? [mobiDataAttribution] : []),
+      ],
     };
   }
 
@@ -206,6 +216,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
   private async resolveAvailabilitySnapshots(
     projection: ProjectionRow,
     snapshot: SnapshotPayload | undefined,
+    queryTime: Date,
   ): Promise<readonly AvailabilitySnapshotRow[]> {
     if (snapshot !== undefined) {
       const retained = await this.availabilitySnapshots.retained(
@@ -221,15 +232,10 @@ export class PostGISCandidateSearch implements CandidateSearching {
       }
       return retained;
     }
-    if (!projection.activeSources.includes(ichTankeStromDescriptor.id)) {
-      return [];
-    }
-    const notBefore = new Date(
-      this.now().getTime() - ichTankeStromDescriptor.maximumLiveAgeSeconds * 1_000,
-    ).toISOString();
     return this.availabilitySnapshots.activeFresh(
-      [ichTankeStromDescriptor.id],
-      notBefore,
+      expectedLiveProviders(projection),
+      new Date(queryTime.getTime() - availabilityLimits.maximumAgeSeconds * 1_000).toISOString(),
+      queryTime.toISOString(),
     );
   }
 
@@ -269,6 +275,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
     request: SearchRequest,
     cursor: CursorPayload | undefined,
     foodProjectionId: string | null,
+    availabilityAsOf: number | undefined,
   ): Promise<readonly CandidateRow[]> {
     const origin = request.route.coordinates[0];
     if (origin === undefined) {
@@ -290,6 +297,8 @@ export class PostGISCandidateSearch implements CandidateSearching {
         availabilitySnapshotIds,
         foodProjectionId,
         request.criteria.foodChain ?? null,
+        availabilityAsOf === undefined ? null : new Date(availabilityAsOf - availabilityLimits.maximumAgeSeconds * 1_000),
+        availabilityAsOf === undefined ? null : new Date(availabilityAsOf),
       ],
     );
     return result.rows;
@@ -439,8 +448,9 @@ WITH parameters AS (
          candidate.candidate_id,
          point.location_id,
          point.charging_point_id,
-         point.provider_id,
          point.provider_evse_key,
+         CASE WHEN cardinality($11::uuid[]) > 0 THEN ${pointLiveProvidersSQL}
+           ELSE ARRAY[]::text[] END AS live_provider_ids,
          CASE
            WHEN point.canonical_evse_identity IS NULL
              THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':'
@@ -500,15 +510,16 @@ WITH parameters AS (
              THEN 'unknown'
            ELSE min(observation.availability_state)
          END AS availability_state,
-         max(observation.observed_at) FILTER (
+         min(observation.observed_at) FILTER (
            WHERE observation.availability_state <> 'unknown'
          ) AS observed_at
   FROM selected_candidates AS candidate
   JOIN eligible_point_memberships AS membership USING (candidate_id)
   JOIN nextstop.availability_observations AS observation
     ON observation.snapshot_id = ANY($11::uuid[])
-   AND observation.provider_id = membership.provider_id
+   AND observation.provider_id = ANY(membership.live_provider_ids)
    AND observation.provider_evse_key = membership.provider_evse_key
+   AND ($14::timestamptz IS NULL OR observation.observed_at BETWEEN $14 AND $15::timestamptz)
   WHERE cardinality($11::uuid[]) > 0
   GROUP BY candidate.candidate_id, membership.evse_key
 ), live_aggregates AS (
@@ -518,7 +529,7 @@ WITH parameters AS (
          count(*) FILTER (
            WHERE availability_state IN ('occupied', 'out_of_service', 'reserved')
          )::integer AS known_unavailable_count,
-         max(observed_at) AS last_live_observation_at
+         min(observed_at) FILTER (WHERE availability_state <> 'unknown') AS last_live_observation_at
   FROM live_point_states
   GROUP BY candidate_id
 ), availability AS (
@@ -700,20 +711,25 @@ function mapCandidate(
   };
 }
 
+function expectedLiveProviders(projection: ProjectionRow): string[] {
+  const providers: string[] = [];
+  if (projection.activeSources.includes(ichTankeStromDescriptor.id)) providers.push(ichTankeStromDescriptor.id);
+  if (projection.activeSources.includes(bundesnetzagenturDescriptor.id)) providers.push("chargecloud", "tesla_de");
+  return providers;
+}
+
 function mapCoverage(
   projection: ProjectionRow,
   availabilitySnapshots: readonly AvailabilitySnapshotRow[],
   includeLiveCoverage = true,
 ): Coverage {
-  const expectsSwissLive = projection.activeSources.includes(ichTankeStromDescriptor.id);
-  const hasSwissLive = availabilitySnapshots.some(
-    ({ providerId }) => providerId === ichTankeStromDescriptor.id,
-  );
-  const liveUnavailable = includeLiveCoverage && expectsSwissLive && !hasSwissLive;
+  const missingLiveProviders = includeLiveCoverage
+    ? expectedLiveProviders(projection).filter((provider) => !availabilitySnapshots.some(({ providerId }) => providerId === provider))
+    : [];
   const status =
     projection.coverageStatus === "stale"
       ? "stale"
-      : liveUnavailable
+      : missingLiveProviders.length > 0
         ? "degraded"
         : projection.coverageStatus;
   return {
@@ -722,7 +738,7 @@ function mapCoverage(
     unavailableSources: [
       ...new Set([
         ...projection.unavailableSources,
-        ...(liveUnavailable ? [`${ichTankeStromDescriptor.id}:live`] : []),
+        ...missingLiveProviders.map((provider) => `${provider}:live`),
       ]),
     ].toSorted(),
     projectionUpdatedAt: projection.publishedAt.toISOString(),

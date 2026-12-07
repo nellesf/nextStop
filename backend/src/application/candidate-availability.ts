@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { minimumPowerOptions, type MinimumPowerKW, type ParkAvailability } from "../domain/candidate-search.js";
 
+import type { LiveProviderId } from "../domain/live-provider.js";
+
 export const availabilityLimits = {
   maximumCandidates: 50, maximumOperators: 20, maximumBodyBytes: 131_072,
   contextLifetimeSeconds: 3_600, maximumAgeSeconds: 300, refreshAfterSeconds: 60,
@@ -28,10 +30,10 @@ export interface AvailabilityResponse {
 export interface AvailabilityReading {
   read(context: AvailabilityContext, candidates: readonly AvailabilitySelection[], now: Date): Promise<{
     readonly candidates: AvailabilityResponse["candidates"];
-    readonly needsSwissRefresh: boolean;
+    readonly refreshProviders: readonly LiveProviderId[];
   }>;
 }
-export interface LiveRefreshSignaling { signal(): Promise<boolean> }
+export interface LiveRefreshSignaling { signal(providerId: LiveProviderId): Promise<boolean> }
 export interface CandidateAvailabilityReading { read(request: AvailabilityRequest): Promise<AvailabilityResponse> }
 export class InvalidAvailabilityContextError extends Error {
   constructor() { super("Availability context or selection is invalid or expired."); this.name = "InvalidAvailabilityContextError"; }
@@ -83,7 +85,9 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
     }
     const result = await this.repository.read(context, request.candidates, now);
     // Only this secondary request waits for a bounded internal acknowledgement, never provider I/O.
-    const refreshPending = result.needsSwissRefresh ? await this.refresh.signal().catch(() => false) : false;
+    const acknowledgements = await Promise.all(result.refreshProviders.map((providerId) =>
+      this.refresh.signal(providerId).catch(() => false)));
+    const refreshPending = acknowledgements.includes(true);
     return { context: request.context, generatedAt: now.toISOString(), expiresAt: new Date(context.expiresAt).toISOString(),
       refreshPending, ...(refreshPending ? { retryAfterSeconds: 2 } : {}), candidates: result.candidates };
   }
@@ -100,10 +104,10 @@ export class HTTPRefreshSignal implements LiveRefreshSignaling {
     if (Buffer.byteLength(token) < 32) throw new Error("LIVE_REFRESH_TOKEN must have at least 32 bytes.");
     this.url = parsed.toString();
   }
-  async signal(): Promise<boolean> {
+  async signal(providerId: LiveProviderId): Promise<boolean> {
     const response = await this.fetcher(this.url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(1_000),
       headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ providerId: "ich_tanke_strom" }) });
+      body: JSON.stringify({ providerId }) });
     await response.body?.cancel();
     return response.status === 202;
   }

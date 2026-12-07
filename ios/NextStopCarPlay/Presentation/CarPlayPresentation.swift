@@ -4,7 +4,7 @@ import NextStopCore
 @MainActor
 struct CarPlayLocalizer {
   private let resolve: (String) -> String
-  private let locale: Locale
+  let locale: Locale
 
   init(
     locale: Locale = .current,
@@ -34,6 +34,7 @@ struct CarPlayProfilePresentation: Equatable, Sendable {
 enum CarPlayCriteriaField: String, CaseIterable, Hashable, Sendable {
   case distanceRange
   case minimumChargingPoints
+  case minimumAvailableChargingPoints
   case minimumPower
   case foodChain
 }
@@ -41,6 +42,7 @@ enum CarPlayCriteriaField: String, CaseIterable, Hashable, Sendable {
 enum CarPlayCriteriaSelection: Hashable, Sendable {
   case distanceRange(DistanceRangeOption)
   case minimumChargingPoints(MinimumChargingPointsOption)
+  case minimumAvailableChargingPoints(MinimumAvailableChargingPointsOption?)
   case minimumPower(MinimumPowerOption)
   case foodChain(FoodChain?)
 }
@@ -156,6 +158,18 @@ struct CarPlayPresenter {
           selected: value == draft.criteria.minimumChargingPoints
         )
       }
+    case .minimumAvailableChargingPoints:
+      [CarPlayCriteriaOptionPresentation(
+        selection: .minimumAvailableChargingPoints(nil),
+        title: localizer.text("profile.available_charging_points.off"),
+        selected: draft.criteria.minimumAvailableChargingPoints == nil
+      )] + MinimumAvailableChargingPointsOption.allCases.map { value in
+        CarPlayCriteriaOptionPresentation(
+          selection: .minimumAvailableChargingPoints(value),
+          title: minimumCount(value.rawValue),
+          selected: value == draft.criteria.minimumAvailableChargingPoints
+        )
+      }
     case .minimumPower:
       MinimumPowerOption.allCases.map { value in
         CarPlayCriteriaOptionPresentation(
@@ -231,6 +245,15 @@ struct CarPlayPresenter {
         title: localizer.text("profile.minimum_charging_points"),
         value: minimumCount(criteria.minimumChargingPoints.rawValue)
       )
+    case .minimumAvailableChargingPoints:
+      return CarPlayCriterionPresentation(
+        field: field,
+        title: localizer.text("profile.available_charging_points"),
+        value: criteria.minimumAvailableChargingPoints.map {
+          localizer.format("carplay.criteria.available.value.format", Int64($0.rawValue))
+        }
+          ?? localizer.text("profile.available_charging_points.off")
+      )
     case .minimumPower:
       return CarPlayCriterionPresentation(
         field: field,
@@ -259,7 +282,11 @@ struct CarPlayPresenter {
       "carplay.result.driving_distance.format",
       Int64(roundedKilometers(candidate.actualDrivingDistance.value))
     )
-    let availability = availabilityText(currentAvailability)
+    let availabilityFilterEnabled = criteria.minimumAvailableChargingPoints != nil
+    let availability = LocalizedFormat.availability(
+      currentAvailability, showAllUnknown: availabilityFilterEnabled,
+      locale: localizer.locale, localize: localizer.text
+    )
     let matchingChargingPoints = localizer.format(
       "ride.result.matching_charging_points.format",
       Int64(routeResult.chargingPointCount)
@@ -289,7 +316,7 @@ struct CarPlayPresenter {
       coordinate: coordinate,
       title: chargingPoints(routeResult.chargingPointCount),
       subtitle: drivingDistance,
-      summary: nil,
+      summary: availabilityFilterEnabled ? availability : nil,
       detailTitle: title,
       detailSubtitle: localizer.text("carplay.result.destination_prompt"),
       detailSummary: detailSummary,
@@ -308,23 +335,6 @@ struct CarPlayPresenter {
     case .stale:
       localizer.text("carplay.coverage.stale")
     }
-  }
-
-  private func availabilityText(_ availability: ParkAvailability) -> String? {
-    if availability.unknownCount == availability.totalCount {
-      return nil
-    }
-    if availability.isComplete {
-      return localizer.format(
-        "ride.result.availability.complete.format",
-        Int64(availability.knownAvailableCount)
-      )
-    }
-    return localizer.format(
-      "ride.result.availability.partial.format",
-      Int64(availability.knownAvailableCount),
-      Int64(availability.unknownCount)
-    )
   }
 
   private func minimumCount(_ value: Int) -> String {
@@ -372,6 +382,8 @@ final class CarPlayRideDraftController {
       current.criteria.distanceRange = value
     case .minimumChargingPoints(let value):
       current.criteria.minimumChargingPoints = value
+    case .minimumAvailableChargingPoints(let value):
+      current.criteria.minimumAvailableChargingPoints = value
     case .minimumPower(let value):
       current.criteria.minimumPower = value
     case .foodChain(let value):

@@ -46,16 +46,16 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   const context = { projectionId, candidateKind: "campus" as const, minimumPowerKW: 150 as const, expiresAt: now.getTime() + 3_600_000 };
   const selection = [{ id: campusId, operatorNames: ["Visible"] }];
   const fresh = await repository.read(context, selection, now);
-  assert.equal(fresh.needsSwissRefresh, false);
+  assert.deepEqual(fresh.refreshProviders, []);
   assert.deepEqual(fresh.candidates[0]?.availability, { knownAvailable: 1, knownUnavailable: 1, unknown: 0, total: 2, complete: true, observedAt });
   assert.equal((await repository.read({ ...context, candidateKind: "park" }, [{ id: parkId, operatorNames: ["Visible"] }], now)).candidates[0]?.availability.total, 2);
   const german = await repository.read(context, [{ id: campusId, operatorNames: ["German"] }], now);
-  assert.equal(german.needsSwissRefresh, false); assert.equal(german.candidates[0]?.availability.unknown, 1);
+  assert.deepEqual(german.refreshProviders, []); assert.equal(german.candidates[0]?.availability.unknown, 1);
   await assert.rejects(repository.read(context, [{ id: campusId, operatorNames: ["Hidden"] }], now), InvalidAvailabilityContextError);
   const low = await repository.read({ ...context, minimumPowerKW: 50 }, [{ id: campusId, operatorNames: ["Hidden"] }], now);
   assert.equal(low.candidates[0]?.availability.total, 1); assert.equal(low.candidates[0]?.availability.knownAvailable, 1);
   const stale = await repository.read(context, selection, new Date(now.getTime() + 300_000));
-  assert.equal(stale.needsSwissRefresh, true);
+  assert.deepEqual(stale.refreshProviders, ["ich_tanke_strom"]);
   assert.deepEqual(stale.candidates[0]?.availability, { knownAvailable: 0, knownUnavailable: 0, unknown: 2, total: 2, complete: false });
   // Search publishes immediately with no live join. The secondary call alone signals demand.
   const key = "integration-availability-signing-key-at-least32", codec = new AvailabilityContextCodec(key);

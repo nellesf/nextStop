@@ -1,3 +1,5 @@
+import type { QualityTier } from "./candidate-search.js";
+
 export type AvailabilityState =
   | "available"
   | "occupied"
@@ -10,7 +12,9 @@ export type IdentityDecision = "exact" | "unresolved";
 export interface SourceReference {
   readonly providerId: string;
   readonly sourceRecordId: string;
-  readonly qualityTier: "authority";
+  readonly qualityTier: QualityTier;
+  readonly sourceUrl?: string;
+  readonly conflictingObservations?: readonly Readonly<{ state: AvailabilityState; contentHash: string }>[];
   readonly observedAt: string;
   readonly fetchedAt: string;
   readonly contentHash: string;

@@ -73,7 +73,8 @@ final class CarPlayRideSearchService: CarPlayRideSearchExecuting {
       candidateSearcher: RideCandidateSearchCoordinator(
         pageSearcher: candidatePageSearcher,
         enricher: MapKitCandidateEnricher(distanceProvider: routePlanner),
-        resultChecker: AppleChargingResultChecker(placeChecker: placeChecker)
+        resultChecker: AppleChargingResultChecker(placeChecker: placeChecker),
+        availabilityFetcher: candidatePageSearcher as? any ChargingAvailabilityFetching
       )
     )
   }

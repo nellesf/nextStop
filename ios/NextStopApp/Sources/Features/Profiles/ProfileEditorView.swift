@@ -169,6 +169,15 @@ struct ProfileEditorView: View {
 
       Divider()
 
+      minimumAvailableMenu
+
+      Text("profile.available_charging_points.description")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+
+      Divider()
+
       Label {
         Text(
           verbatim: LocalizedFormat.maximumRouteCorridor(
@@ -181,6 +190,30 @@ struct ProfileEditorView: View {
       .font(.footnote)
       .foregroundStyle(.secondary)
     }
+  }
+
+  private var minimumAvailableMenu: some View {
+    let value = form.minimumAvailableChargingPoints.map {
+      Text(verbatim: LocalizedFormat.minimumCount($0.rawValue))
+    } ?? Text("profile.available_charging_points.off")
+    return Menu {
+      Picker(selection: $form.minimumAvailableChargingPoints) {
+        Text("profile.available_charging_points.off").tag(nil as MinimumAvailableChargingPointsOption?)
+        ForEach(MinimumAvailableChargingPointsOption.allCases, id: \.self) { option in
+          Text(verbatim: LocalizedFormat.minimumCount(option.rawValue)).tag(Optional(option))
+        }
+      } label: { EmptyView() }
+    } label: {
+      EditorSelectionRow {
+        Text("profile.available_charging_points")
+      } selection: {
+        value.font(.body.weight(.medium))
+      }
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text("profile.available_charging_points"))
+    .accessibilityValue(value)
+    .accessibilityIdentifier("minimum-available-charging-points")
   }
 
   private var minimumPowerMenu: some View {

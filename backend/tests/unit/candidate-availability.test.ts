@@ -4,6 +4,7 @@ import { AvailabilityContextCodec, CandidateAvailability, HTTPRefreshSignal, Inv
   type AvailabilityContext, type AvailabilityRequest, type AvailabilityResponse } from "../../src/application/candidate-availability.js";
 import { createApp } from "../../src/api/app.js";
 import { DemandLiveRefresh, createLiveRefreshApp } from "../../src/jobs/demand-live-refresh.js";
+import type { LiveProviderId } from "../../src/domain/live-provider.js";
 import type { LiveRefreshLease } from "../../src/persistence/live-refresh-control.js";
 
 const now = new Date("2026-10-04T10:00:00Z");
@@ -30,20 +31,20 @@ void test("availability context binds projection, power, kind, purpose and one-h
   assert.doesNotMatch(Buffer.from(request.context.split(".")[0] ?? "", "base64url").toString(), /route|latitude|longitude|user|profile/u);
 });
 
-void test("DE-only and fresh cache never signal; cold Swiss cache signals separately and tolerates outage", async () => { await Promise.resolve();
-  let signals = 0;
-  let needsSwissRefresh = false;
-  const reader = new CandidateAvailability(codec, { read: () => Promise.resolve({ candidates: response.candidates, needsSwissRefresh }) },
-    { signal: async () => { await Promise.resolve(); signals += 1; return true; } }, () => now);
+void test("only requested providers signal independently; availability survives a source outage", async () => { await Promise.resolve();
+  const signals: LiveProviderId[] = [];
+  let refreshProviders: LiveProviderId[] = [];
+  const reader = new CandidateAvailability(codec, { read: () => Promise.resolve({ candidates: response.candidates, refreshProviders }) },
+    { signal: async (id) => { await Promise.resolve(); signals.push(id); if (id === "chargecloud") throw new Error("offline"); return true; } }, () => now);
   assert.equal((await reader.read(request)).refreshPending, false);
-  assert.equal(signals, 0);
-  needsSwissRefresh = true;
+  assert.deepEqual(signals, []);
+  refreshProviders = ["chargecloud", "tesla_de"];
   const pending = await reader.read(request);
   assert.equal(pending.refreshPending, true);
   assert.equal(pending.retryAfterSeconds, 2);
   assert.deepEqual(pending.candidates, response.candidates);
-  assert.equal(signals, 1);
-  const offline = new CandidateAvailability(codec, { read: () => Promise.resolve({ candidates: response.candidates, needsSwissRefresh: true }) },
+  assert.deepEqual(signals, ["chargecloud", "tesla_de"]);
+  const offline = new CandidateAvailability(codec, { read: () => Promise.resolve({ candidates: response.candidates, refreshProviders: ["ich_tanke_strom"] }) },
     { signal: async () => { await Promise.resolve(); throw new Error("private URL and credential must never escape"); } }, () => now);
   assert.deepEqual(await offline.read(request), response);
   await assert.rejects(reader.read({ ...request, candidates: [...request.candidates, ...request.candidates] }), InvalidAvailabilityContextError);
@@ -59,7 +60,7 @@ void test("private refresh client has a fixed Docker destination, only provider 
     assert.ok(options?.signal);
     return new Response(null, { status: 202 });
   });
-  assert.equal(await signal.signal(), true);
+  assert.equal(await signal.signal("ich_tanke_strom"), true);
   assert.equal(calls, 1);
   for (const url of ["https://example.com/refresh", "http://worker:8091/refresh?token=x", "http://worker:8091/private", "http://user:secret@worker:8091/refresh"]) {
     assert.throws(() => new HTTPRefreshSignal(url, secret));
@@ -133,7 +134,7 @@ void test("failed worker refresh records cooldown and cannot turn failure into u
   const controller = new DemandLiveRefresh({ acquire: () => Promise.resolve({ lease, pending: true }),
     finish: async (_lease, success) => { await Promise.resolve(); assert.equal(success, false); finished = true; } },
   async () => { await Promise.resolve(); throw new Error("upstream secret data"); }, () => { failed = true; });
-  assert.equal(await controller.request(), true);
+  assert.equal(await controller.request("ich_tanke_strom"), true);
   await controller.stop();
   assert.equal(failed, true); assert.equal(finished, true);
 });
@@ -151,4 +152,19 @@ void test("availability completion diagnostics expose only route classification,
   for (const privateValue of [bearer, request.context, request.candidates[0]?.id, "Visible Operator"]) {
     if (privateValue !== undefined) assert.equal(output.includes(privateValue), false);
   }
+});
+
+void test("one VM worker can refresh different allowed providers while coalescing held leases", async () => {
+  const started: LiveProviderId[] = [], finished: LiveProviderId[] = [];
+  const hold = Promise.withResolvers<void>();
+  const controller = new DemandLiveRefresh({
+    acquire: (providerId) => Promise.resolve({ lease: { providerId, owner: "fixture" }, pending: true }),
+    finish: (lease) => { finished.push(lease.providerId); return Promise.resolve(); },
+  }, async (lease) => { started.push(lease.providerId); await hold.promise; });
+  assert.equal(await controller.request("tesla_de"), true);
+  assert.equal(await controller.request("tesla_de"), true);
+  assert.equal(await controller.request("chargecloud"), true);
+  assert.deepEqual(started, ["tesla_de", "chargecloud"]); assert.deepEqual(finished, []);
+  hold.resolve(); await controller.stop();
+  assert.deepEqual(finished.sort(), ["chargecloud", "tesla_de"]);
 });

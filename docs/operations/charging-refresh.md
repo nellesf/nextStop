@@ -4,6 +4,43 @@ The search API reads the last published charging version while the worker builds
 the next one. A slow or failed build must retain that active version. Provider
 refresh timing is not an availability safeguard.
 
+## Live status in Germany and Switzerland
+
+The static projection provides the list of EVSEs and the power-qualified counts.
+In demand mode, the secondary availability endpoint reads the selected parks from
+the current provider snapshots. A missing or older-than-60-seconds snapshot for
+an eligible provider can trigger one shared refresh. The service sends only the
+provider identifier to the private handler. Each feed has its own cooldown of
+60 seconds and a fenced ten-minute database lease. The API can return the cached
+counts and a pending flag while a worker is downloading. An upstream failure
+retains the last accepted snapshot. Individual observations expire after five
+minutes, including during an outage.
+
+| Worker provider ID | Operator publication | Delivery |
+| --- | --- | --- |
+| `chargecloud` | [chargecloud, Mobilithek](https://mobilithek.info/offers/980862594474274816) | MobiData BW source `datex2_chargecloud`, then anonymous DATEX II fallback |
+| `tesla_de` | [Tesla Germany, Mobilithek](https://mobilithek.info/offers/953843379766972416) | MobiData BW source `datex2_tesla`, then anonymous DATEX II fallback |
+| `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Existing national static and real-time feeds |
+
+The German relay must report an active, fresh, error-free CC0 operator source.
+The worker requests recent EVSE changes in pages of 1,000, up to 12 pages and
+15 seconds per provider. An unavailable or incomplete relay falls back to one
+bounded DATEX download. The direct feed can be a single delta. Inspect its actual
+EVSE observations when assessing coverage. A successful download does not imply
+a current status for every point in the register. Registry IDs with duplicates
+anywhere in the projection, stale timestamps and conflicting measurements yield
+unknown. The relay and original operators are credited in the app. See the
+[MobiData BW dataset](https://mobidata-bw.de/dataset/e-ladesaulen) and its
+[Data Licence Germany – Attribution 2.0](https://www.govdata.de/dl-de/by-2-0).
+
+Apply migration 0021 and the worker/backup grants before rolling out the new
+worker. The German lease rows live in `nextstop.german_live_refresh_control`.
+Swiss leases remain in `nextstop.live_refresh_control` so mixed worker versions
+observe the same Swiss lock. Check the last attempt and success by provider,
+the active snapshot time and record count, and then the known/unknown counts for
+a power-qualified park. Repeat with an unmatchable ID to verify the unknown
+path. Candidate search itself performs no provider downloads.
+
 ## Build phases
 
 The static writer commits park-power and campus-power construction separately,

@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import type { Pool } from "pg";
+import { PostGISCandidateSearch } from "../../src/application/postgis-candidate-search.js";
+import { SignedPaginationCodec } from "../../src/application/signed-pagination.js";
+import { buildChargingCampusProjection, buildChargingParkProjection } from "../../src/domain/charging-park-projection.js";
+import type { NormalizedLocationObservation } from "../../src/domain/normalized-charging.js";
+import type { NormalizedAvailabilityObservation } from "../../src/domain/live-provider.js";
+import { refreshLiveProvider } from "../../src/jobs/refresh-providers.js";
+import { PostgresLiveRefreshControl } from "../../src/persistence/live-refresh-control.js";
+import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
+import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
+import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
+import type { GermanLiveProviderId } from "../../src/providers/mobilithek/live-provider.js";
+
+export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedLocationObservation): Promise<void> {
+  const now = new Date("2026-12-07T06:35:50Z"), time = (seconds: number) => new Date(+now + seconds * 1_000).toISOString();
+  const ids = ["DE*TSL*E1", "DE*ABC*E2", "DE*ABC*E3", "DE*ABC*E4", "DE*ABC*E5", "DE*ABC*E6", "DE*ABC*E3"];
+  const providerId = bundesnetzagenturDescriptor.id;
+  const point = base.location.chargingPoints[0]; assert.ok(point);
+  const records = ids.map((nativeIdentity, index): NormalizedLocationObservation => {
+    const sourceReference = { ...point.sourceReference, providerId, sourceRecordId: `station-${index}` };
+    return { ...base, location: { ...base.location, id: randomUUID(), operatorName: "Example", sourceReference,
+      coordinate: { ...base.location.coordinate, longitude: index === 6 ? 14 : base.location.coordinate.longitude },
+      chargingPoints: [{ ...point, id: randomUUID(), nativeIdentity, providerEVSEKey: nativeIdentity.replaceAll("*", ""),
+        canonicalEVSEIdentity: nativeIdentity.replaceAll("*", ""), maximumPowerKW: index === 6 ? 22 : 300, sourceReference }] } };
+  });
+  const locations = records.map(record => record.location), parks = buildChargingParkProjection(locations);
+  const campuses = buildChargingCampusProjection(locations, parks);
+  const projectionId = randomUUID(), writer = new ProjectionWriter(pool);
+  await writer.create({ id: projectionId, sourceDatasetHash: "2".repeat(64), sourceObservedAt: time(-100), builtAt: time(-100),
+    coverageStatus: "complete", activeSources: [providerId], unavailableSources: [] });
+  await writer.writeObservations(projectionId, records); await writer.writeParks(projectionId, parks); await writer.writeCampuses(projectionId, campuses);
+  await writer.publish(projectionId, { locationCount: records.length, chargingPointCount: ids.length, parkCount: parks.length,
+    campusCount: campuses.length, quarantineCount: 0, conflictCount: 0 }, time(-80));
+  const campus = campuses.find(entry => entry.chargingPointCount === 6); assert.ok(campus);
+  const park = parks.find(entry => entry.chargingPointCount === 6); assert.ok(park);
+  const repo = new PostgresCandidateAvailability(pool);
+  const read = (kind: "park" | "campus" = "campus", at = now) => repo.read({ projectionId, candidateKind: kind, minimumPowerKW: 150,
+    expiresAt: +now + 3_600_000 }, [{ id: kind === "campus" ? campus.id : park.id, operatorNames: ["Example"] }], at);
+  const request = { requestId: randomUUID(), route: { type: "LineString" as const, coordinates: [[10, 52], [10.2, 52]] as const },
+    criteria: { distanceRangeMeters: { minimum: 15_000, maximum: 50_000 } as const, minimumChargingPoints: 2 as const, minimumPowerKW: 150 as const } };
+  const search = new PostGISCandidateSearch(pool, new SignedPaginationCodec("integration-key-for-german-live-status-only"), () => now);
+  const control = new PostgresLiveRefreshControl(pool);
+  const refresh = (id: GermanLiveProviderId, seconds: number,
+    entries: readonly (readonly [number, NormalizedAvailabilityObservation["state"], number])[]) => {
+    const observations = entries.map(([index, state, observed]): NormalizedAvailabilityObservation => {
+      const nativeIdentity = ids[index]; assert.ok(nativeIdentity);
+      return { nativeIdentity, providerEVSEKey: nativeIdentity.replaceAll("*", ""), state, observedAt: time(observed),
+        sourceReference: { providerId: id, sourceRecordId: nativeIdentity, qualityTier: "operator", observedAt: time(observed),
+          fetchedAt: time(0), contentHash: "f".repeat(64) } };
+    });
+    return refreshLiveProvider(pool, id, { now: () => now, inlineLiveRetention: false, downloadGermanFeed: () => Promise.resolve({
+      observedAt: time(seconds), fetchedAt: time(0), sha256: createHash("sha256").update(JSON.stringify([id, seconds, entries])).digest("hex"),
+      kind: "delta", quarantineCount: 0, observations }) });
+  };
+  try {
+    const cold = await read(); assert.deepEqual(cold.refreshProviders, ["chargecloud", "tesla_de"]);
+    assert.equal(cold.candidates[0]?.availability.unknown, 6);
+    const [chargecloud, tesla] = await Promise.all([control.acquire("chargecloud"), control.acquire("tesla_de")]);
+    assert.ok(chargecloud.lease); assert.ok(tesla.lease);
+    assert.equal((await control.acquire("chargecloud")).lease, undefined);
+    await control.finish(chargecloud.lease, false); await control.finish(tesla.lease, true);
+    assert.equal((await control.acquire("chargecloud")).retryable, true);
+    assert.equal((await control.acquire("tesla_de")).retryable, false);
+    // Duplicate E3 also exists in another park, below the requested power threshold.
+    const first = [[1, "available", -14], [2, "available", -14], [3, "available", -301], [4, "available", 1], [5, "occupied", -14]] as const;
+    const published = await refresh("chargecloud", -13, first);
+    assert.equal(published.kind, "published");
+    assert.deepEqual(await refresh("chargecloud", -13, first), { kind: "unchanged", snapshotId: published.snapshotId });
+    await refresh("tesla_de", -12, [[0, "available", -15]]);
+    for (const kind of ["park", "campus"] as const) {
+      const result = await read(kind); assert.deepEqual(result.refreshProviders, []);
+      assert.deepEqual(result.candidates[0]?.availability, { knownAvailable: 2, knownUnavailable: 1, total: 6, unknown: 3,
+        complete: false, observedAt: time(-15) });
+    }
+    const result = await search.search(request);
+    assert.equal(result.candidates.length, 1); assert.equal(result.candidates[0]?.availability.knownAvailable, 2);
+    assert.equal(result.candidates[0]?.availability.observedAt, time(-15));
+    assert.equal(result.candidates[0]?.availability.knownUnavailable, 1); assert.equal(result.candidates[0]?.availability.unknown, 3);
+    await refresh("chargecloud", -9, [[0, "occupied", -10], [1, "available", -18]]);
+    const conflicting = await read(); assert.equal(conflicting.candidates[0]?.availability.unknown, 6);
+    assert.equal((await search.search(request)).candidates[0]?.availability.unknown, 6);
+    await assert.rejects(refresh("chargecloud", -11, [[1, "available", -12]]), /Out-of-order/u);
+    await assert.rejects(refresh("chargecloud", -301, [[1, "available", -301]]), /freshness/u);
+    // E6 was occupied at -14 and absent from the intervening packet. A delayed free event cannot restore it.
+    await refresh("chargecloud", -7, [[5, "available", -15]]);
+    assert.equal((await read()).candidates[0]?.availability.knownAvailable, 1);
+    assert.equal((await search.search(request)).candidates[0]?.availability.unknown, 5);
+    await refresh("chargecloud", -4, [[5, "available", -5]]);
+    assert.equal((await read()).candidates[0]?.availability.knownAvailable, 2);
+    await assert.rejects(refreshLiveProvider(pool, "tesla_de", { downloadGermanFeed: () => Promise.reject(new Error("offline")) }), /offline/u);
+    assert.equal((await read("park", new Date(+now + 301_000))).candidates[0]?.availability.unknown, 6);
+  } finally {
+    await pool.query("DELETE FROM nextstop.german_live_refresh_control");
+    await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id IN ('chargecloud','tesla_de')");
+    await pool.query("DELETE FROM nextstop.projection_versions WHERE id = $1", [projectionId]);
+  }
+}

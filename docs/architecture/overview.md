@@ -47,7 +47,7 @@ PostgreSQL + PostGIS <---- authority charging feeds + OSM extracts via Geofabrik
 
 - Domain value types and central option catalog.
 - Ride-scoped search draft copied from an optional profile.
-- Availability validation and informational presentation without filtering.
+- Park-wide optional free-EVSE minimum and separate confirmed-free and unknown counts.
 - Candidate enrichment orchestration, exact-distance filtering, sequential Apple
   charger confirmation through an application port, minimum-EVSE rechecks,
   restaurant grouping, confirmed-operator aggregation, sorting and five-result cap.
@@ -132,7 +132,7 @@ PostgreSQL + PostGIS <---- authority charging feeds + OSM extracts via Geofabrik
 - Owns `CPTemplateApplicationSceneDelegate` and template navigation only.
 - Maps application presentation models to `CPListTemplate`,
   `CPPointOfInterestTemplate`, alerts, and `CPInformationTemplate`.
-- Shows immediate search and filter-edit actions with all four criteria on the
+- Shows immediate search and filter-edit actions with the current criteria on the
   ride summary. Fixed-choice edits apply only to the current draft, with search
   available from the filter editor's navigation bar.
 - Presents compact distance/EVSE/operator POI summaries and an exact-name operator
@@ -268,8 +268,8 @@ The backend first selects the candidate entity from `foodChain`: one
 `ChargingPark` row when it is non-null. It then selects the request's power
 projection and applies entity-wide minimum EVSE count, exact route corridor,
 origin lower bound, and, for fine parks, the exact restaurant predicate before
-stable pagination. Live availability is added only to the selected page and
-remains informational. The iOS application performs the operations that only
+stable pagination. In demand mode it returns a signed context for the separate
+availability lookup. In legacy mode it includes live counts for the selected page. The iOS application performs the operations that only
 MapKit can truthfully provide:
 
 1. exact automobile distance from the current location to each candidate's same
@@ -279,7 +279,8 @@ MapKit can truthfully provide:
    retaining every eligible fine park before any charger lookup;
 4. sequential bounded Apple confirmation per exact operator, counting only
    confirmed operators and rechecking minimum EVSEs per campus or individual fine
-   park; discard units below that minimum;
+   park; discard units below that minimum and, if enabled, below the park-wide
+   minimum of confirmed free plus unknown EVSEs;
 5. restaurant regrouping from surviving fine parks, with confirmed counts summed
    by exact operator name, then the final distance-only sort and five-result cap.
    The nearest surviving fine park supplies a restaurant group's actual distance;
@@ -361,19 +362,20 @@ progress or straight-line distance.
 ## Stable ride snapshot
 
 The opt-in staging flow in [ADR 0019](../adr/0019-demand-driven-staging-ingestion.md)
-adds a separate availability display overlay. After results appear, only their
+adds a separate availability display overlay. With the optional minimum off, after results appear only their
 surviving candidate IDs and confirmed exact operator names are sent with a signed
 static-projection/power context. A shared provider cache and privately signaled
 worker supply fresh counts without rerunning search. The overlay expires and is
 cancelled with its source screen/search; it never changes result membership,
 ordering, selection or original Apple lookup evidence. The candidate database
 role remains read-only. The internal worker signal is the staging-only exception
-to the listenerless worker described above.
+to the listenerless worker described above. With the minimum enabled, the app uses the
+same endpoint while selecting results as specified in [ADR 0022](../adr/0022-german-live-and-park-availability.md).
 
 [ADR 0020](../adr/0020-cloud-run-cloud-sql-staging.md) moves this opt-in staging
 runtime to separate IAM-protected Cloud Run services and small Cloud SQL. The
 secret-free public gateway pins private API/auth revisions. Cloud Tasks carries
-only the fixed Swiss provider identifier; the handler acknowledges after atomic
+only a fixed provider identifier; the handler acknowledges after atomic
 publication. Scheduled bounded jobs replace idle timers, while the candidate
 database role remains read-only. [ADR 0021](../adr/0021-native-cloud-run-production-and-staging.md) extends this architecture to an independent production project and selects the stable native gateway in each environment. The existing production VM provides the controlled return path.
 

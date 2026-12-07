@@ -36,25 +36,27 @@ paths:
   /v1/charging-parks/availability:
     post:
       operationId: refreshDisplayedCandidateAvailability
-      summary: Read optional live availability for confirmed displayed operators
+      summary: Read park availability for a selected set of confirmed operators
       description: |
-        Opt-in staging capability, advertised by availabilityContext in search.
-        This secondary request does not rerun search, filtering, grouping or ranking.
-        Send only surviving campus/fine-park IDs and their exact visible operator
+        Enabled by the demand-driven runtime and advertised by availabilityContext in search.
+        The client can request status during its optional park eligibility check or after results are displayed.
+        Send only selected campus/fine-park IDs and their exact confirmed operator
         names; do not send original Apple lookup evidence or route geometry.
         The signed context binds the static projection, candidate mode and minimum
         power for one hour and is identical across pages. Unknown operators,
         pruned projections and expired contexts return 409. Up to 50 distinct
         candidates and 20 distinct operator names per candidate fit one request;
-        larger displayed sets use sequential batches. Maximum body size is 128 KiB.
+        larger selections use sequential batches. Maximum body size is 128 KiB.
         Authentication matches candidate search; concurrency is separately bounded
         to two requests, and proxy ingress shares the 60/minute/IP search limit.
-        Cached data is returned immediately. Only selected Swiss EVSEs with data
-        older than 60 seconds can signal the private worker. The acknowledgement
-        has a one-second deadline; provider I/O never blocks search. A shared lease
-        and cooldown coalesce downloads across API instances. A caller can retry
-        refreshPending within a bounded display window. The app uses at most an
-        initial request plus three refresh attempts at least 10 seconds apart.
+        Cached data is returned immediately. Selected Swiss EVSEs and uniquely
+        identifiable German EVSEs can signal a provider refresh when cached
+        data is missing or older than 60 seconds. The acknowledgement
+        has a one-second deadline. A shared lease and cooldown coalesce downloads
+        across API instances. Before display the app may retry a pending selection
+        once if the unknown points can change its eligibility. It reuses current
+        results for the same selection. For the display overlay it uses at most an
+        initial display request plus three display refresh attempts at least 10 seconds apart.
         Values older than observedAt plus 300 seconds become unknown. Availability
         failure leaves displayed charging results intact. Responses are not cached
         by HTTP intermediaries; selected IDs and operators are not persisted as jobs.
@@ -705,7 +707,7 @@ components:
           enum: [11, 22, 50, 100, 150, 200, 250, 300, 350, 400]
           description: >
             Applied to each EVSE before candidate-wide deduplication, operator
-            counts, and minimumChargingPoints. Availability remains informational.
+            counts, and minimumChargingPoints. The app may apply an optional availability minimum after static search.
         foodChain:
           type: [string, 'null']
           enum: [null, mcdonalds, burger_king, kfc, subway]
@@ -745,7 +747,7 @@ components:
         availabilityContext:
           type: string
           maxLength: 1024
-          description: Optional opaque one-hour capability for separate informational availability; identical across all pages.
+          description: Optional opaque one-hour capability for separate availability requests; identical across all pages.
         nextCursor:
           type: [string, 'null']
         generatedAt:

@@ -201,6 +201,30 @@ final class SearchPolicyTests: XCTestCase {
     XCTAssertEqual(results.map(\.candidate.park.name), ["closer", "farther"])
   }
 
+  func testAvailableMinimumCountsUnknownAndExpiresOldInlineStatuses() throws {
+    let now = Date(timeIntervalSince1970: 1_000)
+    let full = try makeCandidate(
+      name: "full", drivingKilometers: 51,
+      availability: ParkAvailability(
+        knownAvailableCount: 0, knownUnavailableCount: 3, unknownCount: 1, totalCount: 4,
+        lastLiveObservationAt: now))
+    let partial = try makeCandidate(
+      name: "partial", drivingKilometers: 52,
+      availability: ParkAvailability(
+        knownAvailableCount: 1, knownUnavailableCount: 2, unknownCount: 1, totalCount: 4,
+        lastLiveObservationAt: now))
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.minimumAvailableChargingPoints = .two
+    XCTAssertEqual(
+      policy.selectResults(from: [full, partial], criteria: criteria, now: now).map(\.id),
+      [partial.id])
+    XCTAssertEqual(
+      policy.selectResults(
+        from: [full, partial], criteria: criteria,
+        now: now.addingTimeInterval(301)
+      ).map(\.id), [full.id, partial.id])
+  }
+
   func testRankedResultsKeepSixthCandidateBeforeFinalPlaceConfirmation() throws {
     let candidates = try (60...65).map {
       try makeCandidate(name: "park-\($0)", drivingKilometers: $0)

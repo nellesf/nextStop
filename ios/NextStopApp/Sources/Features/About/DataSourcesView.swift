@@ -65,6 +65,20 @@ struct DataSourcesView: View {
             Text(verbatim: "Bundesamt für Energie BFE"),
             destination: URL(string: "https://www.ich-tanke-strom.ch/")!
           )
+
+          cardDivider
+
+          Text("licenses.charging.live.description")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+          sourceLink(
+            Text("licenses.charging.live.relaySource"),
+            destination: URL(string: "https://mobidata-bw.de/dataset/e-ladesaulen")!
+          )
+          sourceLink(
+            Text("licenses.charging.live.relayLicense"),
+            destination: URL(string: "https://www.govdata.de/dl-de/by-2-0")!
+          )
         }
 
         sourceCard(

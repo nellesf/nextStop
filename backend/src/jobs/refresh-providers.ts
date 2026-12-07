@@ -3,6 +3,9 @@ import type { LiveRefreshLease } from "../persistence/live-refresh-control.js";
 import { fileURLToPath } from "node:url";
 
 import type { Pool } from "pg";
+import { liveProviderIds, type LiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
+import { availabilityLimits } from "../application/candidate-availability.js";
+import { downloadGermanLiveFeed } from "../providers/mobilithek/live-provider.js";
 
 import {
   importStaticProjection,
@@ -47,6 +50,7 @@ export type LiveRefreshResult =
 
 export interface ProviderRefreshDependencies {
   readonly downloadBundesnetzagentur?: () => Promise<BundesnetzagenturDatasetArtifact>;
+  readonly downloadGermanFeed?: typeof downloadGermanLiveFeed;
   readonly downloadSwissFeed?: (kind: "static" | "live") => Promise<IchTankeStromFeed>;
   readonly now?: () => Date;
   readonly onProgress?: ProjectionBuildObserver;
@@ -149,28 +153,56 @@ export async function refreshSwissLiveAvailability(
     feed.observedAt,
     feed.fetchedAt,
   );
+  return publishLiveObservations(writer, ichTankeStromDescriptor.id, feed, parsed.observations, parsed.quarantines.length, now, dependencies);
+}
+
+export async function refreshLiveProvider(
+  pool: Pool, providerId: LiveProviderId, dependencies: ProviderRefreshDependencies = {},
+): Promise<LiveRefreshResult> {
+  if (providerId === "ich_tanke_strom") return refreshSwissLiveAvailability(pool, dependencies);
+  const now = dependencies.now ?? (() => new Date());
+  const feed = await (dependencies.downloadGermanFeed ?? downloadGermanLiveFeed)(providerId);
+  const age = now().getTime() - Date.parse(feed.observedAt);
+  if (!Number.isFinite(age) || age < 0 || age > availabilityLimits.maximumAgeSeconds * 1_000) {
+    throw new Error("German availability publication is outside the freshness window.");
+  }
+  const writer = new AvailabilitySnapshotWriter(pool);
+  const active = await writer.activeSnapshotIdForHash(providerId, feed.sha256);
+  if (active !== undefined) return { kind: "unchanged", snapshotId: active };
+  // The anonymous fallback may contain only one delta. Only observations actually
+  // present in this fetch can be published; absent EVSEs become unknown on read.
+  return publishLiveObservations(writer, providerId, feed, feed.observations, feed.quarantineCount, now, dependencies);
+}
+
+async function publishLiveObservations(
+  writer: AvailabilitySnapshotWriter, providerId: LiveProviderId,
+  feed: { readonly sha256: string; readonly observedAt: string; readonly fetchedAt: string },
+  observations: readonly NormalizedAvailabilityObservation[], quarantineCount: number,
+  now: () => Date, dependencies: ProviderRefreshDependencies,
+): Promise<LiveRefreshResult> {
   const snapshotId = randomUUID();
   await writer.create({
     id: snapshotId,
-    providerId: ichTankeStromDescriptor.id,
+    providerId,
     sourceHash: feed.sha256,
     observedAt: feed.observedAt,
     fetchedAt: feed.fetchedAt,
   });
   try {
-    for (let offset = 0; offset < parsed.observations.length; offset += writeBatchSize) {
+    for (let offset = 0; offset < observations.length; offset += writeBatchSize) {
       await writer.write(
         snapshotId,
-        parsed.observations.slice(offset, offset + writeBatchSize),
+        observations.slice(offset, offset + writeBatchSize),
       );
     }
-    await writer.publish(
+    const publishedId = await writer.publish(
       snapshotId,
-      parsed.observations.length,
-      parsed.quarantines.length,
+      observations.length,
+      quarantineCount,
       now().toISOString(),
       dependencies.liveRefreshLease,
     );
+    if (publishedId !== snapshotId) return { kind: "unchanged", snapshotId: publishedId };
     if (dependencies.inlineLiveRetention !== false) {
       await writer.pruneBefore(
         new Date(
@@ -182,8 +214,8 @@ export async function refreshSwissLiveAvailability(
     return {
       kind: "published",
       snapshotId,
-      recordCount: parsed.observations.length,
-      quarantineCount: parsed.quarantines.length,
+      recordCount: observations.length,
+      quarantineCount,
     };
   } catch (error) {
     await writer.fail(snapshotId, failureCode(error));
@@ -199,8 +231,11 @@ async function main(): Promise<void> {
   const pool = createDatabasePool(connectionString);
   try {
     const staticResult = await refreshStaticProviders(pool);
-    const liveResult = await refreshSwissLiveAvailability(pool);
-    process.stdout.write(`${JSON.stringify({ static: staticResult, live: liveResult })}\n`);
+    const live = await Promise.all(liveProviderIds.map(async (providerId) => {
+      try { return { providerId, ...await refreshLiveProvider(pool, providerId) }; }
+      catch (error) { process.exitCode = 1; return { providerId, kind: "failed", failure: failureCode(error) }; }
+    }));
+    process.stdout.write(`${JSON.stringify({ static: staticResult, live })}\n`);
   } finally {
     await pool.end();
   }

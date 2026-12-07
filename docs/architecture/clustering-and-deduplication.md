@@ -117,7 +117,7 @@ restaurant-centric grouping happens on iOS only after candidate enrichment.
 - Name: authoritative shared site name when available; otherwise a stable concise
   operator/location composition.
 - Counts: distinct qualifying canonical EVSEs, with exact-name operator partitions.
-- Availability: informational aggregation only; never an inclusion or rank signal.
+- Availability is aggregated over each power-qualified park or campus for the optional free-EVSE minimum. Park membership and distance order are independent of live state.
 - Sources/timestamps/quality: union with field-level selected observations.
 
 Maintain aliases when membership changes if a stored reference must resolve across

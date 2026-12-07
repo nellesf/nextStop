@@ -38,3 +38,13 @@ void test("demand snapshot mode requires an immutable positive expiry and no pin
   }
   assert.throws(() => codec.decodeSnapshot(codec.encode({ ...snapshot, availabilityExpiresAt: demand.availabilityExpiresAt })), InvalidPaginationTokenError);
 });
+
+void test("pinned row freshness requires live snapshots, supports old tokens and rejects invalid instants", () => {
+  const asOf = Date.UTC(2026, 11, 7);
+  assert.equal(codec.decodeSnapshot(codec.encode({ ...snapshot, availabilityAsOf: asOf })).availabilityAsOf, asOf);
+  assert.equal(codec.decodeSnapshot(codec.encode(snapshot)).availabilityAsOf, undefined);
+  for (const invalid of [-1, 0, 3.14, 8_640_000_000_000_001]) {
+    assert.throws(() => codec.decodeSnapshot(codec.encode({ ...snapshot, availabilityAsOf: invalid })), InvalidPaginationTokenError);
+  }
+  assert.throws(() => codec.decodeSnapshot(codec.encode({ ...snapshot, availabilitySnapshotIds: [], availabilityAsOf: asOf })), InvalidPaginationTokenError);
+});

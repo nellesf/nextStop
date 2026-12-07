@@ -8,7 +8,7 @@
   pass on physical devices. Apple App Attest is unavailable in the Simulator; its
   Debug-only loopback/IAP token flow is a development aid, not attestation.
 - The portable Swift domain core, SwiftUI/SwiftData/MapKit iPhone app, connected
-  PostGIS search, automatic German/Swiss authority ingestion, and Swiss live
+  PostGIS search, automatic German/Swiss authority ingestion, and partial German and Swiss live
   availability are implemented. The entitlement-independent CarPlay presenter,
   ride search, and system-template scene adapter are implemented, but cannot be
   claimed as runtime-verified until the managed capability is provisioned. Local

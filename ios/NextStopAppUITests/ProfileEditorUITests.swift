@@ -7,6 +7,40 @@ final class ProfileEditorUITests: XCTestCase {
   }
 
   @MainActor
+  func testAvailableChargingPointPickerPersistsSelectionAndOff() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-testing", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+    app.launchEnvironment["NEXTSTOP_UI_TEST_SCENARIO"] = "profile-editor"
+    app.launch()
+    defer { app.terminate() }
+
+    let edit = app.buttons["profile-edit"]
+    let picker = app.buttons["minimum-available-charging-points"]
+    let save = app.buttons["profile-save"]
+
+    let selections: [(String, String?)] = [("Aus", "mindestens 4"), ("mindestens 4", "Aus"), ("Aus", nil)]
+    for (current, next) in selections {
+      XCTAssertTrue(edit.waitForExistence(timeout: 10))
+      edit.tap()
+      XCTAssertTrue(save.waitForExistence(timeout: 5))
+      for _ in 0..<4 where !picker.isHittable { app.swipeUp() }
+      XCTAssertTrue(picker.isHittable)
+      XCTAssertEqual(picker.label, "Freie Ladepunkte")
+      XCTAssertEqual(picker.value as? String, current)
+      guard let next else { break }
+
+      picker.tap()
+      let choice = app.buttons[next]
+      XCTAssertTrue(choice.waitForExistence(timeout: 5))
+      choice.tap()
+      let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", next), object: picker)
+      XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+      save.tap()
+      XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+    }
+  }
+
+  @MainActor
   func testNameFieldPaddingAcceptsOneTapAndPersistsTypedChanges() {
     let previousAppearance = XCUIDevice.shared.appearance
     XCUIDevice.shared.appearance = .light

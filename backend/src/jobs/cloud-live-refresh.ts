@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { OAuth2Client } from "google-auth-library";
+import { liveProviderIds, type LiveProviderId } from "../domain/live-provider.js";
 import type { SearchAuthenticating } from "../api/bearer-authentication.js";
 import type { CloudLiveRefreshConfiguration } from "../application/cloud-tasks-refresh-signal.js";
 import type { LiveRefreshLease, LiveRefreshLeasing } from "../persistence/live-refresh-control.js";
@@ -9,8 +10,8 @@ export class CloudLiveRefresh {
   constructor(private readonly control: LiveRefreshLeasing,
     private readonly refresh: (lease: LiveRefreshLease) => Promise<unknown>) {}
 
-  async run(): Promise<"completed" | "retry"> {
-    const claim = await this.control.acquire();
+  async run(providerId: LiveProviderId): Promise<"completed" | "retry"> {
+    const claim = await this.control.acquire(providerId);
     if (claim.lease === undefined) return claim.pending || claim.retryable === true ? "retry" : "completed";
     let success = false;
     try {
@@ -49,15 +50,15 @@ export function createCloudLiveRefreshApp(controller: CloudLiveRefresh, authenti
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false, useDefaults: false } } });
   app.setErrorHandler((_error, _request, reply) => reply.status(400).send({ status: "rejected" }));
   app.get("/health", () => ({ status: "ok" }));
-  app.post("/refresh", {
+  app.post<{ Body: { providerId: LiveProviderId } }>("/refresh", {
     onRequest: async (request, reply) => {
       if (!await authenticator.isAuthorized(request.headers.authorization)) return reply.status(401).send({ status: "rejected" });
     },
     schema: { body: { type: "object", additionalProperties: false, required: ["providerId"],
-      properties: { providerId: { const: "ich_tanke_strom", type: "string" } } } },
-  }, async (_request, reply) => {
+      properties: { providerId: { enum: liveProviderIds, type: "string" } } } },
+  }, async (request, reply) => {
     try {
-      if (await controller.run() === "completed") return reply.status(204).send();
+      if (await controller.run(request.body.providerId) === "completed") return reply.status(204).send();
     } catch { failure(); }
     // Never acknowledge busy leases, failed fetches, fencing failures or failed
     // lease cleanup as success. The queue's bounded backoff controls retries.

@@ -58,7 +58,7 @@ filter, ratings, reservations, live re-ranking, or paid data source.
   corridor, origin-bound, and pagination filtering.
 - A food-filtered result contains exactly one restaurant; all qualifying fine parks
   matched to its stable POI ID are combined by exact operator name.
-- Availability is informational and never affects inclusion.
+- The optional free-EVSE minimum counts confirmed free and unknown across all confirmed operators of the same park. Availability never changes distance ranking.
 - POI opening status cannot affect inclusion.
 - No score exists after filtering; actual distance is the only visible order.
 - No result is invented/padded and no filter changes without user action.

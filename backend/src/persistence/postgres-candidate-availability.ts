@@ -1,11 +1,13 @@
 import type { Pool } from "pg";
+import type { LiveProviderId } from "../domain/live-provider.js";
+import { pointLiveProvidersSQL } from "./point-live-providers.js";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext,
   type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection } from "../application/candidate-availability.js";
 
 interface Row {
   readonly id: string; readonly operatorNames: string[]; readonly total: number;
   readonly knownAvailable: number; readonly knownUnavailable: number; readonly observedAt: Date | null;
-  readonly needsSwissRefresh: boolean;
+  readonly refreshProviders: LiveProviderId[];
 }
 
 /** Read-only, bounded by selected public candidates. Canonical EVSE ownership matches the power projections. */
@@ -35,7 +37,7 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
         unknown, total: row.total, complete: unknown === 0,
         ...(row.observedAt === null ? {} : { observedAt: row.observedAt.toISOString() }) } };
     });
-    return { candidates: values, needsSwissRefresh: result.rows.some(({ needsSwissRefresh }) => needsSwissRefresh) };
+    return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort() };
   }
 }
 
@@ -53,7 +55,8 @@ WITH requested AS (
   JOIN nextstop.charging_park_location_memberships membership
     ON membership.projection_id = campus.projection_id AND membership.park_id = campus.park_id
 ), memberships AS (
-  SELECT locations.id, point.charging_point_id, location.operator_name, point.provider_id, point.provider_evse_key,
+  SELECT locations.id, point.charging_point_id, location.operator_name, point.provider_evse_key,
+    ${pointLiveProvidersSQL} AS live_provider_ids,
     CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
       WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id
         AND conflict.canonical_evse_identity = point.canonical_evse_identity AND conflict.resolution = 'kept_distinct')
@@ -66,23 +69,27 @@ WITH requested AS (
 ), evses AS (
   SELECT membership.id, membership.evse_key,
     (array_agg(membership.operator_name ORDER BY membership.charging_point_id, membership.operator_name))[1] AS operator_name,
-    bool_or(membership.provider_id = 'ich_tanke_strom') AS swiss,
     CASE WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
       THEN 'unknown' ELSE min(observation.availability_state) END AS state,
     min(observation.observed_at) FILTER (WHERE observation.availability_state <> 'unknown') AS observed_at,
-    bool_or(membership.provider_id = 'ich_tanke_strom' AND (snapshot.id IS NULL OR snapshot.observed_at < $6)) AS refresh
+    array_agg(DISTINCT source.provider_id) FILTER (WHERE source.provider_id IS NOT NULL AND
+      (snapshot.id IS NULL OR snapshot.observed_at < $6)) AS refresh_providers
   FROM memberships membership
-  LEFT JOIN nextstop.availability_snapshots snapshot ON snapshot.provider_id = membership.provider_id
+  LEFT JOIN LATERAL unnest(membership.live_provider_ids) AS source(provider_id) ON true
+  LEFT JOIN nextstop.availability_snapshots snapshot ON snapshot.provider_id = source.provider_id
     AND snapshot.status = 'active' AND snapshot.observed_at >= $5 AND snapshot.observed_at <= $7
   LEFT JOIN nextstop.availability_observations observation ON observation.snapshot_id = snapshot.id
-    AND observation.provider_id = membership.provider_id AND observation.provider_evse_key = membership.provider_evse_key
+    AND observation.provider_id = source.provider_id AND observation.provider_evse_key = membership.provider_evse_key
     AND observation.observed_at >= $5 AND observation.observed_at <= $7
   GROUP BY membership.id, membership.evse_key
+), selected_evses AS (
+  SELECT evses.* FROM evses JOIN requested ON requested.id = evses.id
+    AND evses.operator_name = ANY(requested."operatorNames")
 )
-SELECT evses.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS "operatorNames", count(*)::int AS total,
+SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS "operatorNames", count(*)::int AS total,
   count(*) FILTER (WHERE state = 'available')::int AS "knownAvailable",
   count(*) FILTER (WHERE state IN ('occupied','reserved','out_of_service'))::int AS "knownUnavailable",
   min(observed_at) FILTER (WHERE state <> 'unknown') AS "observedAt",
-  bool_or(swiss AND refresh) AS "needsSwissRefresh"
-FROM evses JOIN requested ON requested.id = evses.id AND evses.operator_name = ANY(requested."operatorNames")
-GROUP BY evses.id`;
+  ARRAY(SELECT DISTINCT unnest(evse.refresh_providers) FROM selected_evses evse
+    WHERE evse.id = selected.id ORDER BY 1) AS "refreshProviders"
+FROM selected_evses selected GROUP BY selected.id`;

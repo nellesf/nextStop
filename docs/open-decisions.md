@@ -79,10 +79,9 @@ are never automatically relaxed.
 
 ## 6. Availability semantics
 
-**Decision: availability is informational and never filters candidates.** The MVP
-does not expose a minimum-free-EVSE criterion in profiles, ride drafts, CarPlay, or
-the backend API. Live data remains visible wherever an authorized provider supplies
-it. See ADR 0013.
+Availability is informational by default. A profile or ride draft can set a
+minimum number of available EVSEs. Confirmed free and unknown EVSEs count toward
+the minimum across the eligible operators of each park. See [ADR 0022](adr/0022-german-live-and-park-availability.md).
 
 ## 7. Recent-destination limit
 

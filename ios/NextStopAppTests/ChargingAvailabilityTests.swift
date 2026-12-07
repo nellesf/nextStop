@@ -6,6 +6,16 @@ import XCTest
 
 @MainActor
 final class ChargingAvailabilityTests: XCTestCase {
+  func testAvailablePointFilterShowsUnknownCountWithoutClaimingConfirmedAvailability() throws {
+    let reading = try ParkAvailability(knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: 4, totalCount: 4)
+    XCTAssertNil(LocalizedFormat.availability(reading, showAllUnknown: false))
+    let text = LocalizedFormat.availability(reading, showAllUnknown: true, locale: Locale(identifier: "de")) { key in
+      XCTAssertEqual(key, "ride.result.availability.partial.format")
+      return "%lld sicher frei, %lld unbekannt"
+    }
+    XCTAssertEqual(text, "0 sicher frei, 4 unbekannt")
+  }
+
   func testRestaurantRefreshUsesOnlySurvivingMembersAndAggregatesTheirConfirmedEVSEs() async throws
   {
     let first = try Fixture()

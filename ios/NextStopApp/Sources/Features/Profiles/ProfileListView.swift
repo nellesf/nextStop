@@ -280,6 +280,13 @@ struct ProfileListView: View {
             }
             criterionDivider
 
+            if let minimum = profile.criteria.minimumAvailableChargingPoints {
+              profileCriterion("profile.available_charging_points", systemImage: "ev.charger.fill") {
+                Text(verbatim: LocalizedFormat.minimumCount(minimum.rawValue))
+              }
+              criterionDivider
+            }
+
             profileCriterion("profile.restaurant.title", systemImage: "fork.knife") {
               if let foodChain = profile.criteria.foodChain {
                 VStack(alignment: .trailing, spacing: 1) {
