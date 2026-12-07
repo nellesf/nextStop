@@ -238,7 +238,8 @@ final class SearchPolicyTests: XCTestCase {
     criteria.minimumAvailableChargingPoints = .two
     XCTAssertTrue(policy.selectResults(from: [park], criteria: criteria, now: now).isEmpty)
     for outside in [observed.addingTimeInterval(-1), deadline] {
-      XCTAssertEqual(policy.selectResults(from: [park], criteria: criteria, now: outside).map(\.id), [park.id])
+      let results = policy.selectResults(from: [park], criteria: criteria, now: outside)
+      XCTAssertEqual(results.map(\.id), [park.id])
     }
   }
 
