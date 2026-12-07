@@ -241,13 +241,11 @@ the checks actually pass: `apiReady`, `authReady`, `syntheticSearchPassed`,
 `idleScaleToZeroPassed`, `databasePerformancePassed`. Keep request bodies, tokens and private backup
 identifiers out of this evidence file and CI output.
 
-On 2026-12-07 the owner authorized the manual staging promotion of release
-`ccdd718fcfbe` from 12:54 UTC until 13:54 UTC with the forwarded-prefix test
-skipped. This promotion requires `--owner-approval ccdd718fcfbe` and a separate
-receipt with `xffPrefixResistancePassed` set to false, the exact `ownerApproval`
-record from `release.py`, and positive evidence for every other gate. The
-controller checks the release, commit, image, target and expiry before each
-traffic update and records the skipped test in its output.
+On 2026-12-07 the owner approved staging release `ccdd718fcfbe` for the
+physical iPhone test with the forwarded-prefix test recorded as skipped. The
+operator used commit `5d4519f` and verified API readiness, auth readiness and
+the authenticated search. Production promotion still requires a full staging
+verification.
 
 ```bash
 python3 deploy/gcp-run/release.py promote --project nextstop-tech-testing \
