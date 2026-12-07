@@ -6,6 +6,35 @@ import XCTest
 
 @MainActor
 final class CandidateSearchRequestDTOTests: XCTestCase {
+  #if DEBUG && NEXTSTOP_INTERNAL_DEVICE_STAGING && !targetEnvironment(simulator)
+    func testPhysicalStagingSearchAndLiveAvailabilityWithAppAttest() async throws {
+      let url = try XCTUnwrap(HTTPCandidateSearchService.configuredBaseURL())
+      XCTAssertEqual(url, BackendEnvironmentConfiguration.stagingURL)
+      guard url == BackendEnvironmentConfiguration.stagingURL else { return }
+      let service = HTTPCandidateSearchService(
+        baseURL: url, accessTokenProvider: SearchAccessTokenProviderFactory.make(baseURL: url))
+      // Use the fixed German release-check corridor. The device's location and profiles are private.
+      let route = try RoutePolyline(coordinates: [
+        Coordinate(latitude: 50.11, longitude: 8.68),
+        Coordinate(latitude: 49.90, longitude: 9.12),
+        Coordinate(latitude: 49.77, longitude: 9.57),
+      ])
+      let criteria = RideCriteria(
+        distanceRange: .kilometers15To50, minimumChargingPoints: .two,
+        minimumPower: .eleven, foodChain: nil)
+      let page = try await service.search(
+        request: RouteSearchRequest(requestID: UUID(), route: route, criteria: criteria))
+      XCTAssertTrue(page.attributions.contains { $0.id == "mobi_data_bw" })
+      let context = try XCTUnwrap(page.availabilityContext)
+      let park = try XCTUnwrap(page.candidates.first?.park)
+      let selection = ChargingAvailabilitySelection(
+        id: park.id, operatorNames: park.operatorChargingPoints.map(\.name),
+        expectedChargingPoints: park.chargingPointCount)
+      let readings = try await service.fetchAvailability(context: context, candidates: [selection])
+      XCTAssertEqual(readings.candidates[park.id]?.totalCount, park.chargingPointCount)
+    }
+  #endif
+
   func testHTTPServiceAddsProvidedAccessToken() throws {
     let token = String(repeating: "a", count: 64)
     let service = HTTPCandidateSearchService(

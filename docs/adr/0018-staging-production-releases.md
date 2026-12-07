@@ -79,8 +79,9 @@ and replace the singleton worker only after serving checks pass. Application
 rollback does not reverse DDL or rebuild the database.
 
 Use one iOS bundle ID. Debug Simulator presets bind staging/production APIs to
-the corresponding IAP token broker. Every physical-device build and every archive,
-including TestFlight, targets production. There is no separate Dev app or runtime
+the corresponding IAP token broker. Ordinary physical-device builds and every archive,
+including TestFlight, target production. [ADR 0021](0021-native-cloud-run-production-and-staging.md)
+records the subsequent internal Debug device exception. There is no separate Dev app or runtime
 environment picker. App Attest remains configured by signing environment;
 production does not automatically accept development attestations. Partition
 backend-bound local capabilities, tokens and search snapshots by backend origin.

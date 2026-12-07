@@ -17,7 +17,9 @@ The service name, project number and region determine each origin. Commissioning
 
 ## Client and rollback
 
-New physical-device and archived builds always use the native production gateway. Debug Simulators pair the selected environment with its own loopback broker and IAM-protected token service. App Attest verification, its signing environment, token issuer/audience and the separate signing keys remain intact. The issuer string identifies a token protocol principal and is never fetched.
+Ordinary physical-device and archived builds use the native production gateway. Debug Simulators pair the selected environment with its own loopback broker and IAM-protected token service. App Attest verification, its signing environment, token issuer/audience and the separate signing keys remain intact. The issuer string identifies a token protocol principal and is never fetched.
+
+On 2026-12-07 the owner approved a directly installed internal Debug device build for testing features on the native staging gateway. A compile-time condition selects this fixed origin. The build uses the same bundle ID and authenticates with the device's development App Attest entitlement. Keys and withdrawal receipts use staging's existing namespace. All checked-in archive schemes still use Release and the production gateway. The [device build command](../development.md#internal-staging-build-on-an-iphone) records how to select the variant.
 
 Production's existing VM retains its TLS endpoint `https://api.nextstop.tech` for a controlled return. DNS cannot move a native Google service hostname to that VM. Once a new client has written to Cloud SQL, stop and fence writers, drain jobs, verify the public corpus and reverse-transfer all current private state, including App Attest counters and report withdrawals, before enabling the VM. Follow the [production handoff](../../deploy/gcp-run/PRODUCTION-PRIVATE-HANDOFF.md). Keep exactly one writable database throughout.
 

@@ -236,8 +236,10 @@ separate acceptance checks.
 
 The Simulator uses staging by default. Run `ios/start-simulator-auth-broker.sh`
 for a connected Debug session. A deliberate production check uses the
-`NextStop-ProductionTest` scheme and its matching broker. Physical devices and
-all TestFlight archives use the native production gateway. All schemes share
+`NextStop-ProductionTest` scheme and its matching broker. Ordinary device builds and
+all TestFlight archives use the native production gateway. The
+[internal Debug iPhone build](docs/development.md#internal-staging-build-on-an-iphone)
+can use staging with development App Attest. All schemes share
 the same bundle ID and signing configuration. See the
 [endpoint decision](docs/adr/0021-native-cloud-run-production-and-staging.md) and
 [development commands](docs/development.md#backend-environments-and-distribution).

@@ -22,6 +22,13 @@ final class AuthenticationTransportTests: XCTestCase {
           "NEXTSTOP_BACKEND_ENVIRONMENT": "production",
         ]), BackendEnvironmentConfiguration.stagingURL)
       #endif
+    #elseif DEBUG && NEXTSTOP_INTERNAL_DEVICE_STAGING
+      XCTAssertEqual(BackendEnvironmentConfiguration.baseURL(environment: [:]), BackendEnvironmentConfiguration.stagingURL)
+      XCTAssertEqual(BackendEnvironmentConfiguration.baseURL(environment: [
+        "NEXTSTOP_BACKEND_ENVIRONMENT": "production",
+        "NEXTSTOP_API_BASE_URL": BackendEnvironmentConfiguration.productionURL.absoluteString,
+      ]), BackendEnvironmentConfiguration.stagingURL)
+      XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NextStopAppAttestEnvironment") as? String, "development")
     #else
       XCTAssertEqual(BackendEnvironmentConfiguration.baseURL(environment: [:]), BackendEnvironmentConfiguration.productionURL)
       XCTAssertEqual(

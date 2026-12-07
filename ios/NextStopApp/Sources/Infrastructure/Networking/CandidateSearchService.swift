@@ -6,7 +6,7 @@ enum BackendEnvironmentConfiguration {
   static let stagingURL = URL(string: "https://nextstop-gateway-353471052580.europe-west1.run.app")!
   static let legacyProductionURL = URL(string: "https://api.nextstop.tech")!
   static let legacyStagingURL = URL(string: "https://api-staging.nextstop.tech")!
-  #if targetEnvironment(simulator)
+  #if targetEnvironment(simulator) || (DEBUG && NEXTSTOP_INTERNAL_DEVICE_STAGING)
     static let defaultURL = stagingURL
   #else
     static let defaultURL = productionURL

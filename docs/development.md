@@ -122,7 +122,7 @@ switch:
 | `NextStop-Release` | Release | Staging. App Attest is unavailable on the Simulator. | Release, production |
 | `NextStopApp` | Debug | Staging by default | Release, production |
 
-Every physical-device build, including internal TestFlight, resolves to
+The default physical-device build and every TestFlight build resolve to
 `https://nextstop-gateway-1022346259037.europe-west1.run.app`. Launch environment variables and changed API values
 in Info.plist cannot redirect these builds. Every checked-in scheme archives
 Release, so TestFlight always uses production and excludes Simulator credential
@@ -131,9 +131,9 @@ fallbacks. The iPhone and CarPlay clients are created together at startup.
 App Attest's `development`/`production` namespace is read from
 `NextStopAppAttestEnvironment`, expanded from the same
 `NEXTSTOP_APP_ATTEST_ENVIRONMENT` build setting as the entitlement. Debug remains
-`development`; Release remains `production`. A physical Debug build may therefore
-fail closed against production. Verify real devices with Release/TestFlight; do
-not enable development attestations globally on production to make Debug work.
+`development`; Release remains `production`. Production device verification uses
+a distribution-signed build. Staging accepts development attestations for the
+internal Debug device build described below.
 
 App Attest Keychain state is scoped by environment and signing entitlement. The legacy and native origins of each environment use its original on-device storage namespace. Selection of a network destination is independent of that storage mapping. Access tokens and candidate snapshots stay in their startup-created
 clients. Report withdrawal receipts now use a directory derived from the
@@ -142,6 +142,32 @@ canonical backend origin. Existing unscoped receipts belong to the previous
 never adopts them. Migration validates both files and writes the merged scoped
 file before removing the old file; conflicts or write failures preserve the
 original withdrawal capabilities and fail closed.
+
+### Internal staging build on an iPhone
+
+For a directly installed internal build, set the staging condition on a Debug
+device build and use the registered device and team for `de.nextstop.app`.
+The URL setting mirrors the compiled origin in the resulting Info.plist.
+
+```bash
+xcodebuild -project ios/NextStop.xcodeproj -scheme NextStopApp \
+  -configuration Debug -destination "id=$DEVICE_UDID" \
+  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) NEXTSTOP_INTERNAL_DEVICE_STAGING' \
+  NEXTSTOP_API_BASE_URL=https://nextstop-gateway-353471052580.europe-west1.run.app \
+  DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" -derivedDataPath "$DEVICE_BUILD_DIR" build
+xcrun devicectl device install app --device "$DEVICE_UDID" \
+  "$DEVICE_BUILD_DIR/Build/Products/Debug-iphoneos/NextStopApp.app"
+```
+
+The app and CarPlay use the native staging gateway and the device's development
+App Attest credential. Keychain access and report withdrawal receipts are scoped
+to staging. With the same device build settings, run the `test` action with
+`-only-testing:NextStopAppTests/CandidateSearchRequestDTOTests/testPhysicalStagingSearchAndLiveAvailabilityWithAppAttest`.
+This test uses the normal App Attest client, the public Frankfurt–Wertheim test
+route, and one selected park. It verifies the feature backend's attribution and
+the EVSE total from its availability endpoint without using the driver's
+location. A point with a current operator observation is needed to verify a
+specific live status.
 
 ### Verified environment regression tests
 
@@ -360,8 +386,8 @@ intentionally return `503`. Production keeps
 `APP_ATTEST_ALLOW_DEVELOPMENT=false`: it rejects both new development attestations
 and assertions from development keys registered earlier. Release/TestFlight
 verification requires matching production signing and provisioning. The backend
-still supports a bounded development verifier for isolated testing, but the app's
-physical-device guard does not route that app to staging or a local origin.
+supports the internal staging device build through staging's development verifier.
+Physical devices can reach the fixed native gateways.
 Apple App Attest itself is unavailable in the iOS Simulator.
 
 Build numbers are not an authentication allowlist. A new TestFlight or App Store
@@ -466,9 +492,9 @@ legacy bearer, or a manually synchronized Xcode secret. Only staging/production
 require distinct restricted database credentials; staging uses the separate
 `nextstop_api`, `nextstop_auth`, and `nextstop_worker` roles.
 
-Physical-device builds cannot target a local deployment. Exercise auth transport
-and verifier behavior through the automated tests; use production-signed
-Release/TestFlight builds for actual-device App Attest verification.
+Exercise auth transport and verifier behavior through the automated tests.
+On an iPhone, verify development App Attest against staging and use a
+production-signed distribution build to verify production.
 
 No charging or restaurant rows need to be entered manually. `GET /health` reports process
 liveness immediately; candidate search honestly returns `503` until the first
