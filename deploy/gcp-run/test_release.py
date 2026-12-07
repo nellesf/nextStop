@@ -2,6 +2,7 @@
 import copy
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -236,6 +237,54 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(commands[-1][4], "nextstop-gateway")
         for command in commands:
             self.assertFalse(any(arg.startswith(("--set-tags", "--remove-tags", "--clear-tags")) for arg in command))
+
+    def test_owner_approval_is_restricted_to_the_exact_manual_staging_release(self):
+        now = datetime(2026, 12, 7, 13, tzinfo=timezone.utc)
+        config = configuration()
+        config.update({"backendImage": release.OWNER_IMAGE, "commit": release.OWNER_COMMIT,
+                       "cacheBucket": "nextstop-tech-testing-download-cache", "backupBucket": "nextstop-tech-testing-database-backups",
+                       "appAttestAppId": "MR3P73S995.de.nextstop.app", "secretVersions": {name: "1" for name in render.SECRETS}})
+        self.assertEqual(render.release_id(config), release.OWNER_RELEASE)
+        evidence = {**receipt(config), "verifiedAt": now.isoformat(), "ownerApproval": release.OWNER_APPROVAL.copy(),
+                    "xffPrefixResistancePassed": False}
+        release.verify_owner_receipt(config, evidence, now)
+        with self.assertRaises(release.ReleaseError):
+            release.verify_receipt(config, evidence, now)
+        bare = {key: value for key, value in evidence.items() if key != "ownerApproval"}
+        with self.assertRaises(release.ReleaseError):
+            release.verify_receipt(config, bare, now)
+        release.verify_receipt(config, {**bare, "xffPrefixResistancePassed": True}, now)
+
+        for field in release.RECEIPT_GATES:
+            with self.subTest(field=field), self.assertRaises(release.ReleaseError):
+                release.verify_owner_receipt(config, {**evidence, field: not evidence[field]}, now)
+        for field in release.OWNER_APPROVAL:
+            with self.subTest(field=field), self.assertRaises(release.ReleaseError):
+                release.verify_owner_receipt(config, {**evidence, "ownerApproval": {**release.OWNER_APPROVAL, field: "other"}}, now)
+        for invalid in [bare, {**evidence, "anotherGate": False},
+                        {**evidence, "verifiedAt": (now - timedelta(seconds=3601)).isoformat()},
+                        {**evidence, "verifiedAt": (now + timedelta(seconds=1)).isoformat()}]:
+            with self.assertRaises(release.ReleaseError):
+                release.verify_owner_receipt(config, invalid, now)
+        for field, value in [("backendImage", render.REGISTRY + "@sha256:" + "d" * 64), ("commit", "e" * 40),
+                             ("environment", "production"), ("project", "other"), ("region", "europe-west3")]:
+            other = {**config, field: value}
+            new_evidence = {**evidence, "image": other["backendImage"], "commit": other["commit"], "release": render.release_id(other)}
+            with self.subTest(field=field), self.assertRaises(release.ReleaseError):
+                release.verify_owner_receipt(other, new_evidence, now)
+        for instant in [now.replace(hour=12, minute=53, second=59), now.replace(minute=54), now + timedelta(days=1)]:
+            with self.subTest(instant=instant), self.assertRaises(release.ReleaseError):
+                release.verify_owner_receipt(config, {**evidence, "verifiedAt": instant.isoformat()}, instant)
+
+    def test_owner_approval_is_unavailable_to_other_modes_or_ci(self):
+        for mode, environment in [("snapshot", {}), ("plan", {}), ("apply-definitions", {}),
+                                  ("finalize-public", {}), ("finalize-restored", {}),
+                                  ("promote", {"CI": "true"}), ("promote", {"GITHUB_ACTIONS": "true"})]:
+            with self.subTest(mode=mode, env=environment), patch.dict(os.environ, environment, clear=True), \
+                    patch("sys.argv", ["release.py", mode, "--project", render.PROJECT, "--owner-approval", release.OWNER_RELEASE]), \
+                    patch.object(release, "run") as cloud, patch("sys.stderr"), self.assertRaises(SystemExit):
+                release.main()
+            cloud.assert_not_called()
 
     def test_cloud_failure_details_are_not_reflected(self):
         result = subprocess.CompletedProcess(["gcloud"], 1, "sensitive stdout", "sensitive stderr")
