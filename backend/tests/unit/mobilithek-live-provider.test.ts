@@ -253,7 +253,8 @@ void test("unhealthy relay or incomplete pages fall back to the same operator wi
       // A server-supplied path must never become an arbitrary follow-up request.
       return Promise.resolve(json({ items: [relayRow("DE*ABC*E1")], total_count: 2, next_offset: 8, next_path: "https://example.test/" }));
     } });
-    assert.equal(requests.length, reason === "partial" ? 3 : 2);
+    // Both the combined inventory probe and the ordinary flat relay reject malformed pagination.
+    assert.equal(requests.length, reason === "partial" ? 5 : 2);
     assert.equal(feed.kind, "delta");
     assert.deepEqual(feed.siteInventories, []);
     assert.deepEqual(feed.observations.map(row => row.providerEVSEKey), ["DEABCE9"]);

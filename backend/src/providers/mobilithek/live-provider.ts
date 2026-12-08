@@ -17,6 +17,22 @@ const cursorOverlapMs = 2 * 60 * 1_000;
 // catalogue can use the fourth minute of the same 300-second task, leaving time for publication.
 const catalogueDeadlineMs = 240_000;
 
+class IncompleteLocationSnapshot extends Error {}
+
+async function evseInventoryAnchor(url: URL, fetcher: typeof fetch, signal: AbortSignal) {
+  const request = new URL(url);
+  request.pathname = request.pathname.replace(/locations$/u, "evses");
+  request.searchParams.set("limit", "1");
+  request.searchParams.set("sorted_by", "id");
+  const page = record(await readJSON(request.href, fetcher, signal, MiB));
+  const count = page.total_count, items = list(page.items);
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || count > 40_000 || items.length !== Math.min(count, 1)
+    || (count > 1 ? page.next_offset !== 1 : page.next_offset != null)) throw new Error("Invalid EVSE inventory count.");
+  const first = items.length ? record(items[0]).uid : null;
+  if (count && (typeof first !== "string" || !first || first.length > 128)) throw new Error("Invalid EVSE inventory anchor.");
+  return { count, first };
+}
+
 interface FeedOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly now?: () => Date;
@@ -27,7 +43,16 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
   const fetcher = options.fetchImplementation ?? fetch;
   const now = options.now ?? (() => new Date());
   try {
-    return await readRelay(provider, withRelayBackoff(fetcher), now, options.cursor);
+    const relayFetcher = withRelayBackoff(fetcher);
+    const deadline = AbortSignal.timeout(catalogueDeadlineMs);
+    try {
+      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true);
+    } catch (error) {
+      // A structurally incomplete location view cannot define withdrawals. Retry the ordinary
+      // flat status feed with new accumulators and the remaining task budget.
+      if (!(error instanceof IncompleteLocationSnapshot)) throw error;
+      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, false);
+    }
   } catch (error) {
     if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
     const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${directPublications[provider].publication}/file/noauth`;
@@ -38,10 +63,9 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
 }
 
 async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date,
-  cursor: FeedOptions["cursor"]): Promise<GermanLiveFeed> {
+  cursor: FeedOptions["cursor"], catalogueSignal: AbortSignal, allowCombined: boolean): Promise<GermanLiveFeed> {
   const started = now();
-  const signal = AbortSignal.timeout(relayDownloadTimeoutMs);
-  const catalogueSignal = AbortSignal.timeout(catalogueDeadlineMs);
+  const signal = AbortSignal.any([catalogueSignal, AbortSignal.timeout(relayDownloadTimeoutMs)]);
   const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB);
   const source = relaySourceMetadata(catalogue, provider);
   if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new Error("Operator relay is unavailable.");
@@ -52,16 +76,18 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   const sameInventory = !cursor?.siteInventoryObservedAt || Date.parse(cursor.siteInventoryObservedAt) === Date.parse(staticTime);
   const incremental = provider !== "ionity_ecomovement" && sameInventory && Date.parse(staticTime) <= fullAt && fullAt <= previous && previous <= +started &&
     +started - fullAt < fullReconciliationIntervalMs;
-  const locations = provider === "ionity_ecomovement";
+  const ionity = provider === "ionity_ecomovement";
+  const combined = allowCombined && provider === "chargecloud" && !incremental;
+  const locations = ionity || combined;
   const url = new URL(`${relayBase}/ocpi/3.0/${locations ? "locations" : "evses"}`);
   url.searchParams.set("source_uid", providers[provider].relay);
-  if (locations) url.searchParams.set("operator_name", "IONITY");
+  if (ionity) url.searchParams.set("operator_name", "IONITY");
   if (incremental) url.searchParams.set("last_updated_since", new Date(previous - cursorOverlapMs).toISOString());
   const rows = new LiveObservations(provider, "https://mobidata-bw.de/dataset/e-ladesaulen", started.toISOString());
   let receivedBytes = 0;
   const countBytes = (size: number) => {
     receivedBytes += size;
-    if (receivedBytes > 32 * MiB) throw new Error("Charging feed exceeds its total byte budget.");
+    if (receivedBytes > (combined ? 64 : 32) * MiB) throw new Error("Charging feed exceeds its total byte budget.");
   };
   let recognized = false;
   let unverifiable = false;
@@ -90,19 +116,42 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
     }
   };
   let siteCatalogue = locations ? new GermanSiteCatalogue(provider, staticTime) : undefined;
+  const nestedUIDs = new Set<string>();
   const addLocation = (raw: unknown) => {
     const location = record(raw);
-    if (location.source !== providers[provider].relay || record(location.operator).name !== "IONITY") throw new Error("Unexpected IONITY source.");
-    if (typeof location.country !== "string" || typeof location.publish !== "boolean") throw new Error("Invalid IONITY location.");
-    if (location.country !== "DEU" || !location.publish) return;
-    for (const station of list(location.charging_pool)) for (const point of list(record(station).evses)) addPoint(point);
+    if (location.source !== providers[provider].relay || (ionity && record(location.operator).name !== "IONITY")) throw new Error("Unexpected operator location source.");
+    if (typeof location.country !== "string" || typeof location.publish !== "boolean") throw new Error("Invalid operator location.");
+    if (ionity && (location.country !== "DEU" || !location.publish)) return;
+    for (const station of list(location.charging_pool)) for (const point of list(record(station).evses ?? [])) {
+      if (combined) {
+        const uid = record(point).uid;
+        if (typeof uid !== "string" || !uid || uid.length > 128 || nestedUIDs.has(uid)) throw new Error("Ambiguous nested EVSE inventory.");
+        nestedUIDs.add(uid);
+      }
+      addPoint(point);
+    }
     try { siteCatalogue?.add(location, now().toISOString()); }
     catch { siteCatalogue = undefined; }
   };
-  const pageSize = locations ? 100 : 1_000;
-  const total = await readRelayPages(url, pageSize, fetcher, signal, countBytes, locations ? addLocation : addPoint);
-  if (!incremental && total > pageSize) {
-    const after = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB), provider);
+  const pageSize = ionity ? 100 : 1_000;
+  let total: number;
+  if (combined) {
+    try {
+      // Both endpoints are scoped to exactly the same national source, with no geographic,
+      // operator, publication or status filter. Count distinct relay UIDs before EVSE key deduplication.
+      const before = await evseInventoryAnchor(url, fetcher, catalogueSignal);
+      total = await readRelayPages(url, pageSize, fetcher, catalogueSignal, countBytes, addLocation, 8 * MiB);
+      const after = await evseInventoryAnchor(url, fetcher, catalogueSignal);
+      if (before.count !== after.count || before.first !== after.first || nestedUIDs.size !== after.count ||
+        (typeof after.first === "string" && !nestedUIDs.has(after.first))) throw new Error("Incomplete nested EVSE inventory.");
+    } catch (cause) {
+      throw new IncompleteLocationSnapshot("Complete operator location snapshot unavailable.", { cause });
+    }
+  } else {
+    total = await readRelayPages(url, pageSize, fetcher, signal, countBytes, locations ? addLocation : addPoint);
+  }
+  if (combined || (!incremental && total > pageSize)) {
+    const after = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, combined ? catalogueSignal : signal, MiB), provider);
     if (after.realtime_status !== "ACTIVE" || after.realtime_error_count !== 0 ||
       sourceInstant(after.realtime_data_updated_at, now().toISOString()) < sourceTime) throw new Error("Operator relay changed health or regressed during reconciliation.");
     if (after.static_status !== "ACTIVE" || after.static_error_count !== 0 || sourceInstant(after.static_data_updated_at, now().toISOString()) !== staticTime) {
@@ -141,7 +190,7 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   const withdrawnSiteInventoryIds = [...withdrawals].sort();
   const siteInventories = incremental
     ? (+now() - Date.parse(staticTime) > maximumStaticImportAgeMs ? [] : undefined)
-    : locations && !siteCatalogue ? [] : await readGermanSiteInventories(provider, staticTime, fetcher, now, catalogueSignal, siteCatalogue);
+    : !allowCombined || (locations && !siteCatalogue) ? [] : await readGermanSiteInventories(provider, staticTime, fetcher, now, catalogueSignal, siteCatalogue);
   const inventoryEvidence = siteInventories?.map(site => [site.contentHash, site.observedAt]) ?? null;
   return { ...feed, fetchedAt: now().toISOString(), sha256: digest([feed.sha256, evidence, withdrawnSiteInventoryIds, inventoryEvidence]), observations,
     ...(siteInventories === undefined ? {} : { siteInventories }),

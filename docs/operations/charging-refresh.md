@@ -40,9 +40,13 @@ a change of the active register projection. For IONITY it reads the full
 operator-filtered location list on each refresh. A full reconciliation can withdraw EVSEs
 which disappeared. The worker fetches bulk pages sequentially and retries the same
 page after HTTP 429 with a delay of at least 10 seconds, then 20 seconds. A longer
-`Retry-After` takes precedence. Status acquisition has a three-minute deadline.
-During a full reconciliation the optional location catalogue has up to four minutes
-from the start of the refresh, leaving time for database publication.
+`Retry-After` takes precedence. The flat status feed has a three-minute deadline.
+During a full reconciliation location acquisition has up to four minutes from
+the start of the refresh, leaving time for database publication. Chargecloud
+supplies status and inventory in the same unfiltered location download. Before
+accepting that baseline, the worker verifies that the distinct nested relay EVSE
+UIDs cover the flat endpoint's stable count and include its first UID. A failed
+check discards the partial result and retries the flat status feed.
 See the [MobiData BW bulk access rules](https://mobidata-bw.de/pages/breaking-changes).
 Chargecloud and Tesla also support direct anonymous DATEX
 publications. Preserve the last accepted state on a download or validation

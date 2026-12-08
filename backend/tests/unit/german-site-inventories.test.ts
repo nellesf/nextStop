@@ -108,3 +108,41 @@ void test("one public station with absent connectors does not suppress other com
   catalogue.add(valid, fetchedAt);
   assert.deepEqual(catalogue.result().map(site => site.locationId), ["309618"]);
 });
+
+void test("chargecloud baseline counts distinct nested relay UIDs before status deduplication and publishes only a complete view", async () => {
+  const sample = location("chargecloud", "XYZ");
+  const points = sample.charging_pool.flatMap(s => s.evses);
+  const metadata = { uid: sample.source, attribution_license: "cc-zero",
+    static_status: "ACTIVE", static_error_count: 0, static_data_updated_at: staticTime,
+    realtime_status: "ACTIVE", realtime_error_count: 0, realtime_data_updated_at: staticTime };
+  for (const mode of ["complete", "same-key", "missing", "duplicate", "changed", "wrong-anchor"] as const) {
+    let countReads = 0, flatFallbacks = 0;
+    const feed = await downloadGermanLiveFeed("chargecloud", { now: () => new Date(fetchedAt), fetchImplementation: input => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname.endsWith("/sources")) return Promise.resolve(Response.json({items: [metadata]}));
+      assert.equal(url.searchParams.get("source_uid"), "datex2_chargecloud");
+      assert.equal(url.searchParams.has("country"), false);
+      if (url.pathname.endsWith("/locations")) {
+        const reported = structuredClone(sample);
+        if (mode === "same-key") reported.charging_pool[0]!.evses[1]!.evse_id = reported.charging_pool[0]!.evses[0]!.evse_id;
+        if (mode === "missing") reported.charging_pool[1]!.evses.pop();
+        if (mode === "duplicate") reported.charging_pool[0]!.evses[1]!.uid = reported.charging_pool[0]!.evses[0]!.uid;
+        return Promise.resolve(Response.json({ total_count: 1, items: [reported] }));
+      }
+      assert.ok(url.pathname.endsWith("/evses"));
+      if (url.searchParams.get("limit") === "1") {
+        const count = mode === "changed" && ++countReads > 1 ? 5 : 4;
+        const id = mode === "wrong-anchor" ? "unseen" : points[0]!.uid;
+        return Promise.resolve(Response.json({ total_count: count, items: [{uid: id}], next_offset: 1 }));
+      }
+      flatFallbacks++;
+      // Distinct fallback status also detects an incomplete location payload leaking into the final result.
+      return Promise.resolve(Response.json({ total_count: 4, items: points.map(p => ({ ...p, status: "RESERVED" })) }));
+    } });
+    assert.equal(feed.kind, "snapshot");
+    assert.equal(feed.observations.length, mode === "same-key" ? 3 : 4);
+    assert.deepEqual(feed.siteInventories?.map(s => s.locationId), mode === "complete" ? ["309618"] : []);
+    assert.equal(flatFallbacks, mode === "complete" || mode === "same-key" ? 0 : 1);
+    if (flatFallbacks) assert.ok(feed.observations.every(r => r.state === "reserved"));
+  }
+});
