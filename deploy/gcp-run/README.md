@@ -244,6 +244,8 @@ the checks actually pass: `apiReady`, `authReady`, `syntheticSearchPassed`,
 `idleScaleToZeroPassed`, `databasePerformancePassed`. Keep request bodies, tokens and private backup
 identifiers out of this evidence file and CI output.
 
+For the single manual staging release `f769d8eb60f1` of `41986ffb10e72235f266cf4a29f0d9e6dbe56625`, the owner authorized recording the forwarded-prefix test as skipped until `2026-12-08T13:35:23Z`. The owner also accepted the previously measured client isolation result for this release after independent verification of its original receipt and the matching deployed gateway configuration. Every other gate requires candidate evidence.
+
 On 2026-12-07 the owner approved staging release `ccdd718fcfbe` for the
 physical iPhone test with the forwarded-prefix test recorded as skipped. The
 operator used commit `5d4519f` and verified API readiness, auth readiness and
