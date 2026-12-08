@@ -104,6 +104,34 @@ export async function verifyGermanStateWriter(pool: Pool): Promise<void> {
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId]);
   }
   await verifyCatalogPublication(pool);
+  await verifyEcoRelayScopeReplacement(pool);
+}
+
+async function verifyEcoRelayScopeReplacement(pool: Pool): Promise<void> {
+  const providerId = "ionity_ecomovement", writer = new AvailabilitySnapshotWriter(pool);
+  const { projectionId } = await writer.germanRefreshScope(providerId);
+  const site = reviewedGermanSites.find(site => site.providerId === providerId)!;
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 8, minute)).toISOString();
+  const full = async (version: number, event: number, uids: readonly string[]) => {
+    const snapshot = randomUUID();
+    await writer.create({ id: snapshot, providerId, observedAt: at(version), fetchedAt: at(version+10), sourceHash: String(version).repeat(64) });
+    const observations = uids.map((relayEVSEUid, index): NormalizedAvailabilityObservation => ({
+      providerEVSEKey: site.evseKeys[index]!, nativeIdentity: site.nativeEvseIds[index]!, state: "available", observedAt: at(event),
+      sourceReference: { providerId, sourceRecordId: site.nativeEvseIds[index]!, qualityTier: "open_data", observedAt: at(event),
+        fetchedAt: at(version+10), contentHash: String(version).repeat(64), relayEVSEUid },
+    }));
+    const count = await writer.write(snapshot, observations, { projectionId });
+    await writer.publish(snapshot,count,0,at(version+10),undefined,
+      { kind: "snapshot",projectionId,relayCursorAt: at(version+10),siteInventories: [] });
+  };
+  try {
+    await full(1,5,["first","before","gone"]);
+    assert.equal((await writer.germanRefreshScope(providerId)).cursor?.ecoMovementEVSEKeys?.size,3);
+    // The later complete inventory carries older EVSE status timestamps. Retaining
+    // those states must not restore a moved or missing location's relay row ID.
+    await full(2,1,["first","after"]);
+    assert.deepEqual((await writer.germanRefreshScope(providerId)).cursor?.ecoMovementEVSEKeys,new Map([["first",site.evseKeys[0]!]]));
+  } finally { await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1",[providerId]); }
 }
 
 async function verifyCatalogPublication(pool: Pool): Promise<void> {

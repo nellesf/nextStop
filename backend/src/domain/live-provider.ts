@@ -5,6 +5,13 @@ export type GermanLiveProviderId = typeof germanLiveProviderIds[number];
 export const liveProviderIds = ["ich_tanke_strom", ...germanLiveProviderIds] as const;
 export type LiveProviderId = typeof liveProviderIds[number];
 
+export interface GermanLiveCursor {
+  readonly fullFetchedAt: string;
+  readonly lastFetchedAt: string;
+  readonly siteInventoryObservedAt?: string;
+  readonly ecoMovementEVSEKeys?: ReadonlyMap<string, string>;
+}
+
 export interface GermanSiteInventory {
   readonly providerId: GermanLiveProviderId;
   readonly locationId: string;

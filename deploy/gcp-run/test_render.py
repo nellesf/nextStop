@@ -108,6 +108,7 @@ class RenderTests(unittest.TestCase):
 
     def test_service_limits_and_probes_never_poll_the_database(self):
         output = render.render(configuration())
+        self.assertEqual(output["live"]["spec"]["template"]["spec"]["timeoutSeconds"], 540)
         for name in render.SERVICES:
             template = output[name]["spec"]["template"]
             self.assertEqual(template["metadata"]["annotations"]["autoscaling.knative.dev/minScale"], "0")
@@ -115,7 +116,7 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(output[name]["metadata"]["annotations"]["run.googleapis.com/maxScale"], "1")
             self.assertEqual(output[name]["metadata"]["annotations"]["run.googleapis.com/invoker-iam-disabled"], "false")
             container = template["spec"]["containers"][0]
-            self.assertEqual(container["resources"]["limits"], {"cpu": "1", "memory": "512Mi"})
+            self.assertEqual(container["resources"]["limits"], {"cpu": "1", "memory": "1Gi" if name == "live" else "512Mi"})
             for kind in ("startupProbe", "livenessProbe"):
                 self.assertEqual(container[kind]["httpGet"]["path"], "/health")
 

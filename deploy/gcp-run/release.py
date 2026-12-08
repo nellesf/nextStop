@@ -170,11 +170,13 @@ def verify_candidates(config):
         actual_env = {e.get("name"): e for e in container.get("env", [])}
         expected_env = {e["name"]: e for e in expected_container["env"]}
         limits = container.get("resources", {}).get("limits", {})
+        memory = expected_container["resources"]["limits"]["memory"]
+        memory_bytes = {"512Mi": "536870912", "1Gi": "1073741824"}[memory]
         if (digest != config["backendImage"]
                 or container.get("command") != expected_container["command"]
                 or container.get("args") != expected_container["args"] or actual_env != expected_env
                 or any(annotations.get(key) != value for key, value in expected["metadata"]["annotations"].items())
-                or limits.get("cpu") not in {"1", "1000m"} or limits.get("memory") not in {"512Mi", "536870912"}
+                or limits.get("cpu") not in {"1", "1000m"} or limits.get("memory") not in {memory, memory_bytes}
                 or spec.get("containerConcurrency") != expected["spec"]["containerConcurrency"]
                 or spec.get("timeoutSeconds") != expected["spec"]["timeoutSeconds"]):
             raise ReleaseError("Candidate image, command or pinned environment differs from the reviewed release.")

@@ -1,5 +1,5 @@
 import type { GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
-import { digest, germanEVSEKey, record, sourceInstant } from "./observations.js";
+import { digest, relayEVSEKey, record, sourceInstant } from "./observations.js";
 import { readJSON } from "./read-json.js";
 import { readRelayPages } from "./relay-pages.js";
 import { providers, relayBase, relaySourceMetadata } from "./sources.js";
@@ -91,11 +91,11 @@ export class GermanSiteCatalogue {
       if (evses.length === 0) complete = false;
       for (const rawPoint of evses) {
         const point = fields(rawPoint);
-        const evseKey = germanEVSEKey(point.evse_id);
+        const evseKey = relayEVSEKey(this.provider, point.evse_id);
         if (evseKey) this.claim("evse:" + evseKey, locationId);
         const connectors = members(point.connectors);
         const plug = connectors.length === 1 ? readPlug(connectors[0]) : undefined;
-        if (evseKey?.startsWith(providers[this.provider].prefix) && point.presence === "PRESENT" &&
+        if (evseKey && point.presence === "PRESENT" &&
           point.status !== "REMOVED" && point.status !== "PLANNED" && plug) {
           points.push({ evseKey, ...plug });
         } else {
@@ -126,7 +126,6 @@ export async function readGermanSiteInventories(provider: GermanLiveProviderId, 
       const url = new URL(relayBase + "/ocpi/3.0/locations");
       url.searchParams.set("source_uid", providers[provider].relay);
       url.searchParams.set("country", "DEU");
-      if (provider === "ionity_ecomovement") url.searchParams.set("operator_name", "IONITY");
       let bytes = 0;
       // Fewer source pages fit chargecloud's nationwide catalogue within the worker deadline.
       // Tesla locations have many EVSEs per site, so use smaller pages for that catalogue.

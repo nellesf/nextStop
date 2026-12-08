@@ -24,8 +24,9 @@ full shadow import must be measured before accepting the migration.
 | `nextstop-broker` | `dist/src/simulator-token-server.js` | `nextstop-run-broker` | Access-token key only; no database |
 
 All identities are service accounts in the isolated staging project. Each service
-uses one 1vCPU/512MiB container, port8080, request-based CPU, minimum0 and maximum1
-instance. The maximum is a concurrency control, not a complete spend cap.
+uses one vCPU, port 8080, request-based CPU and zero to one instance.
+The live worker has 1 GiB of memory for the German catalogue and database publication.
+The other services have 512 MiB each. The maximum instance count controls concurrency.
 Readiness is tested explicitly; platform probes use `/health` and do not poll the
 database. Cloud Run supplies `PORT`; the image binds `0.0.0.0`.
 
@@ -91,7 +92,9 @@ prevention, no versioning/soft delete, and a finite lifecycle such as90days. Thi
 can cause an occasional safe redownload for objects unchanged beyond90days.
 
 The private live queue permits one concurrent dispatch,0.1 dispatches/second and
-three attempts. Retries wait660seconds, beyond the10-minute database lease; a
+three attempts. The Eco-Movement task can run for nine minutes to read its
+German catalogue sequentially. Other providers retain their five-minute task
+deadlines. Retries wait660seconds, beyond the10-minute database lease; a
 request does not wait for provider refresh. Availability stays informational and
 unknown on a provider/queue failure. Idle searches do not start periodic imports.
 

@@ -15,6 +15,8 @@ export interface SourceReference {
   readonly qualityTier: QualityTier;
   readonly sourceUrl?: string;
   readonly removed?: true;
+  /** OCPI row verified inside a published German Eco-Movement location. */
+  readonly relayEVSEUid?: string;
   readonly verifiedSiteInventory?: string;
   readonly siteInventoryEvidence?: Readonly<{
     sourceUrl: string;

@@ -8,11 +8,12 @@ export const relayDownloadTimeoutMs = 180_000;
 
 /** Reuse the same URL after a bulk limit. The enclosing download deadline also bounds these waits. */
 export function withRelayBackoff(fetcher: typeof fetch,
-  wait: (ms: number, signal?: AbortSignal) => Promise<void> = (ms, signal) => sleep(ms, undefined, { signal })): typeof fetch {
+  wait: (ms: number, signal?: AbortSignal) => Promise<void> = (ms, signal) => sleep(ms, undefined, { signal }),
+  maximumRetries = 2): typeof fetch {
   return async (url, init) => {
     for (let attempt = 0; ; attempt++) {
       const response = await fetcher(url, init);
-      if (response.status !== 429 || attempt >= 2) return response;
+      if (response.status !== 429 || attempt >= maximumRetries) return response;
       const header = response.headers.get("retry-after")?.trim() ?? "";
       const requested = /^\d+$/u.test(header) ? Number(header) * 1_000 : Date.parse(header) - Date.now();
       const pause = Math.max(10_000 * 2 ** attempt, Number.isNaN(requested) ? 0 : requested);

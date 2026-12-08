@@ -57,7 +57,9 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   assert.equal((await repository.read(context, selection, swissExpiry)).candidates[0]?.availability.knownUnavailable, 1);
   assert.equal((await repository.read({ ...context, candidateKind: "park" }, [{ id: parkId, operatorNames: ["Visible"] }], now)).candidates[0]?.availability.total, 2);
   const german = await repository.read(context, [{ id: campusId, operatorNames: ["German"] }], now);
-  assert.deepEqual(german.refreshProviders, []); assert.equal(german.candidates[0]?.availability.unknown, 1);
+  // This Bundesnetzagentur EVSE has a Swiss-issued ID. Only Eco-Movement
+  // can match it through a published location in its German inventory.
+  assert.deepEqual(german.refreshProviders, ["ionity_ecomovement"]); assert.equal(german.candidates[0]?.availability.unknown, 1);
   await assert.rejects(repository.read(context, [{ id: campusId, operatorNames: ["Hidden"] }], now), InvalidAvailabilityContextError);
   const low = await repository.read({ ...context, minimumPowerKW: 50 }, [{ id: campusId, operatorNames: ["Hidden"] }], now);
   assert.equal(low.candidates[0]?.availability.total, 1); assert.equal(low.candidates[0]?.availability.knownAvailable, 1);

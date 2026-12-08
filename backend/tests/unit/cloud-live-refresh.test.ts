@@ -62,6 +62,8 @@ void test("separate API instances enqueue identical provider-only tasks in a min
   assert.equal(new Set([requests[0]?.task?.name, requests[3]?.task?.name, requests[4]?.task?.name]).size, 3);
   assert.deepEqual(requests.slice(3).map((entry) => entry.task?.httpRequest?.body?.toString()),
     ['{"providerId":"tesla_de"}', '{"providerId":"chargecloud"}']);
+  assert.ok(await first.signal("ionity_ecomovement"));
+  assert.deepEqual(requests.slice(3).map((entry) => entry.task?.dispatchDeadline?.seconds), [300, 300, 540]);
   await first.close(); assert.equal(closed, 1);
 });
 

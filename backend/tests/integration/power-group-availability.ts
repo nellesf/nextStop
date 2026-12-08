@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { buildChargingCampusProjection, buildChargingParkProjection } from "../../src/domain/charging-park-projection.js";
 import type { NormalizedLocationObservation } from "../../src/domain/normalized-charging.js";
+import { AvailabilitySnapshotWriter } from "../../src/persistence/availability-snapshot-writer.js";
 import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
@@ -38,7 +39,7 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
     const reading = (await read(operator,kind,power)).candidates[0]?.availability; assert.ok(reading);
     return [reading.knownAvailable, reading.knownUnavailable, reading.unknown];
   };
-  const primary = randomUUID(), relay = randomUUID();
+  const primary = randomUUID(), relay = randomUUID(), eco = randomUUID();
   const keys = ["DEEBWE9066271","DEEBWE9066272","DEEBWE9066281","DEEBWE9066282"];
   try {
     await writer.writeObservations(projectionId,records);
@@ -69,6 +70,36 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
       assert.deepEqual(await scope(enbw,kind,150),[3,1,0]);
       assert.deepEqual(await scope(second,kind),[1,0,0]);
     }
+    // Two publishers describe the same complete operator site. Both qualify
+    // only because all EVSE keys, power and connector groups agree.
+    await publish(eco,"ionity_ecomovement","ENBW",keys,[150,150,300,300]);
+    for (const kind of ["park","campus"] as const) assert.deepEqual(await scope(enbw,kind),[1,1,0]);
+    // A previous IONITY-only worker also wrote full/cursor and catalogue dates.
+    // It never recorded OCPI row IDs validated against published German locations.
+    await pool.query(`UPDATE nextstop.availability_snapshots SET german_projection_id=$2,
+      german_relay_full_at=$3,german_relay_cursor_at=$3 WHERE id=$1`,[eco,projectionId,now]);
+    const snapshotWriter = new AvailabilitySnapshotWriter(pool);
+    assert.equal((await snapshotWriter.germanRefreshScope("ionity_ecomovement")).cursor,undefined);
+    assert.ok((await read(enbw)).refreshProviders.includes("ionity_ecomovement"));
+    // Ambiguous and withdrawn relay UIDs cannot become trusted delta identities.
+    await pool.query(`UPDATE nextstop.availability_observations SET source_reference=jsonb_build_object(
+      'relayEVSEUid', CASE WHEN provider_evse_key = ANY($2) THEN 'ambiguous' ELSE provider_evse_key END,
+      'removed',provider_evse_key=$3) WHERE snapshot_id=$1`,[eco,keys.slice(0,2),keys[3]]);
+    const cursor = (await snapshotWriter.germanRefreshScope("ionity_ecomovement")).cursor;
+    assert.deepEqual(cursor?.ecoMovementEVSEKeys,new Map([[keys[2]!,keys[2]!]]));
+    assert.ok(!(await read(enbw)).refreshProviders.includes("ionity_ecomovement"));
+    await pool.query("UPDATE nextstop.availability_observations SET availability_state='occupied' WHERE snapshot_id=$1 AND provider_evse_key=$2",
+      [eco,keys[2]]);
+    assert.deepEqual(await scope(enbw),[0,1,1]);
+    await pool.query("DELETE FROM nextstop.availability_observations WHERE snapshot_id=$1 AND provider_evse_key=$2",[eco,keys[2]]);
+    assert.deepEqual(await scope(enbw),[1,1,0]);
+    // The competing catalogue still matches the power distribution but claims a
+    // different EVSE in the 150 kW group. It invalidates the entire site proof.
+    await pool.query(`UPDATE nextstop.german_site_inventories SET points=jsonb_set(points,'{0,evseKey}','"DEEBWE9999999"')
+      WHERE location_id=$1`,[eco]);
+    assert.deepEqual(await scope(enbw),[0,0,2]);
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=$1",[eco]);
+    await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[eco]);
     // A lower-powered installation remains part of the proof even if the request excludes it.
     await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=149 WHERE projection_id=$1 AND location_id=$2",
       [projectionId,lower.location.id]);
@@ -96,8 +127,8 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
       [relay,new Date(+now-3*86_400_000)]);
     assert.deepEqual(await scope(second),[0,0,1]);
   } finally {
-    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=ANY($1)",[[primary,relay]]);
-    await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=ANY($1)",[[primary,relay]]);
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=ANY($1)",[[primary,relay,eco]]);
+    await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=ANY($1)",[[primary,relay,eco]]);
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1",[projectionId]);
   }
 }

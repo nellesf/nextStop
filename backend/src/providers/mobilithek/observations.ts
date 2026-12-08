@@ -45,53 +45,63 @@ export function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export function germanEVSEKey(id: unknown): string | undefined {
-  if (typeof id !== "string" || id.length > 64 || !/^DE\*?[A-Z0-9]{3}\*?E\*?[A-Z0-9]+(?:\*[A-Z0-9]+)*$/iu.test(id)) return undefined;
-  return normalizeOICPEVSEIdentity(id);
+export function relayEVSEKey(provider: GermanLiveProviderId, id: unknown): string | undefined {
+  if (typeof id !== "string" || id.length > 64 || !/^[A-Z]{2}\*?[A-Z0-9]{3}\*?E\*?[A-Z0-9]+(?:\*[A-Z0-9]+)*$/iu.test(id)) return undefined;
+  const key = normalizeOICPEVSEIdentity(id);
+  const prefix = providers[provider].prefix;
+  return !prefix || key?.startsWith(prefix) ? key : undefined;
 }
 
 export class LiveObservations {
-  private readonly rows = new Map<string, { observedAt: string; states: Map<AvailabilityState, NormalizedAvailabilityObservation> }>();
+  // Usually there is just one observation per key. Keep different states only
+  // when their event times tie, or when distinct Eco-Movement relay UIDs claim it.
+  private readonly rows = new Map<string, [NormalizedAvailabilityObservation, ...NormalizedAvailabilityObservation[]]>();
+  private readonly conflictingRelayRows = new Map<string, Map<string, NormalizedAvailabilityObservation>>();
   quarantineCount = 0;
 
   constructor(private readonly provider: GermanLiveProviderId, private readonly sourceUrl: string,
     private readonly fetchedAt: string) {}
 
-  add(id: unknown, state: AvailabilityState, time: unknown, raw: unknown, fetchedAt = this.fetchedAt, removed = false): boolean {
-    const key = germanEVSEKey(id);
-    if (!key || typeof id !== "string") throw new Error("Invalid German charging point ID.");
-    if (!key.startsWith(providers[this.provider].prefix)) {
-      // The Eco-Movement relay also carries valid German observations for other operators.
-      if (this.provider === "ionity_ecomovement") return false;
-      throw new Error("Unexpected charging point identity.");
-    }
+  add(id: unknown, state: AvailabilityState, time: unknown, raw: unknown, fetchedAt = this.fetchedAt, removed = false, relayEVSEUid?: string): void {
+    const key = relayEVSEKey(this.provider, id);
+    if (!key || typeof id !== "string") throw new Error("Invalid charging point identity for provider.");
     const observedAt = sourceInstant(time, fetchedAt);
     const sourceReference: NormalizedAvailabilityObservation["sourceReference"] = { providerId: this.provider, sourceRecordId: id,
       qualityTier: this.provider === "ionity_ecomovement" ? "open_data" : "operator",
-      sourceUrl: this.sourceUrl, observedAt, fetchedAt, contentHash: digest(raw), ...(removed ? { removed: true as const } : {}) };
+      sourceUrl: this.sourceUrl, observedAt, fetchedAt, ...(relayEVSEUid ? { relayEVSEUid } : {}), contentHash: digest(raw), ...(removed ? { removed: true as const } : {}) };
+    const observation = { providerEVSEKey: key, nativeIdentity: id, observedAt, state, sourceReference };
     const previous = this.rows.get(key);
-    if (previous !== undefined && observedAt < previous.observedAt) return true;
-    const group = previous?.observedAt === observedAt ? previous : { observedAt, states: new Map<AvailabilityState, NormalizedAvailabilityObservation>() };
-    const sameState = group.states.get(state);
-    if (sameState === undefined || sameState.sourceReference.contentHash > sourceReference.contentHash) {
-      group.states.set(state, { providerEVSEKey: key, nativeIdentity: id, observedAt, state, sourceReference });
+    const first = previous?.[0];
+    const previousUid = first?.sourceReference.relayEVSEUid;
+    if (relayEVSEUid && first && previousUid && (previousUid !== relayEVSEUid || this.conflictingRelayRows.has(key))) {
+      const conflicts = this.conflictingRelayRows.get(key) ?? new Map([[previousUid, first]]);
+      conflicts.set(relayEVSEUid, observation);
+      this.conflictingRelayRows.set(key, conflicts);
     }
-    this.rows.set(key, group);
-    return true;
+    if (!previous || observedAt > previous[0].observedAt) {
+      this.rows.set(key, [observation]);
+    } else if (observedAt === previous[0].observedAt) {
+      const index = previous.findIndex(row => row.state === state);
+      if (index < 0) previous.push(observation);
+      else if (sourceReference.contentHash < previous[index]!.sourceReference.contentHash) previous[index] = observation;
+    }
   }
 
   result(kind: GermanLiveFeed["kind"], observedAt: string, fetchedAt = this.fetchedAt): GermanLiveFeed {
     const observations: NormalizedAvailabilityObservation[] = [];
     let quarantineCount = this.quarantineCount;
     for (const group of this.rows.values()) {
-      const states = [...group.states.values()].sort((a, b) => a.state.localeCompare(b.state));
-      const first = states[0];
-      if (first === undefined) continue;
-      if (states.length === 1) { observations.push(first); continue; }
+      const first = group[0];
+      const conflicts = this.conflictingRelayRows.get(first.providerEVSEKey);
+      if (group.length === 1 && !conflicts) { observations.push(first); continue; }
+      const states = (conflicts ? [...conflicts.values()] : group).sort((a, b) =>
+        a.state.localeCompare(b.state) || a.sourceReference.contentHash.localeCompare(b.sourceReference.contentHash));
       quarantineCount += states.length - 1;
       const conflictingObservations = states.map(row => ({ state: row.state, contentHash: row.sourceReference.contentHash }));
-      observations.push({ ...first, state: "unknown", sourceReference: { ...first.sourceReference,
-        contentHash: digest(conflictingObservations), conflictingObservations } });
+      const base = states.reduce((latest, row) => row.observedAt > latest.observedAt ? row : latest);
+      const sourceReference = { ...base.sourceReference, contentHash: digest(conflictingObservations), conflictingObservations };
+      if (conflicts) delete sourceReference.relayEVSEUid;
+      observations.push({ ...base, state: "unknown", sourceReference });
     }
     observations.sort((a, b) => a.providerEVSEKey.localeCompare(b.providerEVSEKey));
     const sha256 = digest([this.provider, this.sourceUrl, kind, observedAt, quarantineCount,

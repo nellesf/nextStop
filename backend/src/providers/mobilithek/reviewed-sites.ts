@@ -70,7 +70,7 @@ export type ReviewedGermanSite = (typeof reviewedGermanSites)[number];
 const maximumSiteBytes = 256 * 1024;
 type Evidence = NonNullable<SourceReference["siteInventoryEvidence"]>;
 
-function siteReadings(site: ReviewedGermanSite, input: unknown) {
+export function reviewedSiteReadings(site: ReviewedGermanSite, input: unknown) {
   const data = record(input);
   const coordinates = record(data.coordinates);
   if (data.publish !== true || data.id !== site.locationId || data.original_id !== site.nativeSiteId ||
@@ -79,7 +79,7 @@ function siteReadings(site: ReviewedGermanSite, input: unknown) {
     data.address !== site.relayAddress || coordinates.latitude !== site.latitude || coordinates.longitude !== site.longitude) {
     throw new Error("Reviewed operator location changed.");
   }
-  const readings = new Map<string, { state: ReturnType<typeof ocpiStatus>; observedAt: string | undefined }>();
+  const readings = new Map<string, { state: ReturnType<typeof ocpiStatus>; observedAt: string | undefined; point: Readonly<Record<string, unknown>> }>();
   for (const station of list(data.charging_pool)) {
     for (const raw of list(record(station).evses)) {
       const point = record(raw);
@@ -94,7 +94,7 @@ function siteReadings(site: ReviewedGermanSite, input: unknown) {
       if (plug.standard !== "IEC_62196_T2_COMBO" || plug.power_type !== "DC" || plug.max_electric_power !== site.powerKW * 1_000) {
         throw new Error("Reviewed EVSE power or connector changed.");
       }
-      readings.set(key, { state: ocpiStatus(point.status),
+      readings.set(key, { point, state: ocpiStatus(point.status),
         observedAt: point.status_last_updated == null ? undefined : instant(point.status_last_updated) });
     }
   }
@@ -105,7 +105,7 @@ function siteReadings(site: ReviewedGermanSite, input: unknown) {
 /** Validate fixed public operator inventories only for keys already present in this provider's live feed. */
 export async function verifyReportedSiteInventories(provider: GermanLiveProviderId, observations: readonly NormalizedAvailabilityObservation[],
   options: { readonly fetchImplementation?: typeof fetch; readonly now?: () => Date; readonly catalogue?: unknown;
-    readonly withdrawals?: Set<string>; readonly recheckAll?: boolean } = {}): Promise<readonly NormalizedAvailabilityObservation[]> {
+    readonly locations?: ReadonlyMap<string, unknown>; readonly withdrawals?: Set<string>; readonly recheckAll?: boolean } = {}): Promise<readonly NormalizedAvailabilityObservation[]> {
   // Each publication needs its own positive proof, including when a previously marked input is retried.
   const unverified = observations.map(row => {
     if (row.sourceReference.verifiedSiteInventory === undefined && row.sourceReference.siteInventoryEvidence === undefined) return row;
@@ -134,7 +134,7 @@ export async function verifyReportedSiteInventories(provider: GermanLiveProvider
     if (options.withdrawals?.has(site.id)) return;
     try {
       const url = `${relayBase}/ocpi/3.0/locations/${site.locationId}`;
-      const readings = siteReadings(site, await readJSON(url, fetcher, signal, maximumSiteBytes));
+      const readings = reviewedSiteReadings(site, options.locations ? options.locations.get(site.locationId) : await readJSON(url, fetcher, signal, maximumSiteBytes));
       const fetchedAt = now().toISOString();
       const evidence: Evidence = { sourceUrl: url, sourceRecordId: site.nativeSiteId, observedAt: staticImport, fetchedAt,
         contentHash: digest([site.id, site.providerId, site.locationId, site.nativeSiteId, site.relayOperator, site.latitude, site.longitude,

@@ -47,7 +47,7 @@ App Intent lets Siri resolve a spoken destination through MapKit and open the sa
 ride preparation. The strict
 TypeScript/Fastify backend now discovers and imports the current official
 Bundesnetzagentur register automatically, matches the last status reported by chargecloud,
-Tesla, EWE Go, EnBW and IONITY (Eco-Movement) to unique German EVSEs, and can count
+Tesla, EWE Go, EnBW and all operators in Eco-Movement's German publication to register EVSEs, and can count
 the complete operator inventory at four reviewed German sites. It joins the official Swiss
 `ich-tanke-strom` static and live feeds by EVSE identity, builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned

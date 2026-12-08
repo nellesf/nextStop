@@ -23,7 +23,7 @@ expire after five minutes, including during an outage.
 | `tesla_de` | [Tesla Germany, Mobilithek](https://mobilithek.info/offers/953843379766972416) | MobiData BW source `datex2_tesla`, then anonymous DATEX II fallback |
 | `ewe_go` | [EWE, Mobilithek](https://mobilithek.info/offers/1006184570533171200) | MobiData BW source `datex2_ewe`, German EWE EVSEs |
 | `enbw` | [EnBW AG, Mobilithek](https://mobilithek.info/offers/907575401287241728) | MobiData BW source `datex2_enbw`, German EBW EVSEs |
-| `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, restricted to German IOY EVSEs |
+| `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, all operators at published German locations. The original task and database ID is retained across upgrades. |
 | `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Existing national static and real-time feeds |
 
 The worker checks the source identifier, license, real-time import health and
@@ -36,13 +36,21 @@ under [Data Licence Germany – Attribution 2.0](https://www.govdata.de/dl-de/by
 
 The German worker reads the relay's materialized status for a complete baseline,
 then incorporates explicit changes. It obtains a new baseline daily and after
-a change of the active register projection. For IONITY it reads the full
-operator-filtered location list on each refresh. A full reconciliation can withdraw EVSEs
+a change of the active register projection. Eco-Movement establishes its baseline
+from published locations in Germany, including points with foreign-issued EVSE
+IDs. Subsequent flat status changes must identify the same relay row and EVSE
+as the German baseline. A worker upgrading from the IONITY-only baseline
+obtains a complete catalogue before applying national updates.
+A full reconciliation can withdraw EVSEs
 which disappeared. The worker fetches bulk pages sequentially and retries the same
-page after HTTP 429 with a delay of at least 10 seconds, then 20 seconds. A longer
-`Retry-After` takes precedence. The flat status feed has a three-minute deadline.
-During a full reconciliation location acquisition has up to four minutes from
-the start of the refresh, leaving time for database publication. Chargecloud
+page after HTTP 429 with a delay of at least 10 seconds, then 20 seconds.
+Eco-Movement allows a third retry after 40 seconds. A longer `Retry-After`
+takes precedence. The worker ends the attempt when the requested delay exceeds
+three minutes or the task's download deadline expires. The flat status feed
+has a three-minute deadline.
+During full reconciliation the Eco-Movement location download has up to 450
+seconds within its 540-second task. Other location acquisitions have up to
+four minutes. The remaining task time is available for database publication. Chargecloud
 supplies status and inventory in the same unfiltered location download. Before
 accepting that baseline, the worker verifies that the distinct nested relay EVSE
 UIDs cover the flat endpoint's stable count and include its first UID. A failed

@@ -90,13 +90,15 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
       observed_at = prior.observed_at, native_identity = prior.native_identity,
       source_reference = CASE WHEN prior.observed_at > incoming.observed_at OR
         (prior.availability_state = 'unknown' AND prior.source_reference ?| ARRAY['conflict','conflictingObservations'])
-        THEN prior.source_reference
+        THEN CASE WHEN $3 AND prior.source_reference->>'relayEVSEUid' IS DISTINCT FROM incoming.source_reference->>'relayEVSEUid'
+          THEN prior.source_reference - 'relayEVSEUid' ELSE prior.source_reference END
         ELSE incoming.source_reference || jsonb_build_object('conflict', jsonb_build_object('previousState', prior.availability_state,
           'previousObservedAt', prior.observed_at, 'previousContentHash', prior.source_reference ->> 'contentHash',
           'reportedState', incoming.availability_state)) END
     FROM nextstop.availability_observations prior WHERE incoming.snapshot_id = $1 AND prior.snapshot_id = $2
       AND incoming.provider_evse_key = prior.provider_evse_key AND (prior.observed_at > incoming.observed_at
-        OR (prior.observed_at = incoming.observed_at AND prior.availability_state <> incoming.availability_state))`, [incoming, active.id]);
+        OR (prior.observed_at = incoming.observed_at AND prior.availability_state <> incoming.availability_state))`,
+    [incoming, active.id, publication.kind === "snapshot"]);
   const sameProjection = active.projectionId === publication.projectionId;
   const withdrawn = publication.withdrawnSiteInventoryIds ?? [];
   if (sameProjection) {
@@ -111,7 +113,8 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
       OR (cardinality($3::text[]) > 0 AND EXISTS (SELECT FROM nextstop.availability_observations p
         WHERE p.snapshot_id = $2 AND p.source_reference ->> 'verifiedSiteInventory' = ANY($3)))
       OR ($4::boolean AND EXISTS (SELECT FROM nextstop.availability_observations p
-        WHERE p.snapshot_id = $2 AND p.observed_at <= $5 AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb
+        WHERE p.snapshot_id = $2 AND ((p.observed_at <= $5 AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb)
+          OR p.source_reference ? 'relayEVSEUid')
           AND NOT EXISTS (SELECT FROM nextstop.availability_observations i
             WHERE i.snapshot_id = $1 AND i.provider_evse_key = p.provider_evse_key))) AS changed`,
     [incoming, active.id, withdrawn, publication.kind === "snapshot", observedAt]);
@@ -131,7 +134,8 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
       CASE WHEN absent THEN jsonb_build_object('providerId',p.provider_id,'sourceRecordId',p.native_identity,
         'qualityTier',p.source_reference -> 'qualityTier','observedAt',$4::timestamptz,'fetchedAt',$5::timestamptz,
         'contentHash',$6::text,'removed',true,'removal','absent_from_complete_inventory',
-        'previousContentHash',p.source_reference -> 'contentHash') ELSE p.source_reference END
+        'previousContentHash',p.source_reference -> 'contentHash')
+        WHEN $3::boolean THEN p.source_reference - 'relayEVSEUid' ELSE p.source_reference END
     FROM ${sameProjection ? "input" : "eligible"} p CROSS JOIN LATERAL (SELECT $3::boolean AND p.observed_at <= $4
       AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb AS absent) removal`,
   [incoming, active.id, publication.kind === "snapshot", observedAt, fetchedAt, sourceHash,

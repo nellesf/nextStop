@@ -108,7 +108,7 @@ WITH requested AS (
         SELECT FROM nextstop.availability_snapshots other_snapshot
         JOIN nextstop.availability_observations other ON other.snapshot_id = other_snapshot.id
         WHERE other_snapshot.provider_id <> source.provider_id AND other_snapshot.status = 'active'
-          AND (other_snapshot.provider_id = 'chargecloud' OR
+          AND (other_snapshot.provider_id IN ('chargecloud','ionity_ecomovement') OR
             (membership.catalog_match AND other_snapshot.provider_id <> 'ich_tanke_strom'))
           AND other_snapshot.observed_at <= $7 AND ($9 OR other_snapshot.observed_at >= $5)
           AND other.provider_id = other_snapshot.provider_id AND other.provider_evse_key = membership.provider_evse_key

@@ -35,8 +35,7 @@ unresolved_locations AS MATERIALIZED (
     AND l.address->>'postalCode' ~ '^[0-9]{5}$' AND l.address->>'city'<>'' AND l.address->>'street'<>''
     AND l.address->>'houseNumber'<>'' AND l.address->>'houseNumber'<>'0'
 ), inventory_matches AS MATERIALIZED (
-  SELECT a.id, a.location_id AS anchor, a.operator_name, s.provider_id, s.location_id,
-    count(*) OVER (PARTITION BY a.id, a.location_id) AS alternatives
+  SELECT a.id, a.location_id AS anchor, a.operator_name, s.provider_id, s.location_id, s.points
   FROM unresolved_locations a JOIN nextstop.german_site_inventories s
     ON ${addressMatches("a","s")} AND ${withinSite("a","s")}
     AND ${sameOperator(operator("a.operator_name"),operator("s.operator_name"))}
@@ -45,10 +44,13 @@ unresolved_locations AS MATERIALIZED (
     AND s.observed_at BETWEEN $7::timestamptz - interval '48 hours' AND s.fetched_at
     AND active.german_site_catalog_at BETWEEN s.fetched_at AND $7
 ), unique_sites AS (
-  SELECT id, operator_name, provider_id, location_id FROM inventory_matches
-  GROUP BY id, operator_name, provider_id, location_id HAVING max(alternatives)=1
-), verified_inventories AS MATERIALIZED (
-  SELECT scope.id, scope.operator_name, s.provider_id, s.points, registry.point_ids
+  SELECT m.id, m.operator_name, m.provider_id, m.location_id FROM inventory_matches m
+  GROUP BY m.id, m.operator_name, m.provider_id, m.location_id
+  HAVING bool_and(NOT EXISTS (SELECT FROM inventory_matches other WHERE other.id=m.id AND other.anchor=m.anchor
+    AND ((other.provider_id=m.provider_id AND other.location_id<>m.location_id)
+      OR NOT (other.points @> m.points AND m.points @> other.points))))
+), matched_inventories AS MATERIALIZED (
+  SELECT scope.id, scope.operator_name, s.provider_id, s.location_id, s.points, registry.point_ids
   FROM unique_sites scope JOIN nextstop.german_site_inventories s USING (provider_id,location_id)
   CROSS JOIN LATERAL (
     SELECT array_agg(p.charging_point_id) AS point_ids,
@@ -80,12 +82,19 @@ unresolved_locations AS MATERIALIZED (
       ON l.projection_id=$1 AND l.location_id=member.location_id
     WHERE member.id=scope.id AND l.active AND l.operator_name=scope.operator_name
       AND ${addressMatches("l","s")} AND NOT ${withinSite("l","s")})
-  AND NOT EXISTS (
+), verified_inventories AS MATERIALIZED (
+  SELECT s.* FROM matched_inventories s WHERE NOT EXISTS (
     SELECT FROM jsonb_to_recordset(s.points) AS e("evseKey" text)
     WHERE EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
-      AND p.canonical_evse_identity=e."evseKey" AND NOT (p.charging_point_id=ANY(registry.point_ids)))
-    OR (SELECT count(*) FROM nextstop.german_site_inventories owner
-      WHERE owner.points @> jsonb_build_array(jsonb_build_object('evseKey',e."evseKey"))) <> 1)
+      AND p.canonical_evse_identity=e."evseKey" AND NOT (p.charging_point_id=ANY(s.point_ids)))
+    OR EXISTS (SELECT FROM nextstop.german_site_inventories owner
+      WHERE owner.points @> jsonb_build_array(jsonb_build_object('evseKey',e."evseKey"))
+        AND (owner.provider_id,owner.location_id)<>(s.provider_id,s.location_id)
+        AND NOT EXISTS (SELECT FROM matched_inventories same_site
+          WHERE same_site.id=s.id AND same_site.operator_name=s.operator_name
+            AND same_site.provider_id=owner.provider_id AND same_site.location_id=owner.location_id
+            AND same_site.provider_id<>s.provider_id AND same_site.point_ids @> s.point_ids AND s.point_ids @> same_site.point_ids
+            AND same_site.points @> s.points AND s.points @> same_site.points)))
 ), memberships AS (
   SELECT m.*, false AS catalog_match FROM reviewed_memberships m WHERE NOT EXISTS (
     SELECT FROM verified_inventories s WHERE s.id=m.id AND m.charging_point_id=ANY(s.point_ids))
@@ -98,5 +107,8 @@ unresolved_locations AS MATERIALIZED (
   SELECT provider FROM unnest(ARRAY[${providers}]) AS source(provider)
   WHERE EXISTS (SELECT FROM unresolved_locations) AND NOT EXISTS (
     SELECT FROM nextstop.availability_snapshots current WHERE current.provider_id=source.provider
-      AND current.status='active' AND current.german_site_catalog_at BETWEEN $7::timestamptz - interval '24 hours' AND $7)
+      AND current.status='active' AND current.german_site_catalog_at BETWEEN $7::timestamptz - interval '24 hours' AND $7
+      AND (current.provider_id<>'ionity_ecomovement' OR EXISTS (
+        SELECT FROM nextstop.availability_observations baseline WHERE baseline.snapshot_id=current.id
+          AND baseline.source_reference ? 'relayEVSEUid')))
 )`;

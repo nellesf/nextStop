@@ -8,6 +8,7 @@ export const cloudLiveRefreshLimits = {
   enqueueMilliseconds: 1_000,
   taskWindowMilliseconds: 60_000,
   dispatchSeconds: 300,
+  ecoMovementDispatchSeconds: 540,
 } as const;
 
 export interface CloudLiveRefreshConfiguration {
@@ -58,7 +59,8 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
         responseView: "BASIC",
         task: {
           name: `${this.configuration.queue}/tasks/${id}`,
-          dispatchDeadline: { seconds: cloudLiveRefreshLimits.dispatchSeconds },
+          dispatchDeadline: { seconds: providerId === "ionity_ecomovement"
+            ? cloudLiveRefreshLimits.ecoMovementDispatchSeconds : cloudLiveRefreshLimits.dispatchSeconds },
           httpRequest: {
             httpMethod: "POST", url: this.configuration.target,
             headers: { "Content-Type": "application/json" },

@@ -12,6 +12,12 @@ German live data joins to an exact normalized EVSE identifier that is unique acr
 
 On 2026-12-07 the owner approved three additional public feeds and an aggregate for a reviewed operator's complete site inventory. EWE Go and EnBW supply their own status. Eco-Movement supplies IONITY status. The worker reads these through the MobiData BW OCPI API. Exact EVSE matches work across Germany.
 
+On 2026-12-08 the owner extended Eco-Movement coverage to every operator in its
+published German locations. Membership follows the source and station country.
+New operator names and EVSE prefixes require no configuration change. The
+worker credits Eco-Movement for the whole publication. When several feeds
+report on the same EVSE, the existing deduplication and conflict rules apply.
+
 The initial reviewed inventories cover EWE Go and EnBW in Reichertshofen and IONITY at Köschinger Forst Ost and West. Each review pins one upstream operator location, its full EVSE identifier set, the corresponding register installation IDs, and each installation's connector, power and point count. Current upstream inventory and the entire selected register group must still agree. Only observations corroborated at that operator location count in the aggregate. Anonymous register slots retain their original identities. Mixed or incomplete selections, changed inventories and conflicting observations fall back to the available individual evidence. Counting takes place in the existing authenticated availability request and retains its park, campus and selected-operator boundaries.
 
 On 2026-12-08 the owner approved automatic matching of a complete operator

@@ -56,7 +56,8 @@ void test("new operator relays count individual licensed German EVSEs and preser
   for (const { provider, uid, license, contributor, operator } of addedSources) {
     const metadata = { ...source, uid, attribution_contributor: contributor, attribution_license: license };
     const id = (number: number) => ["DE", operator, "E" + number].join("*");
-    const items = [relayRow(id(1)), relayRow(id(1)), relayRow(id(2), "CHARGING"),
+    const eco = provider === "ionity_ecomovement";
+    const items = [relayRow(id(1)), ...(!eco ? [relayRow(id(1))] : []), relayRow(id(2), "CHARGING"),
       relayRow(id(3), "AVAILABLE"), relayRow(id(3), "CHARGING"), relayRow(id(4), "AVAILABLE", -301),
       relayRow("DE*ABC*E1")];
     const feed = await downloadGermanLiveFeed(provider, { now: () => now, fetchImplementation: input => {
@@ -65,7 +66,8 @@ void test("new operator relays count individual licensed German EVSEs and preser
       if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [metadata] }));
       assert.equal(url.searchParams.get("source_uid"), uid);
       if (provider === "ionity_ecomovement") {
-        assert.equal(url.searchParams.get("operator_name"), "IONITY");
+        assert.equal(url.searchParams.has("operator_name"), false);
+        assert.equal(url.searchParams.get("country"), "DEU");
         return Promise.resolve(json({ items: [{ id: "1", source: uid, operator: { name: "IONITY" }, publish: true,
           country: "DEU", charging_pool: [{ evses: items }] }], total_count: 1 }));
       }
@@ -74,7 +76,7 @@ void test("new operator relays count individual licensed German EVSEs and preser
     } });
     assert.equal(feed.kind, "snapshot");
     assert.deepEqual(feed.observations.map(row => [row.nativeIdentity, row.state]),
-      [[id(1), "available"], [id(2), "occupied"], [id(3), "unknown"], [id(4), "available"]]);
+      [...(eco ? [["DE*ABC*E1", "available"]] : []), [id(1), "available"], [id(2), "occupied"], [id(3), "unknown"], [id(4), "available"]]);
     assert.equal(feed.quarantineCount, provider === "ionity_ecomovement" ? 1 : 2);
     for (const row of feed.observations) {
       assert.equal(row.sourceReference.providerId, provider);

@@ -8,7 +8,7 @@ interface RelaySource {
   readonly relay: string;
   readonly license: "cc-zero" | "cc-by/4.0";
   readonly contributor: string | null;
-  readonly prefix: string;
+  readonly prefix?: string;
 }
 
 export const providers: Readonly<Record<GermanLiveProviderId, RelaySource>> = {
@@ -16,7 +16,7 @@ export const providers: Readonly<Record<GermanLiveProviderId, RelaySource>> = {
   tesla_de: { relay: "datex2_tesla", license: "cc-zero", contributor: null, prefix: "DETSLE" },
   ewe_go: { relay: "datex2_ewe", license: "cc-zero", contributor: "EWE", prefix: "DEEWEE" },
   enbw: { relay: "datex2_enbw", license: "cc-by/4.0", contributor: "EnBW AG", prefix: "DEEBWE" },
-  ionity_ecomovement: { relay: "datex2_ecomovement", license: "cc-by/4.0", contributor: "Eco-Movement", prefix: "DEIOYE" },
+  ionity_ecomovement: { relay: "datex2_ecomovement", license: "cc-by/4.0", contributor: "Eco-Movement" },
 };
 
 // Only these dynamic publications also support anonymous DATEX II downloads.
@@ -49,7 +49,7 @@ export const germanLiveAttributions: readonly DataAttribution[] = [
   },
   {
     id: "enbw_ecomovement", name: "EnBW AG und Eco-Movement",
-    notice: "EnBW AG und Eco-Movement (IONITY) · CC BY 4.0. Ladepunktdaten durch nextStop zugeordnet und vereinheitlicht.",
+    notice: "EnBW AG und Eco-Movement · CC BY 4.0. Ladepunktdaten durch nextStop zugeordnet und vereinheitlicht.",
     licenseName: "Creative Commons Namensnennung 4.0 International",
     licenseURL: "https://creativecommons.org/licenses/by/4.0/", transportName: "MobiData BW", transportURL: dataset,
   },

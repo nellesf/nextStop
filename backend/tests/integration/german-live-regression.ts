@@ -16,7 +16,7 @@ import type { GermanLiveProviderId } from "../../src/providers/mobilithek/live-p
 
 export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedLocationObservation): Promise<void> {
   const now = new Date("2026-12-07T06:35:50Z"), time = (seconds: number) => new Date(+now + seconds * 1_000).toISOString();
-  const ids = ["DE*TSL*E1", "DE*EWE*E2", "DE*ABC*E3", "DE*ABC*E4", "DE*IOY*E5", "DE*EBW*E6", "DE*ABC*E3"];
+  const ids = ["DE*TSL*E1", "DE*EWE*E2", "DE*ABC*E3", "DE*FAS*E4900301", "DE*IOY*E5", "DE*EBW*E6", "DE*ABC*E3"];
   const providerId = bundesnetzagenturDescriptor.id;
   const point = base.location.chargingPoints[0]; assert.ok(point);
   const records = ids.map((nativeIdentity, index): NormalizedLocationObservation => {
@@ -110,13 +110,18 @@ export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedL
     assert.equal((await read("park", new Date(+now + 301_000), false)).candidates[0]?.availability.unknown, 6);
     await refresh("ewe_go", oldChange, [[1, "occupied", oldChange]]);
     await refresh("enbw", oldChange, [[5, "available", oldChange]]);
-    await refresh("ionity_ecomovement", oldChange, [[4, "reserved", oldChange]]);
+    await refresh("ionity_ecomovement", oldChange, [[4, "reserved", oldChange], [3, "available", oldChange]]);
     for (const kind of ["park", "campus"] as const) {
       const covered = await read(kind);
       assert.deepEqual(covered.refreshProviders, []);
       assert.deepEqual(covered.candidates[0]?.availability, { knownAvailable: 2, knownUnavailable: 1,
         total: 6, unknown: 3, complete: false, observedAt: time(oldChange), validUntil: time(3600) });
     }
+    // The same Fastned EVSE is already known to chargecloud. Competing reports
+    // on that key produce one unknown point in the signed and inline paths.
+    await refresh("ionity_ecomovement", -1, [[3, "occupied", -1]]);
+    assert.equal((await read()).candidates[0]?.availability.unknown,4);
+    assert.equal((await search.search(request)).candidates[0]?.availability.unknown,4);
   } finally {
     await pool.query("DELETE FROM nextstop.german_live_refresh_control");
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id IN ('chargecloud','tesla_de','ewe_go','enbw','ionity_ecomovement')");
