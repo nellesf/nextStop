@@ -34,6 +34,19 @@ function read(items: readonly unknown[], cursor?: GermanLiveCursor, changedInven
   return { calls, feed };
 }
 
+void test("a daily full import of identical Eco-Movement data repairs a pre-upgrade hash hit", async () => {
+  const sites = [site("1", "Example", [point("11", "DE*FAS*E1")])];
+  // Hash produced by the previous national writer for these exact source items and timestamps.
+  const previous = "df9d2f9e0e76e1ea21a1b47bf166f99bd6a32238a9dea8d880b419bc91480568";
+  const fresh = await read(sites).feed;
+  const daily = await read(sites, { fullFetchedAt: before(86_401), lastFetchedAt: before(60),
+    siteInventoryObservedAt: source.static_data_updated_at, ecoMovementEVSEKeys: new Map([["11", "DEFASE1"]]) }).feed;
+  assert.notEqual(fresh.sha256, previous);
+  assert.equal(daily.inventoryScope, "published_DEU_locations");
+  assert.equal(daily.sha256, fresh.sha256);
+  assert.equal(daily.observedAt, source.realtime_data_updated_at);
+});
+
 void test("Eco-Movement snapshots enumerate published German locations across all operators and issuer countries", async () => {
   const { calls, feed } = read([site("1", "IONITY", [point("11", "DE*IOY*E1")]),
     site("2", "Fastned", [point("21", "DE*FAS*E2", "CHARGING")]),
@@ -76,6 +89,7 @@ void test("Eco-Movement status deltas accept only identifier pairs proven by the
     point("99", "DE*ABC*E99")], cursor);
   const delta = await feed;
   assert.equal(delta.kind, "delta");
+  assert.equal(delta.inventoryScope, undefined);
   assert.equal(delta.siteInventories, undefined);
   const changes = calls.find(url => url.pathname.endsWith("/evses"));
   assert.ok(changes);
@@ -90,6 +104,7 @@ void test("Eco-Movement status deltas accept only identifier pairs proven by the
   const fresh = await read([site("1", "New operator", [point("22", "DE*ABC*E2")])],
     { ...cursor, siteInventoryObservedAt: before(300) }).feed;
   assert.equal(fresh.kind, "snapshot");
+  assert.equal(fresh.inventoryScope, "published_DEU_locations");
   assert.equal(fresh.observations[0]?.providerEVSEKey, "DEABCE2");
 });
 

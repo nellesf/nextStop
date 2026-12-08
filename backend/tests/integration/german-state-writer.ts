@@ -105,6 +105,7 @@ export async function verifyGermanStateWriter(pool: Pool): Promise<void> {
   }
   await verifyCatalogPublication(pool);
   await verifyEcoRelayScopeReplacement(pool);
+  await verifyEcoInventoryReappearance(pool);
 }
 
 async function verifyEcoRelayScopeReplacement(pool: Pool): Promise<void> {
@@ -132,6 +133,82 @@ async function verifyEcoRelayScopeReplacement(pool: Pool): Promise<void> {
     await full(2,1,["first","after"]);
     assert.deepEqual((await writer.germanRefreshScope(providerId)).cursor?.ecoMovementEVSEKeys,new Map([["first",site.evseKeys[0]!]]));
   } finally { await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1",[providerId]); }
+}
+
+async function verifyEcoInventoryReappearance(pool: Pool): Promise<void> {
+  const providerId = "ionity_ecomovement", writer = new AvailabilitySnapshotWriter(pool);
+  const { projectionId } = await writer.germanRefreshScope(providerId);
+  const clock = (minute: number) => new Date(Date.UTC(2026, 11, 8, 1) + minute * 60_000).toISOString();
+  const sourceUrl = "https://mobidata-bw.de/dataset/e-ladesaulen";
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  function point(index: number, minute: number, state: NormalizedAvailabilityObservation["state"] = "available",
+    extra: Partial<NormalizedAvailabilityObservation["sourceReference"]> = {}): NormalizedAvailabilityObservation {
+    const id = `DE*FUL*E${index}`;
+    return { providerEVSEKey: `DEFULE${index}`, nativeIdentity: id, observedAt: clock(minute), state,
+      sourceReference: { providerId, sourceRecordId: id, relayEVSEUid: String(index), observedAt: clock(minute),
+        fetchedAt: clock(minute), qualityTier: "open_data", sourceUrl, contentHash: hash(id + minute + state), ...extra } };
+  }
+  const originals = [point(1, 1), point(2, 1), point(3, 3, "occupied"), point(4, 4, "unknown", { removed: true }),
+    point(5, 1), point(6, 1), point(7, 1), point(8, 1), point(9, 1), point(10, 1)];
+  const keys = new Set([...originals.map(p => p.providerEVSEKey), "DEFULE11"]);
+  const site: GermanSiteInventory = {
+    providerId, locationId: "123", nativeSiteId: "123", operatorName: "Example", postalCode: "85053",
+    city: "Ingolstadt", address: "Teststraße 1", latitude: 48.7, longitude: 11.4, observedAt: clock(0), fetchedAt: clock(0),
+    contentHash: hash("site"), sourceUrl, points: originals.map(p => ({ evseKey: p.providerEVSEKey, powerKW: 300, connector: "CCS" })),
+  };
+  async function publish(at: number, kind: GermanPublication["kind"], rows: readonly NormalizedAvailabilityObservation[],
+    siteInventories?: GermanSiteInventory[], national = true) {
+    const id = randomUUID();
+    await writer.create({ id, providerId, sourceHash: hash(String(at)), observedAt: clock(at), fetchedAt: clock(at) });
+    const observed = rows.map(row => ({ ...row, sourceReference: { ...row.sourceReference, fetchedAt: clock(at) } }));
+    const count = await writer.write(id, observed, { projectionId }, keys);
+    return writer.publish(id, count, 0, clock(at), undefined,
+      { kind, projectionId, relayCursorAt: clock(at), ...(national && { inventoryScope: "published_DEU_locations" as const }),
+        ...(siteInventories && { siteInventories }) });
+  }
+  async function read(id: string) {
+    const { rows } = await pool.query<{ key: string; state: string; source: NormalizedAvailabilityObservation["sourceReference"] }>(
+      `SELECT provider_evse_key AS key, availability_state AS state, source_reference AS source
+       FROM nextstop.availability_observations WHERE snapshot_id=$1`, [id]);
+    return new Map(rows.map(row => [row.key, row]));
+  }
+  try {
+    await publish(5, "snapshot", originals, [site]);
+    // The writer records this equal-time contradiction without changing the incoming content hash.
+    await publish(6, "delta", [point(10, 1, "occupied")]);
+    const narrow = await publish(7, "snapshot", [], [], false);
+    // Deployed IONITY-only workers only kept the prior content hash on each synthetic withdrawal.
+    await pool.query(`UPDATE nextstop.availability_observations SET source_reference=source_reference-'previousReport'
+      WHERE snapshot_id=$1 AND provider_evse_key IN ('DEFULE1','DEFULE9','DEFULE10')`, [narrow]);
+    // A legacy hash without the original report cannot rule out a previous writer conflict.
+    await pool.query(`DELETE FROM nextstop.availability_observations o USING nextstop.availability_snapshots s
+      WHERE s.id=o.snapshot_id AND s.status='retired' AND s.provider_id=$1 AND o.provider_evse_key='DEFULE9'`, [providerId]);
+    assert.equal((await read(narrow)).get("DEFULE1")?.source.removed, true);
+    assert.equal(await publish(8, "delta", [point(1, 1)]), narrow);
+    assert.equal(await publish(9, "snapshot", [point(1, 1)], []), narrow);
+    assert.equal(await publish(9.5, "snapshot", [point(1, 1)], [site], false), narrow);
+    // Retire the narrow snapshot after its source hash changed through replay. Its publication time
+    // equals the marker's fetchedAt and the marker must never be its own historical witness.
+    assert.notEqual(await publish(9.75, "delta", [point(11, 9.5)]), narrow);
+    const returning = [point(11, 9.5), point(1, 1), point(2, 4, "occupied"), point(3, 2), point(4, 1), point(5, 1, "occupied"),
+      point(6, 2, "available", { relayEVSEUid: "changed" }), point(7, 2, "available", { sourceUrl: "https://other.invalid" }),
+      point(8, 2, "unknown", { conflictingObservations: [{ state: "available", contentHash: hash("ambiguous") }] }),
+      point(9, 1), point(10, 1, "occupied")];
+    const full = await publish(10, "snapshot", returning, [site]);
+    const data = await read(full);
+    assert.equal(data.get("DEFULE1")?.state, "available");
+    assert.equal(data.get("DEFULE1")?.source.observedAt, clock(1));
+    assert.equal(data.get("DEFULE1")?.source.fetchedAt, clock(10));
+    assert.equal(data.get("DEFULE1")?.source.relayEVSEUid, "1");
+    assert.equal(data.get("DEFULE2")?.state, "occupied");
+    for (const index of [3, 4, 5, 6, 7, 8, 9, 10]) assert.equal(data.get(`DEFULE${index}`)?.source.removed, true);
+    assert.equal(await publish(11, "snapshot", returning, [site]), full);
+    assert.equal(await publish(12, "delta", [point(1, 0, "occupied")]), full);
+    await assert.rejects(publish(9, "delta", [point(1, 0, "occupied")]), /Out-of-order/u);
+  } finally {
+    await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId]);
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id=$1", [providerId]);
+  }
 }
 
 async function verifyCatalogPublication(pool: Pool): Promise<void> {

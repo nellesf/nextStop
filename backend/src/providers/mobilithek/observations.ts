@@ -15,6 +15,7 @@ export interface GermanLiveFeed {
   /** Present on replacement (including withdrawal); absent on a delta for the same static baseline. */
   readonly siteInventories?: readonly GermanSiteInventory[];
   readonly relayCursorAt?: string;
+  readonly inventoryScope?: "published_DEU_locations";
 }
 
 export function record(value: unknown): Readonly<Record<string, unknown>> {

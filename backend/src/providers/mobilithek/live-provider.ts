@@ -246,7 +246,8 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   }
   const inventoryEvidence = siteInventories?.map(site => [site.contentHash, site.observedAt]) ?? null;
   return { ...feed, fetchedAt: now().toISOString(), sha256: digest([feed.sha256, evidence, withdrawnSiteInventoryIds, inventoryEvidence,
-    ...(ecoMovement ? ["published-DEU-locations-v1"] : [])]), observations,
+    ...(ecoMovement ? [ecoMovementSnapshot ? "published-DEU-locations-v2" : "published-DEU-locations-v1"] : [])]), observations,
+    ...(ecoMovementSnapshot ? { inventoryScope: "published_DEU_locations" as const } : {}),
     ...(siteInventories === undefined ? {} : { siteInventories }),
     relayCursorAt: started.toISOString(), withdrawnSiteInventoryIds };
 }

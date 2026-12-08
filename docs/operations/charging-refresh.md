@@ -93,6 +93,36 @@ the active snapshot time and record count, and then the known/unknown counts for
 a power-qualified park. Repeat with an unmatchable ID to verify the unknown
 path. Candidate search itself performs no provider downloads.
 
+### Upgrading from IONITY-only to nationwide Eco-Movement coverage
+
+Both workers use the provider ID `ionity_ecomovement` and share its database
+lease. Even a tagged candidate API sends Cloud Tasks to the stable private live
+service. While that service runs the IONITY-only worker, an ordinary demand
+refresh can remove other operators from the national catalogue. The total
+observation count can stay constant because the worker retains withdrawn rows.
+Compare the number of sites, distinct operators and usable relay EVSE UIDs with
+the candidate's verified national inventory.
+
+A point can reappear with the same status-change timestamp it had before this
+withdrawal. For an `absent_from_complete_inventory` marker, the writer checks
+the new national full scan against the last real report. It requires the same
+source and EVSE identity and checks the order of the reported events. Older
+markers reference the prior report by hash in retained snapshot history. Missing
+or conflicting evidence leaves the point unconfirmed. An explicit provider
+removal continues to take precedence over older observations.
+
+Have the candidate acquire the ordinary Eco-Movement lease and publish a fresh,
+complete German feed with its original timestamps. Read the active hash, full
+and delta cursors, site counts and unique UID bindings from PostgreSQL. Switch
+the stable task target to the new worker while it holds the lease. Verify the
+effective traffic before the worker releases the lease normally. If the lease
+expires first, read the active state again before retrying.
+
+Search through the app's default endpoint. After a normal demand refresh, read
+PostgreSQL again. Confirm the delta cursor advanced, the full cursor stayed
+fixed, the national catalogue and UID bindings persisted, and the task released
+its lease.
+
 ## Build phases
 
 The static writer commits park-power and campus-power construction separately,

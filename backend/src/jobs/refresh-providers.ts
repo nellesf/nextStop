@@ -170,6 +170,7 @@ export async function refreshLiveProvider(
     throw new Error("German availability has an invalid or future timestamp.");
   }
   const publication = { kind: feed.kind, projectionId: scope.projectionId,
+    ...(feed.inventoryScope ? { inventoryScope: feed.inventoryScope } : {}),
     ...(feed.siteInventories !== undefined ? { siteInventories: feed.siteInventories } : {}),
     ...(feed.relayCursorAt ? { relayCursorAt: feed.relayCursorAt } : {}),
     ...(feed.withdrawnSiteInventoryIds ? { withdrawnSiteInventoryIds: feed.withdrawnSiteInventoryIds } : {}) };

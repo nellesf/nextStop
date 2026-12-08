@@ -32,6 +32,7 @@ export interface GermanPublication {
   readonly kind: "snapshot" | "delta";
   readonly projectionId: string | null;
   readonly relayCursorAt?: string;
+  readonly inventoryScope?: "published_DEU_locations";
   readonly withdrawnSiteInventoryIds?: readonly string[];
   readonly siteInventories?: readonly GermanSiteInventory[];
 }
@@ -82,23 +83,79 @@ export async function confirmGermanState(client: PoolClient, active: GermanActiv
   [active.id, fetchedAt, observedAt, hash, fullAt, cursorAt, publication.siteInventories === undefined ? active.catalogAt : fetchedAt]);
 }
 
+// A complete German location scan can confirm an unchanged physical EVSE after an older
+// worker marked it absent. Compare with the last real report, never with the synthetic
+// marker's clock. Older markers only kept its content hash; recover that exact provenance
+// from retained publications. Missing or conflicting evidence keeps the ordinary time rule.
+const reconfirmedEcoPointsSQL = `WITH candidates AS MATERIALIZED (
+  SELECT i.provider_evse_key, i.native_identity, i.availability_state, i.observed_at, i.source_reference,
+    p.source_reference AS removal FROM nextstop.availability_observations i
+  JOIN nextstop.availability_observations p USING (provider_id, provider_evse_key, native_identity)
+  WHERE i.snapshot_id=$1 AND p.snapshot_id=$2 AND i.provider_id='ionity_ecomovement'
+    AND p.availability_state='unknown' AND p.source_reference->'removed'='true'::jsonb
+    AND p.source_reference->>'removal'='absent_from_complete_inventory'
+    AND p.observed_at >= i.observed_at AND (p.source_reference->>'fetchedAt')::timestamptz < $4::timestamptz
+    AND i.source_reference->>'providerId'=i.provider_id AND i.source_reference->>'sourceRecordId'=i.native_identity
+    AND length(i.source_reference->>'relayEVSEUid') BETWEEN 1 AND 128
+    AND NOT (i.source_reference ?| ARRAY['removed','conflict','conflictingObservations'])
+), legacy_captures AS MATERIALIZED (
+  SELECT (removal->>'fetchedAt')::timestamptz AS captured_at, removal->>'contentHash' AS removal_hash,
+    min(provider_evse_key) AS sample_key FROM candidates WHERE NOT (removal ? 'previousReport') GROUP BY 1,2
+), predecessors AS MATERIALIZED (
+  SELECT c.captured_at, c.removal_hash, prior.id FROM legacy_captures c CROSS JOIN LATERAL (
+    SELECT s.id, count(*) OVER (PARTITION BY s.published_at) AS contemporaries
+    FROM nextstop.availability_snapshots s WHERE s.provider_id='ionity_ecomovement' AND s.status='retired'
+      AND s.published_at <= c.captured_at AND (s.published_at < c.captured_at OR NOT EXISTS (
+        SELECT FROM nextstop.availability_observations marker WHERE marker.snapshot_id=s.id AND marker.provider_evse_key=c.sample_key
+          AND marker.source_reference->>'removal'='absent_from_complete_inventory'
+          AND marker.source_reference->>'contentHash'=c.removal_hash))
+    ORDER BY s.published_at DESC LIMIT 1
+  ) prior WHERE prior.contemporaries=1
+), reconfirmed AS MATERIALIZED (
+  SELECT c.provider_evse_key FROM candidates c
+  LEFT JOIN predecessors p ON NOT (c.removal ? 'previousReport') AND p.captured_at=(c.removal->>'fetchedAt')::timestamptz
+    AND p.removal_hash=c.removal->>'contentHash'
+  LEFT JOIN nextstop.availability_observations h ON h.snapshot_id=p.id AND h.provider_evse_key=c.provider_evse_key
+    AND h.source_reference->>'contentHash'=c.removal->>'previousContentHash'
+  CROSS JOIN LATERAL (SELECT coalesce(c.removal->'previousReport',
+    h.source_reference || jsonb_build_object('state',h.availability_state)) AS report) previous
+  WHERE previous.report->>'relayEVSEUid'=c.source_reference->>'relayEVSEUid' AND previous.report->>'sourceRecordId'=c.native_identity
+    AND previous.report->>'providerId'=c.source_reference->>'providerId' AND previous.report->>'sourceUrl'=c.source_reference->>'sourceUrl'
+    AND NOT (previous.report ?| ARRAY['removed','conflict','conflictingObservations'])
+    AND ((previous.report->>'observedAt')::timestamptz < c.observed_at OR
+      ((previous.report->>'observedAt')::timestamptz = c.observed_at AND previous.report->>'state'=c.availability_state))
+)`;
+
 /** A building version receives only validated eligible EVSEs. A newer event beats a delayed report even after days. */
 export async function mergeGermanState(client: PoolClient, incoming: string, active: GermanActiveSnapshot,
   publication: GermanPublication, observedAt: Date, fetchedAt: Date, sourceHash: string): Promise<{ added: number; unchanged: boolean }> {
-  await client.query(`UPDATE nextstop.availability_observations incoming SET
+  const nationalFull = publication.inventoryScope === "published_DEU_locations" && publication.kind === "snapshot" &&
+    publication.relayCursorAt !== undefined && (publication.siteInventories?.length ?? 0) > 0;
+  // A freshly loaded snapshot has no per-ID planner statistics. Probe the composite primary key
+  // for each incoming row to avoid comparing two large snapshots by a nested sequential loop.
+  const overlaps = `overlapping_points AS MATERIALIZED (
+    SELECT i.ctid AS incoming_row, p.availability_state, p.observed_at, p.native_identity, p.source_reference
+    FROM nextstop.availability_observations i CROSS JOIN LATERAL (
+      SELECT p.availability_state, p.observed_at, p.native_identity, p.source_reference
+      FROM nextstop.availability_observations p WHERE p.snapshot_id=$2 AND p.provider_evse_key=i.provider_evse_key LIMIT 1
+    ) p WHERE i.snapshot_id=$1 AND (p.observed_at > i.observed_at
+      OR (p.observed_at = i.observed_at AND p.availability_state <> i.availability_state))
+      ${nationalFull ? "AND i.provider_evse_key NOT IN (SELECT provider_evse_key FROM reconfirmed)" : ""}
+  )`;
+  await client.query(`${nationalFull ? reconfirmedEcoPointsSQL + "," : "WITH"} ${overlaps}
+    UPDATE nextstop.availability_observations incoming SET
       availability_state = CASE WHEN prior.observed_at > incoming.observed_at THEN prior.availability_state ELSE 'unknown' END,
       observed_at = prior.observed_at, native_identity = prior.native_identity,
       source_reference = CASE WHEN prior.observed_at > incoming.observed_at OR
-        (prior.availability_state = 'unknown' AND prior.source_reference ?| ARRAY['conflict','conflictingObservations'])
+        (prior.availability_state = 'unknown' AND prior.source_reference ?| ARRAY['conflict','conflictingObservations']) OR
+        (incoming.provider_id='ionity_ecomovement' AND prior.source_reference->'removed'='true'::jsonb)
         THEN CASE WHEN $3 AND prior.source_reference->>'relayEVSEUid' IS DISTINCT FROM incoming.source_reference->>'relayEVSEUid'
           THEN prior.source_reference - 'relayEVSEUid' ELSE prior.source_reference END
         ELSE incoming.source_reference || jsonb_build_object('conflict', jsonb_build_object('previousState', prior.availability_state,
           'previousObservedAt', prior.observed_at, 'previousContentHash', prior.source_reference ->> 'contentHash',
           'reportedState', incoming.availability_state)) END
-    FROM nextstop.availability_observations prior WHERE incoming.snapshot_id = $1 AND prior.snapshot_id = $2
-      AND incoming.provider_evse_key = prior.provider_evse_key AND (prior.observed_at > incoming.observed_at
-        OR (prior.observed_at = incoming.observed_at AND prior.availability_state <> incoming.availability_state))`,
-    [incoming, active.id, publication.kind === "snapshot"]);
+    FROM overlapping_points prior WHERE incoming.ctid=prior.incoming_row`,
+    [incoming, active.id, publication.kind === "snapshot", ...(nationalFull ? [publication.relayCursorAt] : [])]);
   const sameProjection = active.projectionId === publication.projectionId;
   const withdrawn = publication.withdrawnSiteInventoryIds ?? [];
   if (sameProjection) {
@@ -135,6 +192,12 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
         'qualityTier',p.source_reference -> 'qualityTier','observedAt',$4::timestamptz,'fetchedAt',$5::timestamptz,
         'contentHash',$6::text,'removed',true,'removal','absent_from_complete_inventory',
         'previousContentHash',p.source_reference -> 'contentHash')
+        || CASE WHEN p.provider_id='ionity_ecomovement' THEN jsonb_build_object('previousReport',
+          CASE WHEN p.source_reference ? 'relayEVSEUid' AND NOT (p.source_reference ?| ARRAY['conflict','conflictingObservations'])
+          THEN jsonb_build_object('relayEVSEUid',p.source_reference->'relayEVSEUid','state',p.availability_state,
+            'observedAt',p.observed_at,'providerId',p.provider_id,'sourceUrl',p.source_reference->'sourceUrl',
+            'sourceRecordId',p.source_reference->'sourceRecordId') ELSE '{}'::jsonb END)
+          ELSE '{}'::jsonb END
         WHEN $3::boolean THEN p.source_reference - 'relayEVSEUid' ELSE p.source_reference END
     FROM ${sameProjection ? "input" : "eligible"} p CROSS JOIN LATERAL (SELECT $3::boolean AND p.observed_at <= $4
       AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb AS absent) removal`,
