@@ -1306,6 +1306,67 @@ private final class DirectionsRequestGateClock {
 
 @MainActor
 final class AppleChargingPlaceCheckTests: XCTestCase {
+  func testUniqueNearbyNavigationSiteRequiresACompleteSearchAndAStableLocalCharger() throws {
+    let fixture = try NavigationSiteFixture()
+    let near = try fixture.place(latitudeOffset: 0.00089) // about 99 m
+    XCTAssertEqual(fixture.selected([near, near]), near.identifier)
+    XCTAssertNil(fixture.selected([try fixture.place(latitudeOffset: 0.00091)])) // about 101 m
+    XCTAssertNil(fixture.selected([try fixture.place(address: "85354 Freising")]))
+    XCTAssertNil(fixture.selected([try fixture.place(isEVCharger: false)]))
+    XCTAssertNil(fixture.selected([try fixture.place(id: nil)]))
+    XCTAssertNil(fixture.selected([near], categoryComplete: false))
+    XCTAssertNil(fixture.selected([near], naturalComplete: false))
+    XCTAssertNil(fixture.selected([], additional: [near]))
+  }
+
+  func testNearbyNavigationSiteDeclinesCompetingPlacesAndMultipleRegisterOperators() throws {
+    let fixture = try NavigationSiteFixture()
+    let one = try fixture.place()
+    let competing = try fixture.place(id: "I1000000000000002")
+    XCTAssertNil(fixture.selected([one, competing]))
+    XCTAssertNil(fixture.selected([one], additional: [competing]))
+    XCTAssertNil(fixture.selected([one, try fixture.place(id: nil, name: nil)]))
+    let neighbor = try NavigationSiteFixture(operatorName: "Neighbor")
+    XCTAssertNil(fixture.selected([one], otherLookups: [neighbor.lookup]))
+  }
+
+  func testRestaurantSiteMustBelongToOneOperatorParkAndBeCloseToTheRestaurant() throws {
+    let fixture = try NavigationSiteFixture()
+    let place = try fixture.place()
+    XCTAssertEqual(fixture.selected([place], restaurant: fixture.lookup.coordinate), place.identifier)
+    let distant = try Coordinate(latitude: 48.755, longitude: 11.47)
+    XCTAssertNil(fixture.selected([place], restaurant: distant))
+    XCTAssertNil(fixture.selected(
+      [place], restaurant: fixture.lookup.coordinate, multipleParks: [fixture.lookup.operatorName]))
+  }
+
+  func testReviewedChargeOneRequiresTheRegisterCohortAndCurrentAppleEvidence() throws {
+    let east = try NavigationSiteFixture(
+      operatorName: "Numbat GmbH", id: UUID(uuidString: "BA2764BC-1671-80D3-9D2C-33E28D64CA94")!)
+    let west = try NavigationSiteFixture(
+      operatorName: "Numbat GmbH", id: UUID(uuidString: "2C6B7EE1-85F3-8815-BDEC-056A3CDEF303")!)
+    let chargeOne = try east.place(id: "IAB58E064C8B3754", name: "ChargeOne")
+    let other = try east.place()
+    XCTAssertNil(east.selected([chargeOne]))
+    let neighbor = try NavigationSiteFixture(operatorName: "CUBOS Service GmbH")
+    XCTAssertNil(neighbor.selected([chargeOne]))
+    XCTAssertNil(east.selected([other], additional: [chargeOne], otherLookups: [west.lookup]))
+    let renamed = try east.place(id: chargeOne.identifier, name: "Other charger")
+    XCTAssertNil(east.selected([renamed, other], otherLookups: [west.lookup]))
+    XCTAssertEqual(east.selected([chargeOne, other], otherLookups: [west.lookup]), chargeOne.identifier)
+  }
+
+  func testUniqueSiteCannotBypassTheExistingDirectedSwissAlias() throws {
+    let pairs = [
+      ("Autosense", "AMAG Energy Charging"),
+      ("AMAG Energy Charging", "Autosense"),
+    ]
+    for (registerName, appleName) in pairs {
+      let site = try NavigationSiteFixture(operatorName: registerName)
+      XCTAssertNil(site.selected([try site.place(name: appleName)]))
+    }
+  }
+
   func testMapKitPlacemarkNotFoundCompletesBothEmptyPasses() async throws {
     let fixture = try ApplePlaceCheckFixture()
     var searches = 0
@@ -1488,6 +1549,46 @@ final class AppleChargingPlaceCheckTests: XCTestCase {
       resultGroup: fixture.group
     )
     XCTAssertNil(result)
+  }
+}
+
+private struct NavigationSiteFixture {
+  typealias Place = AppleChargingSiteNavigationPolicy.Place
+  let lookup: ChargingLocationLookup
+
+  init(operatorName: String = "Sample operator", id: UUID = UUID()) throws {
+    lookup = try ChargingLocationLookup(
+      id: id, operatorName: operatorName,
+      coordinate: Coordinate(latitude: 48.748690, longitude: 11.469910),
+      address: ChargingLocationAddress(
+        street: "Eriagstraße", houseNumber: "11", postalCode: "85053", city: "Ingolstadt"))
+  }
+
+  func place(
+    id: String? = "I1000000000000001", name: String? = "Parkplatz Schnellladen",
+    latitudeOffset: Double = 0, address: String = "Eriagstraße 11A, 85053 Ingolstadt",
+    isEVCharger: Bool = true
+  ) throws -> Place {
+    try Place(
+      identifier: id, name: name,
+      coordinate: Coordinate(
+        latitude: lookup.coordinate.latitude + latitudeOffset, longitude: lookup.coordinate.longitude),
+      address: address, isEVCharger: isEVCharger)
+  }
+
+  func selected(
+    _ category: [Place], additional: [Place] = [], categoryComplete: Bool = true,
+    naturalComplete: Bool = true, otherLookups: [ChargingLocationLookup] = [], restaurant: Coordinate? = nil,
+    multipleParks: Set<String> = []
+  ) -> String? {
+    let group = AppleChargingPlaceResultGroup(
+      id: "test-site", kind: restaurant == nil ? .noFoodCampus : .restaurant,
+      evidenceLocations: [lookup] + otherLookups, searchCoordinates: [lookup.coordinate],
+      restaurantCoordinate: restaurant, operatorsInMultipleParks: multipleParks)
+    return AppleChargingSiteNavigationPolicy.placeIdentifier(
+      categoryPlaces: category, additionalPlaces: additional, operatorName: lookup.operatorName,
+      resultGroup: group, categoryPassComplete: categoryComplete,
+      naturalLanguagePassComplete: naturalComplete)
   }
 }
 

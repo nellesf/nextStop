@@ -18,7 +18,10 @@ ride flow: precise current location, a canonical MapKit route, privacy-scoped
 candidate search, exact per-candidate MapKit driving distances, versioned OSM
 restaurant checks, distance-only ranking, per-operator EVSE counts, and Apple Maps
 handoff. Before final results, bounded sequential Apple charger matching confirms
-each operator. Only confirmed operators appear and contribute to the EVSE total;
+the navigation target for each operator. When names differ, the app checks native
+chargers within 100 m of the operator's register locations. A reviewed Apple
+Place ID can resolve an ambiguous site such as Ingolstadt.
+Only confirmed operators appear and contribute to the EVSE total, and
 each campus or individual fine park must still meet the selected minimum count.
 Each remaining operator appears once per restaurant result with its combined EVSE
 count and one 48-point Apple Maps button. Handoff reuses the successful match and

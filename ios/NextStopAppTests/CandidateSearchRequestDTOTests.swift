@@ -33,6 +33,34 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
       let readings = try await service.fetchAvailability(context: context, candidates: [selection])
       XCTAssertEqual(readings.candidates[park.id]?.totalCount, park.chargingPointCount)
     }
+
+    func testPhysicalStagingIngolstadtNavigationWithSixRegisterPoints() async throws {
+      let url = try XCTUnwrap(HTTPCandidateSearchService.configuredBaseURL())
+      XCTAssertEqual(url, BackendEnvironmentConfiguration.stagingURL)
+      guard url == BackendEnvironmentConfiguration.stagingURL else { return }
+      let service = HTTPCandidateSearchService(
+        baseURL: url, accessTokenProvider: SearchAccessTokenProviderFactory.make(baseURL: url))
+      let planner = MapKitRoutePlanner()
+      // Public endpoints exercise the A9 approach without reading the device's position or profile.
+      let origin = try Coordinate(latitude: 48.13715, longitude: 11.57549)
+      let destination = try Coordinate(latitude: 48.74863, longitude: 11.4695)
+      let route = try await planner.automobileRoute(from: origin, to: destination)
+      let criteria = RideCriteria(
+        distanceRange: .kilometers50To100, minimumChargingPoints: .six,
+        minimumAvailableChargingPoints: .two, minimumPower: .threeHundred, foodChain: .mcdonalds)
+      let coordinator = RideCandidateSearchCoordinator(
+        pageSearcher: service, enricher: MapKitCandidateEnricher(distanceProvider: planner),
+        resultChecker: AppleChargingResultChecker(placeChecker: MapKitApplePlaceResolver()),
+        availabilityFetcher: service)
+      let outcome = try await coordinator.search(preparedRide: PreparedRideSearch(
+        origin: origin, route: route,
+        request: RouteSearchRequest(requestID: UUID(), route: route.polyline, criteria: criteria)))
+      let parkID = try XCTUnwrap(UUID(uuidString: "CEF530DB-DF11-88A0-B234-23E1CAF4B1C6"))
+      let result = try XCTUnwrap(outcome.results.first { $0.candidates.contains { $0.id == parkID } })
+      XCTAssertEqual(result.eligibleOperatorNames, ["Numbat GmbH", "EnBW mobility+ AG und Co.KG"])
+      let reading = try XCTUnwrap(outcome.initialAvailability.first { $0.key.id == parkID }?.value)
+      XCTAssertEqual(reading.value.totalCount, 6)
+    }
   #endif
 
   func testHTTPServiceAddsProvidedAccessToken() throws {

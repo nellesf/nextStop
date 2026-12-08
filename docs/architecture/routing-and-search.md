@@ -207,8 +207,8 @@ food-group collection add latency, with no fixed SLA promised.
 
 Restaurant Apple-place resolution remains tap-only. Its OSM identity, not Apple
 lookup success, determines food eligibility.
-Every charging-place candidate must match the requested operator name and have
-Apple's `.evCharger` category. Accept it within 60 m of that operator's qualifying
+Every charging-place candidate must have Apple's `.evCharger` category. The
+primary name-based rules accept a match within 60 m of that operator's qualifying
 authority location without address evidence, or within 300 m when street, house
 number, and postal code or city match. These primary rules apply in both search
 modes.
@@ -269,8 +269,15 @@ not yield one unambiguous stable Apple place after a complete lookup, remove tha
 operator from displayed counts and recheck eligibility. Preserve all original
 power-qualified group locations as matching evidence even when their operators
 or fine parks are later removed. Do not narrow that scope for cached handoff or
-widen it to a different group. The matcher adds no alias, threshold exception or
-coordinate-only fallback under this amendment.
+widen it to a different group.
+
+After the name-based rules, a unique native charger within 100 m may serve as
+the operator's navigation target. The app checks the requested operator's own
+register locations, competing nearby chargers and operators, locality, and
+the food-distance limit. A reviewed association of register lookups and an
+Apple Place ID may resolve an ambiguous site. Power and availability come
+from the backend. See [ADR 0010](../adr/0010-routing-and-distance.md#site-level-navigation-when-names-differ).
+
 The 2026-08-20 Wertheim regression fixes the intended boundary: Apple's Tesla
 place was 211.5 m from the Tesla authority point, 257.2 m from the exact grouping
 McDonald's, and 57.2 m from a power-qualified location of another member fine park

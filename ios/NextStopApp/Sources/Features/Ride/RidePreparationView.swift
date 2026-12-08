@@ -252,7 +252,7 @@ struct RidePreparationView: View {
 
       resultsHeader(count: results.count)
 
-      ForEach(Array(results.enumerated()), id: \.element.resultCardID) { index, result in
+      ForEach(Array(results.enumerated()), id: \.element.applePlaceGroupID) { index, result in
         resultCard(
           result,
           position: index + 1,
@@ -585,13 +585,7 @@ struct RidePreparationView: View {
         candidateLocations: lookupLocations,
         operatorName: chargingOperator.name
       )
-    let resultGroup = AppleChargingPlaceResultGroup(
-      id: result.resultCardID,
-      kind: result.matchingFoodPOI == nil ? .noFoodCampus : .restaurant,
-      evidenceLocations: result.locationLookups,
-      searchCoordinates: result.placeLookupCandidates.map(\.park.navigationCoordinate),
-      restaurantCoordinate: result.matchingFoodPOI?.coordinate
-    )
+    let resultGroup = AppleChargingPlaceResultGroup(result: result)
 
     return HStack(alignment: .center, spacing: 8) {
       Image(systemName: "bolt.fill")
@@ -677,15 +671,6 @@ struct RidePreparationView: View {
       .buttonStyle(.borderedProminent)
       .foregroundStyle(.black)
     }
-  }
-}
-
-extension RouteSearchResult {
-  fileprivate var resultCardID: String {
-    if let matchingFoodPOI {
-      return "restaurant:\(matchingFoodPOI.id)"
-    }
-    return "park:\(id.uuidString)"
   }
 }
 

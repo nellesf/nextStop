@@ -169,6 +169,11 @@ the EVSE total from its availability endpoint without using the driver's
 location. A point with a current operator observation is needed to verify a
 specific live status.
 
+The device test `CandidateSearchRequestDTOTests/testPhysicalStagingIngolstadtNavigationWithSixRegisterPoints`
+uses the public route from Munich's Marienplatz to Eriagstraße in Ingolstadt.
+It exercises the 50–100 km McDonald's search with a 300 kW minimum and checks
+that Staging returns availability for the six points confirmed through MapKit.
+
 ### Verified environment regression tests
 
 On 2026-10-01, these targeted commands passed on Xcode 27.0: 28 tests in Staging

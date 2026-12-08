@@ -45,14 +45,7 @@ final class CarPlayResultPlaceResolver: CarPlayResultPlaceResolving {
         candidateLocations: result.locationLookups,
         operatorName: operatorName
       )
-    let resultGroup = AppleChargingPlaceResultGroup(
-      id: result.matchingFoodPOI.map { "restaurant:\($0.id)" }
-        ?? "park:\(result.id.uuidString)",
-      kind: result.matchingFoodPOI == nil ? .noFoodCampus : .restaurant,
-      evidenceLocations: result.locationLookups,
-      searchCoordinates: result.placeLookupCandidates.map(\.park.navigationCoordinate),
-      restaurantCoordinate: result.matchingFoodPOI?.coordinate
-    )
+    let resultGroup = AppleChargingPlaceResultGroup(result: result)
     let mapItem = await placeResolver.resolveChargingPlace(
       park: park,
       operatorName: operatorName,

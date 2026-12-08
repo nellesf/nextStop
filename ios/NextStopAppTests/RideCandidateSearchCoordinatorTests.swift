@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 import NextStopCore
 import XCTest
 
@@ -6,6 +7,114 @@ import XCTest
 
 @MainActor
 final class RideCandidateSearchCoordinatorTests: XCTestCase {
+  func testIngolstadtSearchCountsTheTwoRegisterOperatorsAndKeepsUnknownAvailability() async throws {
+    try await assertIngolstadtSearch(minimumPower: .threeHundred, hasDirectCUBOSPlace: false)
+  }
+
+  func testLowerPowerIngolstadtSearchCountsOneInventoryWithOrWithoutADirectCUBOSPlace() async throws {
+    try await assertIngolstadtSearch(minimumPower: .twoHundred, hasDirectCUBOSPlace: false)
+    try await assertIngolstadtSearch(minimumPower: .twoHundred, hasDirectCUBOSPlace: true)
+  }
+
+  private func assertIngolstadtSearch(
+    minimumPower: MinimumPowerOption, hasDirectCUBOSPlace: Bool
+  ) async throws {
+    guard #available(iOS 26.0, *) else { throw XCTSkip("Fixture uses MKAddress") }
+    let numbat = "Numbat GmbH"
+    let enbw = "EnBW mobility+ AG und Co.KG"
+    let cubos = "CUBOS Service GmbH"
+    var registerEntries = [
+      ("BA2764BC-1671-80D3-9D2C-33E28D64CA94", numbat, 48.748690, 11.469910, "11"),
+      ("2C6B7EE1-85F3-8815-BDEC-056A3CDEF303", numbat, 48.748590, 11.469151, "11"),
+      (UUID().uuidString, enbw, 48.748660, 11.470340, "13"),
+    ]
+    var operators = try [
+      OperatorChargingPointSummary(name: numbat, chargingPointCount: 4),
+      OperatorChargingPointSummary(name: enbw, chargingPointCount: 2),
+    ]
+    if minimumPower.rawValue <= 235 {
+      registerEntries.append(contentsOf: [
+        ("24E6EE0E-C97D-83B0-9B07-5E2278402A43", cubos, 48.748620, 11.468969, "11a"),
+        ("E459D6DF-4ECD-8EF5-95AE-19C3B9CB3474", cubos, 48.748620, 11.468969, "11a"),
+      ])
+      operators.append(try OperatorChargingPointSummary(name: cubos, chargingPointCount: 4))
+    }
+    let lookups = try registerEntries.map { id, name, latitude, longitude, number in
+      try ChargingLocationLookup(
+        id: XCTUnwrap(UUID(uuidString: id)), operatorName: name,
+        coordinate: Coordinate(latitude: latitude, longitude: longitude),
+        address: ChargingLocationAddress(
+          street: "Eriagstraße", houseNumber: number, postalCode: "85053", city: "Ingolstadt"))
+    }
+    let coordinate = lookups[0].coordinate
+    let registerCount = operators.reduce(0) { $0 + $1.chargingPointCount }
+    let park = try ChargingPark(
+      id: UUID(), name: "Eriagstraße", coordinate: coordinate, navigationCoordinate: coordinate,
+      operatorChargingPoints: operators, chargingPointCount: registerCount,
+      availability: ParkAvailability(
+        knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: registerCount, totalCount: registerCount),
+      maximumPower: Kilowatts(300), sourceReferences: [], locationLookups: lookups)
+    let food = try FoodPOI(
+      id: "food", chain: .mcdonalds, name: "McDonald's",
+      coordinate: coordinate, distanceFromPark: Meters(100), openingStatus: .unknown)
+    let candidate = BackendCandidate(
+      park: park, distanceFromRoute: Meters(1_000), straightLineLowerBound: Meters(60_000),
+      foodPOIs: [food])
+    var applePlaces = [
+      ("EnBW Elektromobilität", "I7E598728CF9F41B5", 48.748660, 11.470340, "13"),
+      ("LichtBlick eMobility", "I2FC306F736AB30C7", 48.748860, 11.469550, "11"),
+      ("ChargeOne", "IAB58E064C8B3754", 48.748643, 11.469477, "11A"),
+    ]
+    if hasDirectCUBOSPlace {
+      applePlaces.append((cubos, "I1000000000000003", 48.748620, 11.468969, "11a"))
+    }
+    let items = applePlaces.map { name, id, latitude, longitude, number in
+      let item = IdentifiedChargingTestItem(
+        location: CLLocation(latitude: latitude, longitude: longitude),
+        address: MKAddress(fullAddress: "Eriagstraße \(number), 85053 Ingolstadt", shortAddress: nil))
+      item.testIdentifier = MKMapItem.Identifier(rawValue: id)
+      item.name = name
+      item.pointOfInterestCategory = .evCharger
+      return item
+    }
+    var appleRequests = 0
+    let resolver = MapKitApplePlaceResolver(performSearch: { _ in
+      appleRequests += 1
+      return items
+    })
+    let now = Date()
+    let live = FilterAvailabilityStub(now: now) { _, _ in (0, 0) }
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: CandidatePageSearcherStub(pages: [
+        .init(snapshotToken: "snapshot", nextCursor: nil, candidates: [candidate],
+              coverage: coverage, availabilityContext: "live")
+      ]), enricher: CandidateEnricherStub(distances: [park.id: Meters(76_000)]),
+      resultChecker: AppleChargingResultChecker(placeChecker: resolver),
+      availabilityFetcher: live, now: { now })
+
+    let outcome = try await coordinator.search(preparedRide: preparedRide(
+      distanceRange: .kilometers50To100, foodChain: .mcdonalds, minimumFree: .two,
+      minimumPoints: .six, minimumPower: minimumPower))
+    let result = try XCTUnwrap(outcome.results.first)
+    XCTAssertEqual(outcome.results.count, 1)
+    XCTAssertEqual(result.availability.unknownCount, 6)
+    XCTAssertEqual(result.availability.knownAvailableCount, 0)
+    let selectedOperator = hasDirectCUBOSPlace ? cubos : numbat
+    XCTAssertEqual(result.eligibleOperatorNames, Set([selectedOperator, enbw]))
+    XCTAssertEqual(live.requests.flatMap { $0 }, [
+      ChargingAvailabilitySelection(
+        id: park.id, operatorNames: [enbw, selectedOperator].sorted(), expectedChargingPoints: 6)
+    ])
+    let requestsBeforeHandoff = appleRequests
+    let destination = await resolver.resolveChargingPlace(
+      park: park, operatorName: selectedOperator,
+      relatedLocations: lookups.filter { $0.operatorName == selectedOperator },
+      resultGroup: AppleChargingPlaceResultGroup(result: result))
+    let expectedPlaceID = hasDirectCUBOSPlace ? "I1000000000000003" : "IAB58E064C8B3754"
+    XCTAssertEqual(destination?.identifier?.rawValue, expectedPlaceID)
+    XCTAssertEqual(appleRequests, requestsBeforeHandoff)
+  }
+
   func testAvailabilityContextIsRetainedWithoutDoingLiveWorkDuringSearch() async throws {
     let candidate = try makeBackendCandidate(index: 1, lowerBoundKilometers: 30)
     let coordinator = RideCandidateSearchCoordinator(
@@ -723,15 +832,17 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
   private func preparedRide(
     distanceRange: DistanceRangeOption,
     foodChain: FoodChain? = nil,
-    minimumFree: MinimumAvailableChargingPointsOption? = nil
+    minimumFree: MinimumAvailableChargingPointsOption? = nil,
+    minimumPoints: MinimumChargingPointsOption = .four,
+    minimumPower: MinimumPowerOption = .oneHundred
   ) throws -> PreparedRideSearch {
     let origin = try Coordinate(latitude: 52, longitude: 10)
     let destination = try Coordinate(latitude: 53, longitude: 11)
     let criteria = RideCriteria(
       distanceRange: distanceRange,
-      minimumChargingPoints: .four,
+      minimumChargingPoints: minimumPoints,
       minimumAvailableChargingPoints: minimumFree,
-      minimumPower: .oneHundred,
+      minimumPower: minimumPower,
       foodChain: foodChain
     )
     let polyline = try RoutePolyline(coordinates: [origin, destination])
@@ -804,6 +915,11 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
       foodPOIs: foodPOIs
     )
   }
+}
+
+private final class IdentifiedChargingTestItem: MKMapItem {
+  var testIdentifier: MKMapItem.Identifier?
+  override var identifier: MKMapItem.Identifier? { testIdentifier }
 }
 
 @MainActor

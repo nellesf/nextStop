@@ -4,7 +4,7 @@ Status: Accepted on 2026-08-13; clustering/search identity and Apple-place
 matching amended through 2026-08-21; CarPlay flow and native-place handoff amended on
 2026-09-07; voluntary support reporting amended on 2026-09-13 by ADR 0017;
 Apple-confirmed operator eligibility and minimum-EVSE rechecks approved by the
-owner on 2026-10-02 in ADR 0010.
+owner on 2026-10-02 and site-level navigation approved on 2026-12-08 in ADR 0010.
 
 ## Goals
 
@@ -101,9 +101,9 @@ PostgreSQL + PostGIS <---- authority charging feeds + OSM extracts via Geofabrik
   cancellation stops the search without publishing a partial result. Tap-time
   restaurant or place-opening failures retain the current snapshot and report an
   error without a guessed fallback.
-- Requires a matching operator name and Apple's `.evCharger` category for every
-  native charger match. The operator-specific 60 m direct rule and 300 m
-  exact-address rule remain primary. In one no-food campus, a unique stable Apple
+- Requires Apple's `.evCharger` category for every native charger match. The
+  operator-name matcher uses the operator-specific 60 m direct rule and 300 m
+  exact-address rule. In one no-food campus, a unique stable Apple
   place may additionally use any qualifying campus location as spatial evidence.
   In the complete original restaurant group, it may use any power-qualified
   location in a member fine park assigned to that exact restaurant POI. The place must have the
@@ -312,8 +312,7 @@ condition applies. The Apple place must share the requested operator's postal co
 or normalized city, have a stable Place ID, and be the one ID resolved by the
 complete bounded-pass policy below. The matching rules do not alter operator
 identity, static backend membership or the OSM predicate. Their confirmed outcome
-now controls visible operators and final result eligibility on-device. No new
-operator alias, threshold or coordinate-only fallback is introduced.
+controls visible operators and final result eligibility on-device.
 
 Charging-place lookup uses bounded centers with a 75 m minimum separation, not one
 request per raw evidence location. Both modes use the original group's representative
@@ -345,6 +344,14 @@ must contain the same one stable Place ID. It cannot use another operator's
 coordinate as 100 m evidence, and the exception does not apply in reverse or to
 equal names. The ordinary 60 m direct, 300 m exact-address, and 60 m result-group
 rules remain unchanged.
+
+After name-based matching, the app may accept a unique native charger within
+100 m of the requested operator's qualifying register locations. It checks
+locality, competing Apple places and register operators, and the food-distance
+limit when applicable. At ambiguous sites, a reviewed pair of register lookup
+IDs and an Apple Place ID can identify the destination. The backend supplies
+EVSE identity, power and live availability independently. See
+[ADR 0010](../adr/0010-routing-and-distance.md#site-level-navigation-when-names-differ).
 
 The backend's restaurant predicate uses an OSM snapshot pinned into the same
 signed pagination token. A 700 m materialized pair cache reduces work and retains

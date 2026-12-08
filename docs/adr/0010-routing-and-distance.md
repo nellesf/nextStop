@@ -10,6 +10,7 @@
 - Amended: 2026-09-07 (owner-approved CarPlay native-place handoff parity with iPhone)
 - Amended: 2026-10-02 (owner-approved Apple-findable operators as a search predicate,
   with minimum EVSE count rechecked before final results)
+- Amended: 2026-12-08 (site-level Apple navigation when charger names differ)
 
 ## Context
 
@@ -135,8 +136,8 @@ they do not promise a fixed search latency.
 
 Restaurant Apple-place resolution still runs only when the user selects its Maps
 action. Its success is not a search predicate. Every charging-place candidate must
-have Apple's `.evCharger` category and a normalized name that matches the requested
-operator.
+have Apple's `.evCharger` category. The primary rules require a normalized name
+that matches the requested operator.
 The existing operator-specific rules remain unchanged: accept a matching Apple
 place within 60 m of one of that operator's qualifying authority locations without
 address evidence, or within 300 m only when street, house number, and postal code
@@ -220,7 +221,6 @@ operators, EVSE counts and final inclusion as specified above. It does not chang
 the canonical route, backend clustering or navigation coordinates, actual-distance
 calculation, or the OSM restaurant predicate. Every native handoff still requires
 one unambiguous stable Apple place and has no coordinate-only or guessed fallback.
-The amendment adds no operator alias or distance-threshold exception.
 
 The iPhone result card does not duplicate navigation; the user may start it from
 the native Apple place card. Both CarPlay actions open the same native places.
@@ -232,6 +232,50 @@ Do not embed a second route map or hand a group of caller-created pins to Apple
 Maps: those paths do not consistently expose the
 native place details and live charging information available on Apple's own place
 record.
+
+### Site-level navigation when names differ
+
+The owner approved an additional fallback on 2026-12-08 for a charger whose Apple
+name differs from the register. Prefer the existing operator-specific, group
+and catalog-alias matches. Then consider the native chargers found by the
+complete bounded category search. A site-level match requires a stable Apple
+Place ID from that search, matching postal code or city, and a distance of at
+most 100 m to each of the requested operator's qualifying register locations.
+Both bounded search passes must complete, and nearby chargers found during
+either pass contribute to the ambiguity check. In food mode the Apple place
+must also fall within 500 m of the exact restaurant. Only an unambiguous place can confirm
+the operator's navigation target. A competing charger or nearby operator makes
+proximity alone insufficient. A single target cannot confirm an operator across
+multiple fine parks in one restaurant result through this fallback.
+
+At an ambiguous site, the app can use a reviewed association from specific
+register locations to a single Apple Place ID. For Ingolstadt the two Numbat
+installations `1036660` and `1036661` on Eriagstraße 11 correspond to existing
+nextStop lookup UUIDs `ba2764bc-1671-80d3-9d2c-33e28d64ca94` and
+`2c6b7ee1-85f3-8815-bdec-056a3cdef303`. The app uses that association for the
+ChargeOne navigation target `IAB58E064C8B3754` at Eriagstraße 11a when the
+required lookups and native place are present. The association applies to this
+operator and site only. [Apple Maps](https://maps.apple.com/place?place-id=IAB58E064C8B3754)
+
+The evidence was checked on 2026-12-08. GoingElectric associates the western
+Numbat unit with `DE*ISE*EA113932` and `DE*ISE*EA167224`, and the eastern
+unit with `DE*ISE*EA188164` and `DE*ISE*EA199881`. Both pairs occur in the
+corresponding ChargeOne records. Each record gives the same ChargeOne name and
+coordinates as the observed Apple place. [GoingElectric](https://www.goingelectric.de/stromtankstellen/Deutschland/Ingolstadt/tegut-Eriagstrasse-11/79375/) · [ChargeOne west](https://www.e-stations.de/ladestationen/ingolstadt/ladestation-24577) · [ChargeOne east](https://www.e-stations.de/ladestationen/ingolstadt/ladestation-24502)
+
+The 2026-11-12 German register lists four Numbat points at 300 kW and four CUBOS
+points at 235 kW at the adjacent address, with empty EVSE-ID fields for both.
+This site review identifies a navigation destination. The backend supplies
+the operator, EVSE count and power from the static projection and resolves live
+status using the identities and reviewed inventories in ADR 0022. Directory
+records serve as evidence for the review. The app reads the existing register
+lookup UUIDs from the candidate response during a ride. [Register snapshot](https://data.bundesnetzagentur.de/Bundesnetzagentur/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenregister_BNetzA_2026-11-12.csv) · [Live availability](0022-german-live-and-park-availability.md)
+
+If the local CUBOS records also qualify and obtain independent Apple
+confirmation, use CUBOS for the disputed four points. If CUBOS falls below
+the requested power or lacks Apple confirmation, the reviewed destination can
+confirm Numbat for counting. Apply that choice before evaluating the minimum
+counts, using the original register identities for each retained operator.
 
 ## Alternatives
 

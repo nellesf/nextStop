@@ -1,6 +1,36 @@
 import Foundation
 import NextStopCore
 
+extension RouteSearchResult {
+  var applePlaceGroupID: String {
+    matchingFoodPOI.map { "restaurant:\($0.id)" } ?? "park:\(id.uuidString)"
+  }
+}
+
+extension AppleChargingPlaceResultGroup {
+  init(result: RouteSearchResult) {
+    let parks = result.placeLookupCandidates.map(\.park)
+    var seenOperators = Set<String>()
+    var operatorsInMultipleParks = Set<String>()
+    for park in parks {
+      for summary in park.operatorChargingPoints {
+        if !seenOperators.insert(summary.name).inserted {
+          operatorsInMultipleParks.insert(summary.name)
+        }
+      }
+    }
+
+    self.init(
+      id: result.applePlaceGroupID,
+      kind: result.matchingFoodPOI == nil ? .noFoodCampus : .restaurant,
+      evidenceLocations: result.locationLookups,
+      searchCoordinates: parks.map(\.navigationCoordinate),
+      restaurantCoordinate: result.matchingFoodPOI?.coordinate,
+      operatorsInMultipleParks: operatorsInMultipleParks
+    )
+  }
+}
+
 @MainActor
 final class AppleChargingResultChecker: ChargingResultChecking {
   private let placeChecker: any AppleChargingPlaceChecking
@@ -14,15 +44,9 @@ final class AppleChargingResultChecker: ChargingResultChecking {
   }
 
   func confirmedOperatorNames(in result: RouteSearchResult) async throws -> Set<String> {
-    let group = AppleChargingPlaceResultGroup(
-      id: result.matchingFoodPOI.map { "restaurant:\($0.id)" }
-        ?? "park:\(result.id.uuidString)",
-      kind: result.matchingFoodPOI == nil ? .noFoodCampus : .restaurant,
-      evidenceLocations: result.locationLookups,
-      searchCoordinates: result.placeLookupCandidates.map(\.park.navigationCoordinate),
-      restaurantCoordinate: result.matchingFoodPOI?.coordinate
-    )
+    let group = AppleChargingPlaceResultGroup(result: result)
     var confirmed = Set<String>()
+    var placeIDs: [String: String] = [:]
     // Bound Apple request concurrency to one; do not fan out across operators.
     for summary in result.operatorChargingPoints {
       try Task.checkCancellation()
@@ -45,7 +69,15 @@ final class AppleChargingResultChecker: ChargingResultChecking {
         resultGroup: group
       )
       try Task.checkCancellation()
-      if item != nil { confirmed.insert(summary.name) }
+      if let item {
+        confirmed.insert(summary.name)
+        placeIDs[summary.name] = item.identifier?.rawValue
+      }
+    }
+    if let disputed = AppleChargingSiteNavigationPolicy.conflictingReviewedOperator(
+      sitePlaceIDsByOperator: placeIDs, confirmedOperators: confirmed, group: group
+    ) {
+      confirmed.remove(disputed)
     }
     return confirmed
   }

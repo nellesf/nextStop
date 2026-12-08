@@ -13,6 +13,7 @@ struct AppleChargingPlaceResultGroup: Hashable, Sendable {
   let evidenceLocations: [ChargingLocationLookup]
   let searchCoordinates: [Coordinate]
   let restaurantCoordinate: Coordinate?
+  var operatorsInMultipleParks: Set<String> = []
 }
 
 enum AppleChargingPlaceSearchCenterPolicy {
@@ -67,6 +68,56 @@ enum AppleChargingOperatorCatalog {
   ) -> Bool {
     normalized(applePlaceName) == "amag energy charging"
       && normalized(requestedOperatorName) == "autosense"
+  }
+
+  static func operatorKey(_ value: String) -> String {
+    let compact = normalized(value).replacingOccurrences(of: " ", with: "")
+    let aliases: [(String, String)] = [
+      ("ewego", "ewego"),
+      ("enbw", "enbw"),
+      ("entega", "entega"),
+      ("shell", "shell"),
+      ("electra", "electra"),
+      ("homeofmobility", "homeofmobility"),
+      ("home", "homeofmobility"),
+      ("tesla", "tesla"),
+      ("ionity", "ionity"),
+      ("aralpulse", "aralpulse"),
+      ("allego", "allego"),
+      ("pfalzwerke", "pfalzwerke"),
+    ]
+    if let alias = aliases.first(where: { compact.contains($0.0) }) {
+      return alias.1
+    }
+    let ignored = Set(["gmbh", "ag", "co", "kg", "deutschland", "germany", "mobil", "mobility"])
+    return normalized(value)
+      .split(separator: " ")
+      .map(String.init)
+      .filter { !ignored.contains($0) }
+      .joined(separator: " ")
+  }
+
+  static func operatorMatches(_ first: String, _ second: String) -> Bool {
+    if operatorKey(first) == operatorKey(second) {
+      return true
+    }
+    let firstTokens = significantOperatorTokens(first)
+    let secondTokens = significantOperatorTokens(second)
+    return !firstTokens.intersection(secondTokens).isEmpty
+  }
+
+  private static func significantOperatorTokens(_ value: String) -> Set<String> {
+    let ignored = Set([
+      "gmbh", "ag", "co", "kg", "deutschland", "germany", "mobil", "mobility",
+      "elektromobilitat", "infrastruktur", "solutions", "plus", "und", "charge",
+      "charging", "drive", "energie", "energy",
+    ])
+    return Set(
+      normalized(value)
+        .split(separator: " ")
+        .map(String.init)
+        .filter { $0.count >= 3 && !ignored.contains($0) }
+    )
   }
 
   private static func normalized(_ value: String) -> String {
@@ -289,6 +340,118 @@ enum AppleChargingPlaceMatchPolicy {
   }
 }
 
+/// Resolves a navigation place only. Register EVSEs and live readings keep their own identities.
+enum AppleChargingSiteNavigationPolicy {
+  static let maximumDistanceMeters: CLLocationDistance = 100
+
+  struct Place: Hashable {
+    let identifier: String?
+    let name: String?
+    let coordinate: Coordinate?
+    let address: String?
+    let isEVCharger: Bool
+  }
+
+  // BNetzA installations 1036660 and 1036661. The four EVSE IDs shared by
+  // GoingElectric 79375 and e-Stations 24577/24502 corroborate this Apple place.
+  private static let numbatLocations: Set<String> = [
+    "ba2764bc-1671-80d3-9d2c-33e28d64ca94", "2c6b7ee1-85f3-8815-bdec-056a3cdef303",
+  ]
+  private static let cubosLocations: Set<String> = [
+    "24e6ee0e-c97d-83b0-9b07-5e2278402a43", "e459d6df-4ecd-8ef5-95ae-19c3b9cb3474",
+  ]
+  private static let numbatOperator = "Numbat GmbH"
+  private static let cubosOperator = "CUBOS Service GmbH"
+  private static let ingolstadtPlace = "IAB58E064C8B3754"
+
+  /// The 300 kW and 235 kW register inventories may describe the same four EVSEs.
+  /// If CUBOS qualifies independently, the reviewed ChargeOne target cannot confirm both inventories.
+  static func conflictingReviewedOperator(
+    sitePlaceIDsByOperator: [String: String],
+    confirmedOperators: Set<String>,
+    group: AppleChargingPlaceResultGroup
+  ) -> String? {
+    guard sitePlaceIDsByOperator[numbatOperator] == ingolstadtPlace,
+      confirmedOperators.isSuperset(of: [numbatOperator, cubosOperator])
+    else { return nil }
+    let numbat = group.evidenceLocations.filter { $0.operatorName == numbatOperator }
+    guard Set(numbat.map { $0.id.uuidString.lowercased() }) == numbatLocations,
+      group.evidenceLocations.contains(where: {
+        $0.operatorName == cubosOperator && cubosLocations.contains($0.id.uuidString.lowercased())
+      })
+    else { return nil }
+    return numbatOperator
+  }
+
+  static func placeIdentifier(
+    categoryPlaces: [Place],
+    additionalPlaces: [Place] = [],
+    operatorName: String,
+    resultGroup: AppleChargingPlaceResultGroup,
+    categoryPassComplete: Bool = true,
+    naturalLanguagePassComplete: Bool = true
+  ) -> String? {
+    let locations = resultGroup.evidenceLocations.filter { $0.operatorName == operatorName }
+    guard categoryPassComplete, naturalLanguagePassComplete, !locations.isEmpty,
+      !resultGroup.operatorsInMultipleParks.contains(operatorName)
+    else { return nil }
+
+    let allPlaces = Set(categoryPlaces + additionalPlaces)
+    let nearby = allPlaces.filter { place in
+      guard place.isEVCharger else { return false }
+      guard let coordinate = place.coordinate else { return true }
+      return locations.contains { distance(coordinate, $0.coordinate) <= maximumDistanceMeters }
+    }
+    let locationIDs = Set(locations.map { $0.id.uuidString.lowercased() })
+    let reviewed = !locationIDs.isDisjoint(with: numbatLocations)
+    let identifier: String
+    if reviewed {
+      guard operatorName == numbatOperator, locationIDs == numbatLocations else { return nil }
+      identifier = ingolstadtPlace
+    } else {
+      guard let id = nearby.first?.identifier, !id.isEmpty,
+        nearby.allSatisfy({ $0.identifier == id }), id != ingolstadtPlace
+      else { return nil }
+      identifier = id
+    }
+
+    guard categoryPlaces.contains(where: { $0.identifier == identifier }) else { return nil }
+    let otherLocations = resultGroup.evidenceLocations.filter { $0.operatorName != operatorName }
+    for place in allPlaces where place.identifier == identifier {
+      guard place.isEVCharger, let coordinate = place.coordinate,
+        let name = place.name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        locations.allSatisfy({
+          distance(coordinate, $0.coordinate) <= maximumDistanceMeters
+            && AppleChargingPlaceLookupScope.localityMatches(place.address, referenceAddresses: [$0.address])
+        })
+      else { return nil }
+      if resultGroup.kind == .restaurant {
+        guard let restaurant = resultGroup.restaurantCoordinate,
+          distance(coordinate, restaurant) <= AppleChargingPlaceMatchPolicy.maximumRestaurantDistanceMeters
+        else { return nil }
+      }
+      if reviewed && name.caseInsensitiveCompare("ChargeOne") != .orderedSame { return nil }
+      // The directed Autosense/AMAG exception has its own two-pass evidence requirements.
+      let requestedKey = AppleChargingOperatorCatalog.operatorKey(operatorName)
+      let appleKey = AppleChargingOperatorCatalog.operatorKey(name)
+      if (requestedKey == "autosense" && appleKey.contains("amag"))
+        || (appleKey == "autosense" && requestedKey.contains("amag"))
+      { return nil }
+      if otherLocations.contains(where: {
+        AppleChargingOperatorCatalog.operatorMatches(name, $0.operatorName)
+          || AppleChargingOperatorCatalog.isKnownAlias(applePlaceName: name, requestedOperatorName: $0.operatorName)
+          || (!reviewed && distance(coordinate, $0.coordinate) <= maximumDistanceMeters)
+      }) { return nil }
+    }
+    return identifier
+  }
+
+  private static func distance(_ first: Coordinate, _ second: Coordinate) -> CLLocationDistance {
+    CLLocation(latitude: first.latitude, longitude: first.longitude).distance(
+      from: CLLocation(latitude: second.latitude, longitude: second.longitude))
+  }
+}
+
 enum AppleChargingPlaceSearchQuery {
   static func naturalLanguageQuery(
     for operatorName: String,
@@ -417,7 +580,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
       operatorName: operatorName,
       lookups: lookups
     )
-    if let cacheKey, let cachedItem = chargingPlaceCache[cacheKey] {
+    if let cachedItem = chargingPlaceCache[cacheKey] {
       return cachedItem
     }
 
@@ -429,6 +592,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     )
     var categoryResultGroupMatches: [ChargingItemMatch] = []
     var categoryKnownCatalogAliasMatches: [ChargingItemMatch] = []
+    var categoryItems: [MKMapItem] = []
     var categoryPassComplete = true
 
     for center in centers {
@@ -442,6 +606,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         categoryPassComplete = false
         continue
       }
+      categoryItems.append(contentsOf: items)
       let matches = chargingMatches(
         items: items,
         operatorName: operatorName,
@@ -450,9 +615,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         resultGroup: resultGroup
       )
       if let operatorMatch = bestOperatorScopedMatch(in: matches) {
-        if let cacheKey {
-          chargingPlaceCache[cacheKey] = operatorMatch.item
-        }
+        chargingPlaceCache[cacheKey] = operatorMatch.item
         return operatorMatch.item
       }
       categoryResultGroupMatches.append(
@@ -470,14 +633,13 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         in: categoryResultGroupMatches
       )
     {
-      if let cacheKey {
-        chargingPlaceCache[cacheKey] = resultGroupMatch.item
-      }
+      chargingPlaceCache[cacheKey] = resultGroupMatch.item
       return resultGroupMatch.item
     }
 
     var naturalLanguageResultGroupMatches: [ChargingItemMatch] = []
     var naturalLanguageKnownCatalogAliasMatches: [ChargingItemMatch] = []
+    var additionalItems: [MKMapItem] = []
     var naturalLanguagePassComplete = false
     if let query = AppleChargingPlaceSearchQuery.naturalLanguageQuery(
       for: operatorName,
@@ -498,6 +660,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
           naturalLanguagePassComplete = false
           continue
         }
+        additionalItems.append(contentsOf: items)
         let matches = chargingMatches(
           items: items,
           operatorName: operatorName,
@@ -506,9 +669,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
           resultGroup: resultGroup
         )
         if let operatorMatch = bestOperatorScopedMatch(in: matches) {
-          if let cacheKey {
-            chargingPlaceCache[cacheKey] = operatorMatch.item
-          }
+          chargingPlaceCache[cacheKey] = operatorMatch.item
           return operatorMatch.item
         }
         naturalLanguageResultGroupMatches.append(
@@ -533,13 +694,11 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         in: categoryResultGroupMatches + naturalLanguageResultGroupMatches
       )
     {
-      if let cacheKey {
-        chargingPlaceCache[cacheKey] = resultGroupMatch.item
-      }
+      chargingPlaceCache[cacheKey] = resultGroupMatch.item
       return resultGroupMatch.item
     }
 
-    guard
+    if
       let identifier =
         AppleChargingPlaceMatchPolicy
         .corroboratedKnownCatalogAliasPlaceIdentifier(
@@ -552,16 +711,33 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         withStablePlaceIdentifier: identifier,
         in: categoryKnownCatalogAliasMatches + naturalLanguageKnownCatalogAliasMatches
       )
-    else {
-      guard categoryPassComplete && naturalLanguagePassComplete else {
-        throw ApplePlaceCheckError.unavailable
-      }
-      return nil
-    }
-    if let cacheKey {
+    {
       chargingPlaceCache[cacheKey] = knownCatalogAliasMatch.item
+      return knownCatalogAliasMatch.item
     }
-    return knownCatalogAliasMatch.item
+    guard categoryPassComplete && naturalLanguagePassComplete else {
+      throw ApplePlaceCheckError.unavailable
+    }
+    guard let identifier = AppleChargingSiteNavigationPolicy.placeIdentifier(
+      categoryPlaces: categoryItems.map(siteNavigationPlace),
+      additionalPlaces: additionalItems.map(siteNavigationPlace),
+      operatorName: operatorName, resultGroup: resultGroup,
+      categoryPassComplete: categoryPassComplete, naturalLanguagePassComplete: naturalLanguagePassComplete
+    ), let item = categoryItems.first(where: { $0.identifier?.rawValue == identifier })
+    else { return nil }
+    chargingPlaceCache[cacheKey] = item
+    return item
+  }
+
+  private func siteNavigationPlace(_ item: MKMapItem) -> AppleChargingSiteNavigationPolicy.Place {
+    let coordinate = mapItemLocation(item)?.coordinate
+    return .init(
+      identifier: item.identifier?.rawValue,
+      name: item.name,
+      coordinate: coordinate.flatMap { try? Coordinate(latitude: $0.latitude, longitude: $0.longitude) },
+      address: mapItemAddress(item),
+      isEVCharger: item.pointOfInterestCategory == .evCharger
+    )
   }
 
   func resolveRestaurantPlace(_ foodPOI: FoodPOI) async -> MKMapItem? {
@@ -636,7 +812,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     resultGroup: AppleChargingPlaceResultGroup,
     operatorName: String,
     lookups: [LookupTarget]
-  ) -> String? {
+  ) -> String {
     let addressEvidenceSignatures = Set(
       lookups.map {
         AppleChargingPlaceLookupScope.addressEvidenceSignature($0.address)
@@ -647,14 +823,12 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     let lookupCoordinateSignatures = Set(
       lookups.map { coordinateSignature($0.coordinate) }
     )
-    let evidenceLocationIDs = Set(
-      resultGroup.evidenceLocations.map { $0.id.uuidString.lowercased() }
-    )
-    let evidenceCoordinateSignatures = Set(
-      resultGroup.evidenceLocations.map {
-        coordinateSignature($0.coordinate)
-      }
-    )
+    let evidenceLocations = Set(resultGroup.evidenceLocations.map { lookup in
+      [
+        lookup.id.uuidString, lookup.operatorName, coordinateSignature(lookup.coordinate),
+        AppleChargingPlaceLookupScope.addressEvidenceSignature(lookup.address),
+      ].joined(separator: ":")
+    })
     let searchCoordinateSignatures = Set(
       resultGroup.searchCoordinates.map(coordinateSignature)
     )
@@ -664,11 +838,11 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     return [
       "group:\(resultGroup.id)",
       "kind:\(resultGroup.kind)",
-      "operator:\(normalized(operatorName))",
+      "operator:\(operatorName)",
       "lookup-ids:\(lookupLocationIDs.sorted().joined(separator: ";"))",
       "lookup-coordinates:\(lookupCoordinateSignatures.sorted().joined(separator: ";"))",
-      "evidence-ids:\(evidenceLocationIDs.sorted().joined(separator: ";"))",
-      "evidence-coordinates:\(evidenceCoordinateSignatures.sorted().joined(separator: ";"))",
+      "evidence:\(evidenceLocations.sorted().joined(separator: ";"))",
+      "multi-park-operator:\(resultGroup.operatorsInMultipleParks.contains(operatorName))",
       "search-coordinates:\(searchCoordinateSignatures.sorted().joined(separator: ";"))",
       "restaurant:\(restaurantCoordinateSignature)",
       "addresses:\(addressEvidenceSignatures.sorted().joined(separator: ";"))",
@@ -742,7 +916,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     resultGroupLookups: [LookupTarget],
     resultGroup: AppleChargingPlaceResultGroup
   ) -> [ChargingItemMatch] {
-    let requestedOperatorKey = operatorKey(operatorName)
+    let requestedOperatorKey = AppleChargingOperatorCatalog.operatorKey(operatorName)
     return items.compactMap { item -> ChargingItemMatch? in
       let allOperatorEvidence = lookups.compactMap {
         operatorScopedEvidence(item: item, lookup: $0)
@@ -765,11 +939,11 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
       let match =
         AppleChargingPlaceMatchPolicy.match(
           evidence: AppleChargingPlaceMatchPolicy.Evidence(
-            operatorNameMatches: operatorMatches(item.name ?? "", operatorName),
+            operatorNameMatches: AppleChargingOperatorCatalog.operatorMatches(item.name ?? "", operatorName),
             canonicalOperatorNameMatches:
               AppleChargingPlaceMatchPolicy
               .canonicalOperatorKeysMatch(
-                operatorKey(item.name ?? ""),
+                AppleChargingOperatorCatalog.operatorKey(item.name ?? ""),
                 requestedOperatorKey
               ),
             operatorScopedDistanceMeters: operatorEvidence?.distance,
@@ -898,9 +1072,9 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     operatorName: String,
     relatedLocations: [ChargingLocationLookup]
   ) -> [LookupTarget] {
-    let requestedOperatorKey = operatorKey(operatorName)
+    let requestedOperatorKey = AppleChargingOperatorCatalog.operatorKey(operatorName)
     let matchingLookups = relatedLocations.filter {
-      operatorKey($0.operatorName) == requestedOperatorKey
+      AppleChargingOperatorCatalog.operatorKey($0.operatorName) == requestedOperatorKey
     }
     if !matchingLookups.isEmpty {
       return matchingLookups.map {
@@ -926,56 +1100,6 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     let location = mapItemLocation(item)
     return item.identifier?.rawValue
       ?? "\(normalized(item.name ?? "")):\(location?.coordinate.latitude ?? 0):\(location?.coordinate.longitude ?? 0)"
-  }
-
-  private func operatorKey(_ value: String) -> String {
-    let compact = normalized(value).replacingOccurrences(of: " ", with: "")
-    let aliases: [(String, String)] = [
-      ("ewego", "ewego"),
-      ("enbw", "enbw"),
-      ("entega", "entega"),
-      ("shell", "shell"),
-      ("electra", "electra"),
-      ("homeofmobility", "homeofmobility"),
-      ("home", "homeofmobility"),
-      ("tesla", "tesla"),
-      ("ionity", "ionity"),
-      ("aralpulse", "aralpulse"),
-      ("allego", "allego"),
-      ("pfalzwerke", "pfalzwerke"),
-    ]
-    if let alias = aliases.first(where: { compact.contains($0.0) }) {
-      return alias.1
-    }
-    let ignored = Set(["gmbh", "ag", "co", "kg", "deutschland", "germany", "mobil", "mobility"])
-    return normalized(value)
-      .split(separator: " ")
-      .map(String.init)
-      .filter { !ignored.contains($0) }
-      .joined(separator: " ")
-  }
-
-  private func operatorMatches(_ first: String, _ second: String) -> Bool {
-    if operatorKey(first) == operatorKey(second) {
-      return true
-    }
-    let firstTokens = significantOperatorTokens(first)
-    let secondTokens = significantOperatorTokens(second)
-    return !firstTokens.intersection(secondTokens).isEmpty
-  }
-
-  private func significantOperatorTokens(_ value: String) -> Set<String> {
-    let ignored = Set([
-      "gmbh", "ag", "co", "kg", "deutschland", "germany", "mobil", "mobility",
-      "elektromobilitat", "infrastruktur", "solutions", "plus", "und", "charge",
-      "charging", "drive", "energie", "energy",
-    ])
-    return Set(
-      normalized(value)
-        .split(separator: " ")
-        .map(String.init)
-        .filter { $0.count >= 3 && !ignored.contains($0) }
-    )
   }
 
   private func distance(
