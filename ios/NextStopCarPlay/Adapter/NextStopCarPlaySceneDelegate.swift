@@ -22,6 +22,8 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
   private var availabilityTask: Task<Void, Never>?
   private var availability = RideAvailabilityController(fetcher: nil)
   private weak var availabilityTemplate: CPPointOfInterestTemplate?
+  private weak var operatorTemplate: CPListTemplate?
+  private var hasAvailabilityContext = false
   private var placeTask: Task<Void, Never>?
   private var placeRequestID: UUID?
   private var mapsLauncher: (any CarPlayAppleMapsLaunching)?
@@ -749,9 +751,9 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     guard let criteria = draftController.draft?.criteria else {
       return
     }
-    let presentation = presenter.results(outcome, criteria: criteria) {
-      availability.availability(for: $0, onDemand: outcome.availabilityContext != nil)
-    }
+    hasAvailabilityContext = outcome.availabilityContext != nil
+    let presentation = presenter.results(
+      outcome, criteria: criteria, availability: operatorAvailability)
     resultsByID = Dictionary(
       uniqueKeysWithValues: outcome.results.map { ($0.id, $0) }
     )
@@ -859,6 +861,14 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     availabilityTask = nil
     availability.cancel()
     availabilityTemplate = nil
+    operatorTemplate = nil
+    hasAvailabilityContext = false
+  }
+
+  private func operatorAvailability(
+    _ result: RouteSearchResult, _ name: String
+  ) -> ParkAvailability {
+    availability.availability(for: result, operatorName: name, onDemand: hasAvailabilityContext)
   }
 
   private func refreshAvailability(
@@ -874,9 +884,8 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
           availability === controller,
           interfaceController?.templates.contains(where: { $0 === template }) == true
         else { return }
-        let updated = presenter.results(outcome, criteria: criteria) {
-          controller.availability(for: $0, onDemand: outcome.availabilityContext != nil)
-        }
+        let updated = presenter.results(
+          outcome, criteria: criteria, availability: operatorAvailability)
         let details = Dictionary(
           uniqueKeysWithValues: updated.points.map { ($0.id, $0.detailSummary) })
         // Reuse the same POIs/buttons/selection; do not rebuild navigation or replace a screen.
@@ -887,6 +896,17 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
         }
         template.setPointsOfInterest(
           template.pointsOfInterest, selectedIndex: template.selectedIndex)
+        if let operatorTemplate, let resultID = operatorTemplate.userInfo as? UUID,
+          let result = resultsByID[resultID]
+        {
+          let rows = presenter.operators(for: result, availability: operatorAvailability)
+          let detailsByName = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0.detail) })
+          for case let item as CPListItem in operatorTemplate.sections.first?.items ?? [] {
+            if let name = item.text, let detail = detailsByName[name] {
+              item.setDetailText(detail)
+            }
+          }
+        }
       }
     }
   }
@@ -976,6 +996,8 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
       title: localizer.text("carplay.operators.title"),
       sections: []
     )
+    template.userInfo = resultID as NSUUID
+    operatorTemplate = template
     template.emptyViewTitleVariants = [localizer.text("carplay.operators.empty")]
     updateOperators(in: template, result: result, offset: 0)
     interfaceController.pushTemplate(template, animated: true) { [weak self] success, _ in
@@ -1008,7 +1030,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     result: RouteSearchResult,
     offset: Int
   ) {
-    let operators = presenter.operators(for: result)
+    let operators = presenter.operators(for: result, availability: operatorAvailability)
     let pageSize = max(1, CPListTemplate.maximumItemCount)
     let page = operators.dropFirst(offset).prefix(pageSize)
     let items = page.map { chargingOperator in

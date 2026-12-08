@@ -6,6 +6,40 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
   let operatorNames: [String]
   let expectedChargingPoints: Int
 
+  /// Each displayed reading belongs to one surviving park and one confirmed operator.
+  static func operatorSelections(for result: RouteSearchResult) -> [Self] {
+    result.candidates.flatMap { candidate in
+      candidate.park.operatorChargingPoints.compactMap { summary in
+        guard result.eligibleOperatorNames?.contains(summary.name) ?? true else { return nil }
+        return Self(
+          id: candidate.id, operatorNames: [summary.name],
+          expectedChargingPoints: summary.chargingPointCount)
+      }
+    }
+  }
+
+  /// The wire format permits each park ID only once per request. Schedule parks with
+  /// several remaining operators first so their selections fit into as few batches as possible.
+  static func displayBatches(_ selections: [Self]) -> [[Self]] {
+    var pending = Dictionary(grouping: Set(selections), by: \.id)
+      .mapValues { $0.sorted { $0.operatorNames[0] > $1.operatorNames[0] } }
+    var batches: [[Self]] = []
+    while !pending.isEmpty {
+      let next = pending.keys.sorted { lhs, rhs in
+        let left = pending[lhs]!.count
+        let right = pending[rhs]!.count
+        return left == right ? lhs.uuidString < rhs.uuidString : left > right
+      }.prefix(50)
+      var batch: [Self] = []
+      for id in next {
+        batch.append(pending[id]!.removeLast())
+        if pending[id]?.isEmpty == true { pending[id] = nil }
+      }
+      batches.append(batch)
+    }
+    return batches
+  }
+
   static func from(_ results: [RouteSearchResult]) -> [Self] {
     var selections: [UUID: (selection: Self, drivingDistance: Meters)] = [:]
     for result in results {

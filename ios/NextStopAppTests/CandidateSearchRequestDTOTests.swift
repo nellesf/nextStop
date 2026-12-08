@@ -61,6 +61,44 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
       let reading = try XCTUnwrap(outcome.initialAvailability.first { $0.key.id == parkID }?.value)
       XCTAssertEqual(reading.value.totalCount, 6)
     }
+
+    func testPhysicalStagingOperatorAvailabilityAtReichertshofen() async throws {
+      let url = try XCTUnwrap(HTTPCandidateSearchService.configuredBaseURL())
+      guard url == BackendEnvironmentConfiguration.stagingURL else {
+        return XCTFail("The device availability check requires staging.")
+      }
+      let service = HTTPCandidateSearchService(
+        baseURL: url, accessTokenProvider: SearchAccessTokenProviderFactory.make(baseURL: url))
+      let planner = MapKitRoutePlanner()
+      let origin = try Coordinate(latitude: 48.13715, longitude: 11.57549)
+      let destination = try Coordinate(latitude: 48.64428, longitude: 11.52024)
+      let route = try await planner.automobileRoute(from: origin, to: destination)
+      let criteria = RideCriteria(
+        distanceRange: .kilometers50To100, minimumChargingPoints: .six,
+        minimumPower: .threeHundred, foodChain: .mcdonalds)
+      let coordinator = RideCandidateSearchCoordinator(
+        pageSearcher: service, enricher: MapKitCandidateEnricher(distanceProvider: planner),
+        resultChecker: AppleChargingResultChecker(placeChecker: MapKitApplePlaceResolver()),
+        availabilityFetcher: service)
+      let outcome = try await coordinator.search(preparedRide: PreparedRideSearch(
+        origin: origin, route: route,
+        request: RouteSearchRequest(requestID: UUID(), route: route.polyline, criteria: criteria)))
+      let operators = ["EWE Go GmbH": 4, "EnBW mobility+ AG und Co.KG": 6]
+      let result = try XCTUnwrap(outcome.results.first { $0.eligibleOperatorNames == Set(operators.keys) })
+      let display = RideAvailabilityController(fetcher: service)
+      defer { display.cancel() }
+      await display.refresh(outcome)
+      for (name, count) in operators {
+        let value = display.availability(for: result, operatorName: name, onDemand: true)
+        XCTAssertEqual(value.totalCount, count, name)
+        XCTAssertGreaterThan(value.knownAvailableCount + value.knownUnavailableCount, 0, name)
+        let reading = XCTAttachment(string:
+          "\(name): \(value.knownAvailableCount) available, \(value.knownUnavailableCount) unavailable, \(value.unknownCount) unknown")
+        reading.name = name
+        reading.lifetime = .keepAlways
+        add(reading)
+      }
+    }
   #endif
 
   func testHTTPServiceAddsProvidedAccessToken() throws {

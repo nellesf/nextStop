@@ -220,8 +220,9 @@ card. Both use the native Apple place handoff described above.
 
 Each result labels the applied minimum-power criterion as “N kW or higher”; it does
 not present the park's highest observed EVSE power as though every EVSE provided
-that value. The optional free-EVSE minimum is checked per park. Counts in the result continue to distinguish confirmed free and unknown.
-With the minimum off, the result can omit an all-unknown status line.
+that value. The optional free-EVSE minimum is checked per park. The operator
+choices show reported free and unknown counts for each navigation target,
+including operators whose entire qualifying inventory has unknown status.
 
 CarPlay performs a location-readiness preflight and never triggers first-time or
 reduced-accuracy permission UI while driving. Missing setup is explained on the

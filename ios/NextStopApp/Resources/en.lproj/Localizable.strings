@@ -123,7 +123,7 @@
 "ride.error.precise_location" = "Precise Location is required for the exact 5 km route corridor. Enable it for nextStop.";
 "ride.error.route_unavailable" = "Apple Maps could not calculate a driving route to this destination. Check the connection or destination.";
 "ride.error.title" = "The ride could not be prepared";
-"ride.result.availability.complete.format" = "%lld charging points reported available";
+"ride.result.availability.complete.format" = "%lld reported available";
 "ride.result.availability.partial.format" = "%lld reported available, %lld unknown";
 "ride.result.driving_distance_to_stop.format" = "%lld km to the charging stop";
 "ride.result.matching_charging_points.format" = "%lld matching charging points";

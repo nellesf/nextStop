@@ -54,10 +54,138 @@ final class ChargingAvailabilityTests: XCTestCase {
     await controller.refresh(
       RideCandidateSearchOutcome(
         results: [result], coverage: first.outcome().coverage, availabilityContext: "context"))
-    XCTAssertEqual(controller.availability(for: result, onDemand: true).knownAvailableCount, 2)
-    XCTAssertEqual(controller.availability(for: result, onDemand: true).unknownCount, 6)
+    XCTAssertEqual(
+      controller.availability(for: result, operatorName: "Confirmed", onDemand: true)
+        .knownAvailableCount, 2)
+    XCTAssertEqual(
+      controller.availability(for: result, operatorName: "Confirmed", onDemand: true).unknownCount,
+      6)
     XCTAssertEqual(result.chargingPointCount, 8)
     XCTAssertEqual(result.placeLookupCandidates.count, 3)
+  }
+
+  func testMixedParkUsesExactOperatorReadingsAndReusesSingleOperatorSearchReading() async throws {
+    let mixed = try Fixture()
+    let single = try Fixture(singleOperator: true)
+    let result = RouteSearchResult(
+      candidate: mixed.result.candidate, relatedCandidates: [single.result.candidate],
+      matchingFoodPOI: nil)
+    let now = mixed.now
+    let searchReading = RideAvailabilityReading(
+      value: try ParkAvailability(
+        knownAvailableCount: 1, knownUnavailableCount: 0, unknownCount: 3, totalCount: 4,
+        lastLiveObservationAt: now),
+      expiresAt: now.addingTimeInterval(300), refreshAfter: now.addingTimeInterval(60),
+      refreshPending: false)
+    let mixedReading = RideAvailabilityReading(
+      value: try ParkAvailability(
+        knownAvailableCount: 2, knownUnavailableCount: 4, unknownCount: 0, totalCount: 6,
+        lastLiveObservationAt: now),
+      expiresAt: now.addingTimeInterval(300), refreshAfter: now.addingTimeInterval(60),
+      refreshPending: false)
+    let initial: [ChargingAvailabilitySelection: RideAvailabilityReading] = [
+      .init(id: single.result.id, operatorNames: ["Confirmed"], expectedChargingPoints: 4):
+        searchReading,
+      .init(
+        id: mixed.result.id, operatorNames: ["Confirmed", "Missing"], expectedChargingPoints: 6):
+        mixedReading,
+    ]
+    let outcome = RideCandidateSearchOutcome(
+      results: [result], coverage: mixed.outcome().coverage, availabilityContext: "context",
+      initialAvailability: initial)
+    let fetcher = Fetcher { _, selections in
+      XCTAssertEqual(selections.count, 1)
+      let selection = try XCTUnwrap(selections.first)
+      XCTAssertEqual(selection.id, mixed.result.id)
+      let count = selection.expectedChargingPoints
+      let free = selection.operatorNames == ["Missing"] ? count : 0
+      return ChargingAvailabilityBatch(
+        generatedAt: now, contextExpiresAt: now.addingTimeInterval(300),
+        refreshPending: false, retryAfterSeconds: nil,
+        candidates: [
+          selection.id: try ParkAvailability(
+            knownAvailableCount: free, knownUnavailableCount: count - free, unknownCount: 0,
+            totalCount: count, lastLiveObservationAt: now)
+        ])
+    }
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { now })
+    defer { controller.cancel() }
+    // Before the first HTTP request, only the exactly scoped search reading can populate a row.
+    var firstDisplay = true
+    await controller.refresh(outcome) {
+      if firstDisplay {
+        XCTAssertEqual(
+          controller.availability(for: result, operatorName: "Confirmed", onDemand: true)
+            .unknownCount, 7)
+        XCTAssertEqual(
+          controller.availability(for: result, operatorName: "Missing", onDemand: true)
+            .unknownCount, 2)
+        firstDisplay = false
+      }
+    }
+    XCTAssertEqual(
+      fetcher.requests.flatMap { $0 }.map(\.operatorNames), [["Confirmed"], ["Missing"]])
+    let confirmed = controller.availability(for: result, operatorName: "Confirmed", onDemand: true)
+    XCTAssertEqual(confirmed.knownAvailableCount, 1)
+    XCTAssertEqual(confirmed.knownUnavailableCount, 4)
+    XCTAssertEqual(confirmed.unknownCount, 3)
+    let missing = controller.availability(for: result, operatorName: "Missing", onDemand: true)
+    XCTAssertEqual(missing.knownAvailableCount, 2)
+    XCTAssertEqual(missing.unknownCount, 0)
+  }
+
+  func testFailedOperatorBatchDoesNotHideAnotherOperatorsReading() async throws {
+    let fixture = try Fixture()
+    let result = RouteSearchResult(candidate: fixture.result.candidate, matchingFoodPOI: nil)
+    let fetcher = Fetcher { _, selections in
+      let selection = try XCTUnwrap(selections.first)
+      if selection.operatorNames == ["Confirmed"] { throw ChargingAvailabilityError.unavailable }
+      return ChargingAvailabilityBatch(
+        generatedAt: fixture.now, contextExpiresAt: fixture.now.addingTimeInterval(300),
+        refreshPending: false, retryAfterSeconds: nil,
+        candidates: [
+          result.id: try ParkAvailability(
+            knownAvailableCount: 0, knownUnavailableCount: 2, unknownCount: 0, totalCount: 2,
+            lastLiveObservationAt: fixture.now)
+        ])
+    }
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { fixture.now })
+    defer { controller.cancel() }
+    await controller.refresh(
+      RideCandidateSearchOutcome(
+        results: [result], coverage: fixture.outcome().coverage, availabilityContext: "context"))
+    XCTAssertEqual(
+      controller.availability(for: result, operatorName: "Confirmed", onDemand: true).unknownCount,
+      4)
+    XCTAssertEqual(
+      controller.availability(for: result, operatorName: "Missing", onDemand: true)
+        .knownUnavailableCount, 2)
+  }
+
+  func testLegacyOperatorRowCountsOnlyFreshSingleOperatorMemberSnapshot() throws {
+    let observation = Date(timeIntervalSince1970: 1_791_072_000)
+    let single = try Fixture(
+      singleOperator: true,
+      snapshot: ParkAvailability(
+        knownAvailableCount: 3, knownUnavailableCount: 1, unknownCount: 0, totalCount: 4,
+        lastLiveObservationAt: observation))
+    let mixed = try Fixture(
+      snapshot: ParkAvailability(
+        knownAvailableCount: 2, knownUnavailableCount: 2, unknownCount: 2, totalCount: 6,
+        lastLiveObservationAt: observation))
+    let result = RouteSearchResult(
+      candidate: mixed.result.candidate, relatedCandidates: [single.result.candidate],
+      matchingFoodPOI: nil, eligibleOperatorNames: ["Confirmed"])
+    var date = observation
+    let controller = RideAvailabilityController(fetcher: nil, now: { date })
+    let reading = controller.availability(for: result, operatorName: "Confirmed", onDemand: false)
+    XCTAssertEqual(reading.knownAvailableCount, 3)
+    XCTAssertEqual(reading.knownUnavailableCount, 1)
+    XCTAssertEqual(reading.unknownCount, 4)
+    date = observation.addingTimeInterval(300)
+    XCTAssertEqual(
+      controller.availability(for: result, operatorName: "Confirmed", onDemand: false).unknownCount,
+      8)
   }
 
   func testLargeRestaurantGroupUsesSequentialBatchesOfAtMostFifty() async throws {
@@ -91,7 +219,9 @@ final class ChargingAvailabilityTests: XCTestCase {
       RideCandidateSearchOutcome(
         results: [result], coverage: first.outcome().coverage, availabilityContext: "context"))
     XCTAssertEqual(fetcher.requests.map(\.count), [50, 1])
-    XCTAssertEqual(controller.availability(for: result, onDemand: true).unknownCount, 204)
+    XCTAssertEqual(
+      controller.availability(for: result, operatorName: "Confirmed", onDemand: true).unknownCount,
+      204)
   }
 
   func testLegacyOutcomeNeverRequestsLiveData() async throws {
@@ -101,7 +231,8 @@ final class ChargingAvailabilityTests: XCTestCase {
     await controller.refresh(fixture.outcome(context: nil))
     XCTAssertTrue(fetcher.requests.isEmpty)
     XCTAssertEqual(
-      controller.availability(for: fixture.result, onDemand: false), fixture.result.availability)
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: false),
+      fixture.result.availability)
   }
 
   func testOperatorPrunedCountsAndOriginalEvidenceAreUntouchedByLiveOverlay() async throws {
@@ -114,9 +245,11 @@ final class ChargingAvailabilityTests: XCTestCase {
     }
     let controller = RideAvailabilityController(fetcher: fetcher, now: { fixture.now })
     defer { controller.cancel() }
-    XCTAssertEqual(controller.availability(for: original, onDemand: true).unknownCount, 4)
+    XCTAssertEqual(
+      controller.availability(for: original, operatorName: "Confirmed", onDemand: true)
+        .unknownCount, 4)
     await controller.refresh(fixture.outcome())
-    let live = controller.availability(for: original, onDemand: true)
+    let live = controller.availability(for: original, operatorName: "Confirmed", onDemand: true)
     XCTAssertEqual(live.knownAvailableCount, 2)
     XCTAssertEqual(live.unknownCount, 2)
     XCTAssertEqual(live.totalCount, 4)
@@ -142,18 +275,22 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(fetcher.requests.count, 1)
     await controller.refresh(outcome, isActive: inactive.isActive)
     XCTAssertEqual(fetcher.requests.count, 1)
-    XCTAssertEqual(controller.availability(for: fixture.result, onDemand: true).unknownCount, 4)
+    XCTAssertEqual(
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .unknownCount, 4)
     await controller.refresh(outcome, isActive: active.isActive)
     XCTAssertEqual(fetcher.requests.count, 2)
     XCTAssertEqual(
-      controller.availability(for: fixture.result, onDemand: true).knownAvailableCount, 4)
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .knownAvailableCount, 4)
     let cancelledInactiveTask = Task {
       withUnsafeCurrentTask { $0?.cancel() }
       await controller.refresh(outcome, isActive: false)
     }
     await cancelledInactiveTask.value
     XCTAssertEqual(
-      controller.availability(for: fixture.result, onDemand: true).knownAvailableCount, 4)
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .knownAvailableCount, 4)
   }
 
   func testInconsistentLiveAggregationFallsBackToUnknownInsteadOfOriginalKnownCounts() async throws
@@ -161,12 +298,12 @@ final class ChargingAvailabilityTests: XCTestCase {
     let fixture = try Fixture()
     let original = fixture.result.candidate.park
     let known = try ParkAvailability(
-      knownAvailableCount: 6, knownUnavailableCount: 0,
-      unknownCount: 0, totalCount: 6, lastLiveObservationAt: fixture.now)
+      knownAvailableCount: 4, knownUnavailableCount: 0,
+      unknownCount: 0, totalCount: 4, lastLiveObservationAt: fixture.now)
     let park = try ChargingPark(
       id: original.id, name: original.name,
       coordinate: original.coordinate, navigationCoordinate: original.navigationCoordinate,
-      operatorChargingPoints: original.operatorChargingPoints, chargingPointCount: 6,
+      operatorChargingPoints: [original.operatorChargingPoints[0]], chargingPointCount: 4,
       availability: known, maximumPower: original.maximumPower, sourceReferences: [])
     let result = RouteSearchResult(
       candidate: EnrichedChargingParkCandidate(
@@ -192,11 +329,11 @@ final class ChargingAvailabilityTests: XCTestCase {
       RideCandidateSearchOutcome(
         results: [result],
         coverage: fixture.outcome().coverage, availabilityContext: "context"))
-    XCTAssertEqual(result.availability.knownAvailableCount, 6)
-    let overlay = controller.availability(for: result, onDemand: true)
+    XCTAssertEqual(result.availability.knownAvailableCount, 4)
+    let overlay = controller.availability(for: result, operatorName: "Confirmed", onDemand: true)
     XCTAssertEqual(overlay.knownAvailableCount, 0)
-    XCTAssertEqual(overlay.unknownCount, 6)
-    XCTAssertEqual(overlay.totalCount, 6)
+    XCTAssertEqual(overlay.unknownCount, 4)
+    XCTAssertEqual(overlay.totalCount, 4)
   }
 
   func testPendingRefreshGetsThreeBoundedTenSecondFollowupsAndCanFinishLate() async throws {
@@ -221,7 +358,8 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(requests, 4)
     XCTAssertEqual(delays, [10, 10, 10])
     XCTAssertEqual(
-      controller.availability(for: fixture.result, onDemand: true).knownAvailableCount, 3)
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .knownAvailableCount, 3)
   }
 
   func testContinuouslyPendingRefreshStopsAndKeepsUnknownResults() async throws {
@@ -231,7 +369,9 @@ final class ChargingAvailabilityTests: XCTestCase {
       fetcher: fetcher, now: { fixture.now }, sleep: { _ in })
     await controller.refresh(fixture.outcome())
     XCTAssertEqual(fetcher.requests.count, 4)
-    XCTAssertEqual(controller.availability(for: fixture.result, onDemand: true).unknownCount, 4)
+    XCTAssertEqual(
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .unknownCount, 4)
     controller.cancel()
   }
 
@@ -247,8 +387,9 @@ final class ChargingAvailabilityTests: XCTestCase {
     controller.cancel()
     continuation?.resume(returning: try fixture.batch(available: 4))
     await pending.value
-    XCTAssertTrue(controller.values.isEmpty)
-    XCTAssertEqual(controller.availability(for: fixture.result, onDemand: true).unknownCount, 4)
+    XCTAssertEqual(
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .unknownCount, 4)
   }
 
   func testLiveValuesExpireLocallyWithoutAnotherRequest() async throws {
@@ -259,9 +400,12 @@ final class ChargingAvailabilityTests: XCTestCase {
     defer { controller.cancel() }
     await controller.refresh(fixture.outcome())
     XCTAssertEqual(
-      controller.availability(for: fixture.result, onDemand: true).knownAvailableCount, 4)
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .knownAvailableCount, 4)
     now = now.addingTimeInterval(300)
-    XCTAssertEqual(controller.availability(for: fixture.result, onDemand: true).unknownCount, 4)
+    XCTAssertEqual(
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .unknownCount, 4)
     XCTAssertEqual(fetcher.requests.count, 1)
   }
 
@@ -282,12 +426,15 @@ final class ChargingAvailabilityTests: XCTestCase {
     defer { controller.cancel() }
     await controller.refresh(fixture.outcome())
     now = deadline.addingTimeInterval(-1)
-    let overlay = controller.availability(for: fixture.result, onDemand: true)
+    let overlay = controller.availability(
+      for: fixture.result, operatorName: "Confirmed", onDemand: true)
     XCTAssertEqual(overlay.knownAvailableCount, 2)
     XCTAssertEqual(overlay.lastLiveObservationAt, observation)
     XCTAssertEqual(overlay.validUntil, deadline)
     now = deadline
-    XCTAssertEqual(controller.availability(for: fixture.result, onDemand: true).unknownCount, 4)
+    XCTAssertEqual(
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .unknownCount, 4)
   }
 
   func testAlreadyCancelledScreenTaskCannotResetCurrentLiveOverlay() async throws {
@@ -303,7 +450,8 @@ final class ChargingAvailabilityTests: XCTestCase {
     await stale.value
     XCTAssertEqual(fetcher.requests.count, 1)
     XCTAssertEqual(
-      controller.availability(for: fixture.result, onDemand: true).knownAvailableCount, 4)
+      controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+        .knownAvailableCount, 4)
   }
 
   func testUnavailableAndWrongUnitCountsNeverChangeSearchResult() async throws {
@@ -322,8 +470,9 @@ final class ChargingAvailabilityTests: XCTestCase {
       }
       let controller = RideAvailabilityController(fetcher: fetcher, now: { fixture.now })
       await controller.refresh(fixture.outcome())
-      XCTAssertTrue(controller.values.isEmpty)
-      XCTAssertEqual(controller.availability(for: fixture.result, onDemand: true).unknownCount, 4)
+      XCTAssertEqual(
+        controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
+          .unknownCount, 4)
     }
   }
 
@@ -458,16 +607,19 @@ private actor TokenProvider: SearchAccessTokenProviding {
 private struct Fixture {
   let now = Date(timeIntervalSince1970: 1_791_072_000)
   let result: RouteSearchResult
-  init() throws {
+  init(singleOperator: Bool = false, snapshot: ParkAvailability? = nil) throws {
+    let count = singleOperator ? 4 : 6
+    var summaries = [try OperatorChargingPointSummary(name: "Confirmed", chargingPointCount: 4)]
+    if !singleOperator {
+      summaries.append(try OperatorChargingPointSummary(name: "Missing", chargingPointCount: 2))
+    }
     let coordinate = try Coordinate(latitude: 52, longitude: 10)
     let park = try ChargingPark(
       id: UUID(), name: "Synthetic", coordinate: coordinate, navigationCoordinate: coordinate,
-      operatorChargingPoints: [
-        OperatorChargingPointSummary(name: "Confirmed", chargingPointCount: 4),
-        OperatorChargingPointSummary(name: "Missing", chargingPointCount: 2),
-      ], chargingPointCount: 6,
-      availability: ParkAvailability(
-        knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: 6, totalCount: 6),
+      operatorChargingPoints: summaries, chargingPointCount: count,
+      availability: snapshot
+        ?? ParkAvailability(
+          knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: count, totalCount: count),
       maximumPower: Kilowatts(300), sourceReferences: []
     )
     result = RouteSearchResult(

@@ -123,8 +123,8 @@
 "ride.error.precise_location" = "Für den exakten 5-km-Routenkorridor wird der genaue Standort benötigt. Aktiviere „Genauer Standort“ für nextStop.";
 "ride.error.route_unavailable" = "Apple Maps konnte keine Fahrroute zu diesem Ziel berechnen. Prüfe die Verbindung oder das Fahrziel.";
 "ride.error.title" = "Fahrt konnte nicht vorbereitet werden";
-"ride.result.availability.complete.format" = "%lld Ladepunkte als frei gemeldet";
-"ride.result.availability.partial.format" = "%lld als frei gemeldet, %lld unbekannt";
+"ride.result.availability.complete.format" = "%lld frei gemeldet";
+"ride.result.availability.partial.format" = "%lld frei gemeldet, %lld unbekannt";
 "ride.result.driving_distance_to_stop.format" = "%lld km bis zum Ladestopp";
 "ride.result.matching_charging_points.format" = "%lld passende Ladepunkte";
 "ride.result.navigate" = "In Apple Maps öffnen";

@@ -92,7 +92,8 @@ it can receive reports.
 - The optional minimum of free charging points counts EVSEs reported free and EVSEs of unknown status
   across the confirmed operators of each campus or individual food-matched
   park. Fully occupied, reserved or out-of-service points cannot satisfy it.
-  Results distinguish points reported free from points of unknown status. The default is off. See
+  In the results, each operator's navigation option shows how many of its
+  qualifying EVSEs are reported free and how many have unknown status. The default is off. See
   [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
 - A selected food chain must be within 500 m geodesic distance of the
   power-filtered fine-park navigation coordinate.

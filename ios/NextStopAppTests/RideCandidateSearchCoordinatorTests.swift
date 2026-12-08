@@ -606,7 +606,9 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     let overlay = RideAvailabilityController(fetcher: live, now: { now })
     await overlay.refresh(outcome)
     XCTAssertEqual(live.requests.count, 2)
-    XCTAssertEqual(overlay.values[candidates[0].id]?.knownAvailableCount, 1)
+    let first = try XCTUnwrap(outcome.results.first)
+    let name = try XCTUnwrap(first.operatorChargingPoints.first?.name)
+    XCTAssertEqual(overlay.availability(for: first, operatorName: name, onDemand: true).knownAvailableCount, 1)
     overlay.cancel()
   }
 

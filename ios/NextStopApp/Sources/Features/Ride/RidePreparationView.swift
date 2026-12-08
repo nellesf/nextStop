@@ -436,11 +436,6 @@ struct RidePreparationView: View {
         lookupLocations: lookupLocations,
         usesRestaurantGroupLookupScope: true
       )
-
-      availabilityContent(
-        availability.availability(
-          for: result, onDemand: viewModel.availabilityContext != nil
-        ))
     }
   }
 
@@ -473,11 +468,6 @@ struct RidePreparationView: View {
         lookupLocations: lookupLocations,
         usesRestaurantGroupLookupScope: false
       )
-
-      availabilityContent(
-        availability.availability(
-          for: result, onDemand: viewModel.availabilityContext != nil
-        ))
     }
   }
 
@@ -586,6 +576,11 @@ struct RidePreparationView: View {
         operatorName: chargingOperator.name
       )
     let resultGroup = AppleChargingPlaceResultGroup(result: result)
+    let operatorAvailability = availability.availability(
+      for: result,
+      operatorName: chargingOperator.name,
+      onDemand: viewModel.availabilityContext != nil
+    )
 
     return HStack(alignment: .center, spacing: 8) {
       Image(systemName: "bolt.fill")
@@ -602,7 +597,13 @@ struct RidePreparationView: View {
         Text(verbatim: LocalizedFormat.chargingPoints(chargingOperator.chargingPointCount))
           .font(.caption.monospacedDigit())
           .foregroundStyle(.secondary)
+
+        if let status = LocalizedFormat.availability(operatorAvailability, showAllUnknown: true) {
+          Text(verbatim: status)
+            .font(.caption.weight(.medium).monospacedDigit())
+        }
       }
+      .accessibilityElement(children: .combine)
       .frame(maxWidth: .infinity, alignment: .leading)
       .layoutPriority(1)
 
@@ -621,26 +622,8 @@ struct RidePreparationView: View {
         )
       }
     }
+    .padding(.vertical, 5)
     .frame(minHeight: 48)
-  }
-
-  @ViewBuilder
-  private func availabilityContent(_ availability: ParkAvailability) -> some View {
-    if let availability = LocalizedFormat.availability(
-      availability, showAllUnknown: viewModel.draft.criteria.minimumAvailableChargingPoints != nil
-    ) {
-      Divider()
-
-      Label {
-        Text(verbatim: availability)
-      } icon: {
-        Image(systemName: "wave.3.right.circle.fill")
-          .foregroundStyle(.primary)
-      }
-      .font(.caption)
-      .foregroundStyle(.secondary)
-      .padding(.vertical, 8)
-    }
   }
 
   private func failureCard(_ failure: RidePreparationFailure) -> some View {
