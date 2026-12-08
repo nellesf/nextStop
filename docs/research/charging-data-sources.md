@@ -163,6 +163,13 @@ reported the last dynamic import for EnBW at 11:13 UTC on 2026-12-06 and for
 Eco-Movement at 07:23 UTC on 2026-12-07. The initial five-minute policy therefore showed these stops as unknown. The three public OCPI sources require no key.
 Their Mobilithek anonymous DATEX download URLs returned HTTP 403 on this check.
 
+On 2026-12-08 the EnBW OCPI location in Ingolstadt supplied two 150 kW and two
+300 kW CCS EVSEs. Germany's register lists the same complete inventory at
+Eriagstraße 13 without individual EVSE IDs. This is a reference case for
+automatic operator inventory matching. The nearby Numbat entries only had
+static MobiData records. A static entry alone cannot establish occupancy.
+[EnBW location 309618](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/309618).
+
 The complete combined shadow import on 2026-08-15 used the current 2026-07-28
 German CSV plus the current Swiss static feed. It produced 133,206 valid
 locations, 224,995 normalized EVSE observations, 53,571 active fine charging parks,

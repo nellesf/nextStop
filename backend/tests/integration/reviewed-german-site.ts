@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
+import { germanLiveProviderIds } from "../../src/domain/live-provider.js";
 import { buildChargingCampusProjection, buildChargingParkProjection } from "../../src/domain/charging-park-projection.js";
 import type { NormalizedLocationObservation } from "../../src/domain/normalized-charging.js";
 import { stableId } from "../../src/domain/stable-id.js";
@@ -74,7 +75,9 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
       [projectionId, first.id]);
     const partial = await read();
     assert.equal(partial.candidates[0]?.availability.unknown, 3);
-    assert.deepEqual(partial.refreshProviders, []);
+    // The pinned site no longer matches. The request may seed the public catalogues
+    // to discover a complete operator inventory, while all three selected slots stay unknown.
+    assert.deepEqual(partial.refreshProviders, [...germanLiveProviderIds].sort());
     await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=$3 WHERE projection_id=$1 AND charging_point_id=$2",
       [projectionId, first.id, site.powerKW]);
     await pool.query("UPDATE nextstop.availability_observations SET source_reference=source_reference-'verifiedSiteInventory' WHERE provider_id=$1",

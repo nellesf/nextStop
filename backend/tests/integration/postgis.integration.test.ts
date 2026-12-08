@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { verifyGermanLiveAvailability } from "./german-live-regression.js";
 import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
+import { verifyPowerGroupAvailability } from "./power-group-availability.js";
 import { verifyAvailabilityRetention } from "./availability-retention-regression.js";
 import { verifyDemandLiveAvailability } from "./demand-live-availability-regression.js";
 import { verifyFoodProjectionStatistics } from "./food-projection-statistics-regression.js";
@@ -97,6 +98,9 @@ void test(
     });
     await context.test("reviewed operator inventory counts require a complete matching selection", async () => {
       await verifyReviewedGermanSite(pool);
+    });
+    await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
+      await verifyPowerGroupAvailability(pool);
     });
     await context.test("German last-reported snapshots retain changes across deltas", async () => {
       await verifyGermanStateWriter(pool);

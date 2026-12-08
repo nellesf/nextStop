@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { GermanLiveProviderId } from "../../src/domain/live-provider.js";
+import { downloadGermanLiveFeed } from "../../src/providers/mobilithek/live-provider.js";
+import { GermanSiteCatalogue } from "../../src/providers/mobilithek/site-inventories.js";
+import { providers, relayBase } from "../../src/providers/mobilithek/sources.js";
+
+const staticTime = "2026-12-08T01:00:00.000Z";
+const fetchedAt = "2026-12-08T08:00:00.000Z";
+const ccs = "DC Fahrzeugkupplung Typ Combo 2 (CCS)";
+
+function location(provider: GermanLiveProviderId, cpo = "EBW") {
+  const plug = (power: number) => ({ standard: "IEC_62196_T2_COMBO", format: "CABLE", power_type: "DC", max_electric_power: power * 1000 });
+  const point = (name: string, power: number, status: string) => ({
+    uid: name, evse_id: ["DE", cpo, name].join("*"), status, presence: "PRESENT",
+    status_last_updated: staticTime, last_updated: staticTime, connectors: [plug(power)],
+  });
+  return { id: "309618", original_id: "800006972", source: providers[provider].relay, publish: true, country: "DEU",
+    operator: { name: provider === "ionity_ecomovement" ? "IONITY" : cpo },
+    address: "Eriagstraße 13", postal_code: "85053", city: "Ingolstadt", coordinates: { latitude: 48.74866, longitude: 11.47034 },
+    charging_pool: [{ evses: [point("E906627*1", 150, "AVAILABLE"), point("E906627*2", 150, "CHARGING")] },
+      { evses: [point("E906628*1", 300, "AVAILABLE"), point("E906628*2", 300, "CHARGING")] }] };
+}
+
+void test("mixed complete inventories from every licensed German operator source retain connector/power per EVSE", () => {
+  for (const [provider, cpo] of [["chargecloud", "XYZ"], ["tesla_de", "TSL"], ["ewe_go", "EWE"],
+    ["enbw", "EBW"], ["ionity_ecomovement", "IOY"]] as const) {
+    const sample = location(provider, cpo);
+    const catalogue = new GermanSiteCatalogue(provider, staticTime);
+    catalogue.add(sample, fetchedAt);
+    const [site] = catalogue.result();
+    assert.equal(site?.providerId, provider);
+    assert.equal(site?.sourceUrl, relayBase + "/ocpi/3.0/locations/309618");
+    assert.equal(site?.observedAt, staticTime);
+    assert.equal(site?.fetchedAt, fetchedAt);
+    assert.deepEqual(site?.points.map(p => [p.evseKey, p.powerKW, p.connector]),
+      [["E9066271", 150], ["E9066272", 150], ["E9066281", 300], ["E9066282", 300]].map(([key, kW]) => ["DE" + cpo + key, kW, ccs]));
+    sample.charging_pool.reverse();
+    sample.charging_pool[0]!.evses.reverse();
+    const reordered = new GermanSiteCatalogue(provider, staticTime);
+    reordered.add(sample, fetchedAt);
+    assert.deepEqual(reordered.result(), catalogue.result());
+  }
+});
+
+void test("incomplete or conflicting source evidence cannot certify a partial inventory", () => {
+  const mutations: ((s: ReturnType<typeof location>) => void)[] = [
+    s => { s.charging_pool[0]!.evses[0]!.connectors = []; },
+    s => { s.charging_pool[0]!.evses[0]!.connectors.push(s.charging_pool[1]!.evses[0]!.connectors[0]!); },
+    s => { s.charging_pool[0]!.evses[0]!.connectors[0]!.max_electric_power = 150_009; },
+    s => { s.charging_pool[0]!.evses[0]!.connectors[0]!.standard = "unknown"; },
+    s => { s.charging_pool[0]!.evses[0]!.presence = "REMOVED"; },
+    s => { s.charging_pool[0]!.evses[0]!.evse_id = s.charging_pool[1]!.evses[0]!.evse_id; },
+    s => { s.charging_pool[0]!.evses[0]!.evse_id = "DE*FOO*E9"; },
+    s => { s.coordinates.longitude = NaN; },
+    s => { s.postal_code = ""; },
+    s => { s.charging_pool[0]!.evses = []; },
+  ];
+  for (const mutate of mutations) {
+    const sample = location("enbw");
+    mutate(sample);
+    const catalogue = new GermanSiteCatalogue("enbw", staticTime);
+    catalogue.add(sample, fetchedAt);
+    assert.deepEqual(catalogue.result(), []);
+  }
+  for (const reverse of [false, true]) {
+    const first = location("enbw"), second = location("enbw");
+    second.id = "309619";
+    second.original_id = "800006973";
+    second.address = "Elsewhere 5";
+    second.charging_pool[1]!.evses[0]!.connectors = [];
+    const catalogue = new GermanSiteCatalogue("enbw", staticTime);
+    for (const site of reverse ? [second, first] : [first, second]) catalogue.add(site, fetchedAt);
+    assert.deepEqual(catalogue.result(), []);
+  }
+});
+
+void test("complete national read can certify a group; an incomplete or shifted catalogue keeps ordinary statuses and clears proofs", async () => {
+  const sample = location("enbw");
+  const metadata = { uid: sample.source, attribution_license: "cc-by/4.0", attribution_contributor: "EnBW AG",
+    static_status: "ACTIVE", static_error_count: 0, static_data_updated_at: staticTime,
+    realtime_status: "ACTIVE", realtime_error_count: 0, realtime_data_updated_at: staticTime };
+  for (const mode of ["complete", "incomplete", "shifted"] as const) {
+    const requests: URL[] = [];
+    const feed = await downloadGermanLiveFeed("enbw", { now: () => new Date(fetchedAt), fetchImplementation: input => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      requests.push(url);
+      if (url.pathname.endsWith("/sources")) return Promise.resolve(Response.json({items: [{ ...metadata,
+        static_data_updated_at: mode === "shifted" && requests.length > 1 ? fetchedAt : staticTime }] }));
+      if (url.pathname.endsWith("/evses")) return Promise.resolve(Response.json({ total_count: 4, items: sample.charging_pool.flatMap(s => s.evses) }));
+      assert.equal(url.pathname, "/ocpdb/api/public/ocpi/3.0/locations");
+      assert.equal(url.searchParams.get("country"), "DEU");
+      assert.equal(url.searchParams.get("source_uid"), "datex2_enbw");
+      assert.ok(!url.searchParams.has("lat") && !url.searchParams.has("lon"));
+      return Promise.resolve(Response.json({ total_count: mode === "incomplete" ? 2 : 1, items: [sample] }));
+    } });
+    assert.equal(feed.observations.length, 4);
+    assert.equal(feed.siteInventories?.length, mode === "complete" ? 1 : 0);
+  }
+});
+
+void test("one public station with absent connectors does not suppress other complete locations", () => {
+  const valid = location("enbw");
+  const incomplete = { ...valid, id: "393280", original_id: "another", address: "Hauptstraße 15",
+    charging_pool: [{ evses: [{ evse_id: "DE*EBW*E123", presence: "PRESENT" }] }] };
+  const catalogue = new GermanSiteCatalogue("enbw", staticTime);
+  catalogue.add(incomplete, fetchedAt);
+  catalogue.add(valid, fetchedAt);
+  assert.deepEqual(catalogue.result().map(site => site.locationId), ["309618"]);
+});

@@ -3,6 +3,7 @@ import { readJSON } from "./read-json.js";
 import { readRelayPages, relayDownloadTimeoutMs, withRelayBackoff } from "./relay-pages.js";
 import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
 import { reviewedGermanSites, verifyReportedSiteInventories } from "./reviewed-sites.js";
+import { GermanSiteCatalogue, maximumStaticImportAgeMs, readGermanSiteInventories } from "./site-inventories.js";
 import { readGermanDatex } from "./datex.js";
 import { digest, germanEVSEKey, list, LiveObservations, ocpiStatus, record, sourceInstant, type GermanLiveFeed } from "./observations.js";
 export type { GermanLiveProviderId } from "../../domain/live-provider.js";
@@ -12,11 +13,14 @@ const MiB = 1_024 * 1_024;
 const fullReconciliationIntervalMs = 24 * 60 * 60 * 1_000;
 // The overlap protects changes during an import. A periodic full reconciliation also discovers deletions and backdated updates.
 const cursorOverlapMs = 2 * 60 * 1_000;
+// The national status download keeps its three-minute deadline. When due, the optional location
+// catalogue can use the fourth minute of the same 300-second task, leaving time for publication.
+const catalogueDeadlineMs = 240_000;
 
 interface FeedOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly now?: () => Date;
-  readonly cursor?: { readonly fullFetchedAt: string; readonly lastFetchedAt: string };
+  readonly cursor?: { readonly fullFetchedAt: string; readonly lastFetchedAt: string; readonly siteInventoryObservedAt?: string };
 }
 
 export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed> {
@@ -28,7 +32,8 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
     if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
     const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${directPublications[provider].publication}/file/noauth`;
     const payload = await readJSON(url, fetcher, AbortSignal.timeout(10_000), 24 * MiB);
-    return readGermanDatex(provider, payload, now().toISOString());
+    const feed = readGermanDatex(provider, payload, now().toISOString());
+    return { ...feed, sha256: digest([feed.sha256, "no-site-inventory"]), siteInventories: [] };
   }
 }
 
@@ -36,6 +41,7 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   cursor: FeedOptions["cursor"]): Promise<GermanLiveFeed> {
   const started = now();
   const signal = AbortSignal.timeout(relayDownloadTimeoutMs);
+  const catalogueSignal = AbortSignal.timeout(catalogueDeadlineMs);
   const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB);
   const source = relaySourceMetadata(catalogue, provider);
   if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new Error("Operator relay is unavailable.");
@@ -43,7 +49,8 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   const staticTime = sourceInstant(source.static_data_updated_at, now().toISOString());
   const sourceTime = sourceInstant(source.realtime_data_updated_at, now().toISOString());
   const fullAt = Date.parse(cursor?.fullFetchedAt ?? ""), previous = Date.parse(cursor?.lastFetchedAt ?? "");
-  const incremental = provider !== "ionity_ecomovement" && Date.parse(staticTime) <= fullAt && fullAt <= previous && previous <= +started &&
+  const sameInventory = !cursor?.siteInventoryObservedAt || Date.parse(cursor.siteInventoryObservedAt) === Date.parse(staticTime);
+  const incremental = provider !== "ionity_ecomovement" && sameInventory && Date.parse(staticTime) <= fullAt && fullAt <= previous && previous <= +started &&
     +started - fullAt < fullReconciliationIntervalMs;
   const locations = provider === "ionity_ecomovement";
   const url = new URL(`${relayBase}/ocpi/3.0/${locations ? "locations" : "evses"}`);
@@ -82,12 +89,15 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
       }
     }
   };
+  let siteCatalogue = locations ? new GermanSiteCatalogue(provider, staticTime) : undefined;
   const addLocation = (raw: unknown) => {
     const location = record(raw);
     if (location.source !== providers[provider].relay || record(location.operator).name !== "IONITY") throw new Error("Unexpected IONITY source.");
     if (typeof location.country !== "string" || typeof location.publish !== "boolean") throw new Error("Invalid IONITY location.");
     if (location.country !== "DEU" || !location.publish) return;
     for (const station of list(location.charging_pool)) for (const point of list(record(station).evses)) addPoint(point);
+    try { siteCatalogue?.add(location, now().toISOString()); }
+    catch { siteCatalogue = undefined; }
   };
   const pageSize = locations ? 100 : 1_000;
   const total = await readRelayPages(url, pageSize, fetcher, signal, countBytes, locations ? addLocation : addPoint);
@@ -129,6 +139,11 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   const evidence = observations.filter(row => row.sourceReference.verifiedSiteInventory).map(row => [row.providerEVSEKey,
     row.sourceReference.verifiedSiteInventory, row.sourceReference.siteInventoryEvidence?.contentHash]);
   const withdrawnSiteInventoryIds = [...withdrawals].sort();
-  return { ...feed, sha256: digest([feed.sha256, evidence, withdrawnSiteInventoryIds]), observations,
+  const siteInventories = incremental
+    ? (+now() - Date.parse(staticTime) > maximumStaticImportAgeMs ? [] : undefined)
+    : locations && !siteCatalogue ? [] : await readGermanSiteInventories(provider, staticTime, fetcher, now, catalogueSignal, siteCatalogue);
+  const inventoryEvidence = siteInventories?.map(site => [site.contentHash, site.observedAt]) ?? null;
+  return { ...feed, fetchedAt: now().toISOString(), sha256: digest([feed.sha256, evidence, withdrawnSiteInventoryIds, inventoryEvidence]), observations,
+    ...(siteInventories === undefined ? {} : { siteInventories }),
     relayCursorAt: started.toISOString(), withdrawnSiteInventoryIds };
 }

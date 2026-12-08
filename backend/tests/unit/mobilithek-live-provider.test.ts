@@ -127,6 +127,7 @@ void test("a proven baseline requests deltas with overlap, preserves removal tim
         return Promise.resolve(json({ items: [row], total_count: 1 }));
       } });
     assert.equal(feed.kind, kind); assert.equal(feed.relayCursorAt, time(0));
+    assert.deepEqual(feed.siteInventories, kind === "delta" ? undefined : []);
     assert.deepEqual(feed.observations.map(r => [r.state, r.observedAt, r.sourceReference.removed]), [["unknown", time(-26), true]]);
   }
 });
@@ -254,6 +255,7 @@ void test("unhealthy relay or incomplete pages fall back to the same operator wi
     } });
     assert.equal(requests.length, reason === "partial" ? 3 : 2);
     assert.equal(feed.kind, "delta");
+    assert.deepEqual(feed.siteInventories, []);
     assert.deepEqual(feed.observations.map(row => row.providerEVSEKey), ["DEABCE9"]);
   }
   await assert.rejects(downloadGermanLiveFeed("tesla_de", { now: () => now,

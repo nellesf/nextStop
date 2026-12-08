@@ -40,7 +40,9 @@ a change of the active register projection. For IONITY it reads the full
 operator-filtered location list on each refresh. A full reconciliation can withdraw EVSEs
 which disappeared. The worker fetches bulk pages sequentially and retries the same
 page after HTTP 429 with a delay of at least 10 seconds, then 20 seconds. A longer
-`Retry-After` takes precedence. The relay download has a three-minute deadline.
+`Retry-After` takes precedence. Status acquisition has a three-minute deadline.
+During a full reconciliation the optional location catalogue has up to four minutes
+from the start of the refresh, leaving time for database publication.
 See the [MobiData BW bulk access rules](https://mobidata-bw.de/pages/breaking-changes).
 Chargecloud and Tesla also support direct anonymous DATEX
 publications. Preserve the last accepted state on a download or validation
@@ -53,8 +55,19 @@ explicit observation against the complete upstream site inventory. Check the
 entire eligible register group and current site evidence before interpreting an
 aggregate count. The initial four inventories are listed in [ADR 0022](../adr/0022-german-live-and-park-availability.md).
 
-Apply migrations through 0023 and the matching worker/backup grants before rolling
-out the new worker. The active German snapshot records its register projection,
+For automatic power-group matching, verify the local catalogue for the operator
+and postcode, the current static import time, and the complete distribution of
+connectors and power ratings on both sides. A full relay read publishes or
+withdraws catalogue locations in the same transaction as the German status
+snapshot. A delta can reuse that baseline. A failed or incomplete catalogue
+read on a successful full status refresh clears its generic evidence. An
+unsupported or ambiguous site can still use exact EVSE matches. For the
+Ingolstadt device check, examine the four EnBW EVSEs at Eriagstraße 13 and
+compare only its two 300 kW EVSEs to the operator row.
+
+Apply migrations through 0024 and the matching role grants before rolling out the
+candidate API and worker. The worker writes `nextstop.german_site_inventories`;
+the candidate API and filtered backup role read this table. The active German snapshot records its register projection,
 last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in
 `nextstop.additional_live_refresh_control`. Chargecloud and Tesla share
 `nextstop.german_live_refresh_control`.

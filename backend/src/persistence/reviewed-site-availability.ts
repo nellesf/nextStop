@@ -60,7 +60,7 @@ site_definitions AS (
     SELECT count(*) FROM register_memberships m WHERE m.id = s.candidate_id AND m.operator_name = s.operator)
 ), complete_sites AS (
   SELECT s.* FROM matching_sites s JOIN complete_operators USING (candidate_id, operator)
-), memberships AS (
+), reviewed_memberships AS (
   SELECT m.id, m.charging_point_id, m.operator_name, m.provider_evse_key, m.live_provider_ids,
     m.evse_key, NULL::text AS site_id
   FROM register_memberships m

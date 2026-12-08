@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import type { GermanSiteInventory } from "../domain/live-provider.js";
 import { exactGermanPointSQL, germanPointProvidersSQL } from "./point-live-providers.js";
 import { reviewedGermanSites } from "../providers/mobilithek/reviewed-sites.js";
 
@@ -6,7 +7,7 @@ export const reviewedGermanKeys = reviewedGermanSites.flatMap(site => site.evseK
 
 // The input CTE supplies a batch of normalized rows. Resolve the entire key set before looking up
 // locations; a correlated lookup can build a bitmap of the whole projection for each individual EVSE.
-export function eligibleGermanInputsSQL(projection: string, reviewed: string): string {
+export function eligibleGermanInputsSQL(projection: string, reviewed: string, usePublishedInventory = true): string {
   return `matches AS MATERIALIZED (
     SELECT p.location_id, p.provider_id, p.identity_decision, p.native_identity, p.provider_evse_key, p.canonical_evse_identity,
       count(*) OVER (PARTITION BY p.canonical_evse_identity) AS copies
@@ -20,7 +21,9 @@ export function eligibleGermanInputsSQL(projection: string, reviewed: string): s
     SELECT i.* FROM input i
     LEFT JOIN matches point ON point.canonical_evse_identity = i.provider_evse_key AND point.copies = 1
     LEFT JOIN active_locations l ON l.location_id = point.location_id
-    WHERE i.provider_evse_key = ANY(${reviewed}::text[]) OR (l.location_id IS NOT NULL AND ${exactGermanPointSQL}
+    WHERE i.provider_evse_key = ANY(${reviewed}::text[]) ${usePublishedInventory ? `OR EXISTS (
+      SELECT FROM nextstop.german_site_inventories s WHERE s.provider_id = i.provider_id
+        AND s.points @> jsonb_build_array(jsonb_build_object('evseKey', i.provider_evse_key)))` : ""} OR (l.location_id IS NOT NULL AND ${exactGermanPointSQL}
       AND i.provider_id = ANY(${germanPointProvidersSQL}))
   )`;
 }
@@ -30,6 +33,7 @@ export interface GermanPublication {
   readonly projectionId: string | null;
   readonly relayCursorAt?: string;
   readonly withdrawnSiteInventoryIds?: readonly string[];
+  readonly siteInventories?: readonly GermanSiteInventory[];
 }
 
 export interface GermanActiveSnapshot {
@@ -40,6 +44,7 @@ export interface GermanActiveSnapshot {
   projectionId: string | null;
   fullAt: Date | null;
   cursorAt: Date | null;
+  catalogAt: Date | null;
 }
 
 export async function activeGermanState(client: PoolClient, provider: string, publication: GermanPublication) {
@@ -47,7 +52,7 @@ export async function activeGermanState(client: PoolClient, provider: string, pu
   const current = await client.query<{ id: string }>("SELECT id FROM nextstop.projection_versions WHERE status = 'active' FOR SHARE");
   if ((current.rows[0]?.id ?? null) !== publication.projectionId) throw new Error("Availability projection changed during refresh.");
   const { rows } = await client.query<GermanActiveSnapshot>(`SELECT id, source_hash AS "sourceHash", observed_at AS "observedAt",
-    fetched_at AS "fetchedAt", german_projection_id AS "projectionId", german_relay_full_at AS "fullAt",
+    fetched_at AS "fetchedAt", german_projection_id AS "projectionId", german_relay_full_at AS "fullAt", german_site_catalog_at AS "catalogAt",
     german_relay_cursor_at AS "cursorAt" FROM nextstop.availability_snapshots
     WHERE provider_id = $1 AND status = 'active' FOR UPDATE`, [provider]);
   return rows[0];
@@ -73,8 +78,8 @@ export async function confirmGermanState(client: PoolClient, active: GermanActiv
   hash: string, observedAt: Date, fetchedAt: Date): Promise<void> {
   const [fullAt, cursorAt] = cursorValues(publication, fetchedAt, active);
   await client.query(`UPDATE nextstop.availability_snapshots SET fetched_at = greatest(fetched_at,$2), observed_at = $3,
-    source_hash = $4, german_relay_full_at = $5, german_relay_cursor_at = $6 WHERE id = $1 AND status = 'active'`,
-  [active.id, fetchedAt, observedAt, hash, fullAt, cursorAt]);
+    source_hash = $4, german_relay_full_at = $5, german_relay_cursor_at = $6, german_site_catalog_at = $7 WHERE id = $1 AND status = 'active'`,
+  [active.id, fetchedAt, observedAt, hash, fullAt, cursorAt, publication.siteInventories === undefined ? active.catalogAt : fetchedAt]);
 }
 
 /** A building version receives only validated eligible EVSEs. A newer event beats a delayed report even after days. */

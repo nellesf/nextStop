@@ -107,6 +107,7 @@ GRANT SELECT ON TABLE
   nextstop.charging_park_projection,
   nextstop.availability_snapshots,
   nextstop.availability_observations,
+  nextstop.german_site_inventories,
   nextstop.food_poi_projection_versions,
   nextstop.food_poi_projection,
   nextstop.charging_park_food_poi_matches,
@@ -138,6 +139,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   nextstop.charging_park_projection,
   nextstop.availability_snapshots,
   nextstop.availability_observations,
+  nextstop.german_site_inventories,
   nextstop.food_poi_projection_versions,
   nextstop.food_poi_projection,
   nextstop.food_poi_quarantine,
@@ -211,6 +213,10 @@ BEGIN
 
   IF NOT has_table_privilege(
     'nextstop_api', 'nextstop.projection_versions', 'SELECT'
+  ) OR NOT has_table_privilege(
+    'nextstop_api', 'nextstop.german_site_inventories', 'SELECT'
+  ) OR has_table_privilege(
+    'nextstop_api', 'nextstop.german_site_inventories', 'INSERT,UPDATE,DELETE,TRUNCATE'
   ) OR has_table_privilege(
     'nextstop_api', 'nextstop.provider_records', 'SELECT'
   ) OR has_table_privilege(
@@ -235,6 +241,9 @@ BEGIN
 
   IF NOT has_table_privilege(
     'nextstop_worker', 'nextstop.provider_records', 'SELECT,INSERT,UPDATE,DELETE'
+  ) OR EXISTS (
+    SELECT FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS required(privilege)
+    WHERE NOT has_table_privilege('nextstop_worker','nextstop.german_site_inventories',required.privilege)
   ) OR has_table_privilege(
     'nextstop_worker', 'nextstop.schema_migrations', 'SELECT'
   ) OR has_schema_privilege('nextstop_worker', 'nextstop', 'CREATE')

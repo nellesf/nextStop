@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import type { LiveProviderId } from "../domain/live-provider.js";
 import { pointLiveProvidersSQL } from "./point-live-providers.js";
 import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-site-availability.js";
+import { siteInventoryMembershipsSQL } from "./site-inventory-availability.js";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext,
   type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection } from "../application/candidate-availability.js";
 
@@ -74,7 +75,7 @@ WITH requested AS (
     ON point.projection_id = $1 AND point.location_id = locations.location_id AND point.maximum_power_kw >= $3
   JOIN nextstop.normalized_charging_locations location
     ON location.projection_id = point.projection_id AND location.location_id = point.location_id
-), ${reviewedSiteMembershipsSQL}, evses AS (
+), ${reviewedSiteMembershipsSQL}, ${siteInventoryMembershipsSQL}, evses AS (
   SELECT membership.id, membership.evse_key,
     (array_agg(membership.operator_name ORDER BY membership.charging_point_id, membership.operator_name))[1] AS operator_name,
     CASE WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
@@ -101,12 +102,14 @@ WITH requested AS (
       AND (reading.observed_at > $5 OR (NOT $9 AND reading.observed_at = $5)
         OR ($9 AND source.provider_id <> 'ich_tanke_strom'))
     LIMIT 1
-  ) observation ON (membership.site_id IS NULL OR (
-      observation.source_reference ->> 'verifiedSiteInventory' = membership.site_id
+  ) observation ON ((membership.site_id IS NULL AND NOT membership.catalog_match) OR (
+      (membership.catalog_match OR observation.source_reference ->> 'verifiedSiteInventory' = membership.site_id)
       AND NOT EXISTS (
         SELECT FROM nextstop.availability_snapshots other_snapshot
         JOIN nextstop.availability_observations other ON other.snapshot_id = other_snapshot.id
-        WHERE other_snapshot.provider_id = 'chargecloud' AND other_snapshot.status = 'active'
+        WHERE other_snapshot.provider_id <> source.provider_id AND other_snapshot.status = 'active'
+          AND (other_snapshot.provider_id = 'chargecloud' OR
+            (membership.catalog_match AND other_snapshot.provider_id <> 'ich_tanke_strom'))
           AND other_snapshot.observed_at <= $7 AND ($9 OR other_snapshot.observed_at >= $5)
           AND other.provider_id = other_snapshot.provider_id AND other.provider_evse_key = membership.provider_evse_key
           AND other.observed_at <= $7 AND ($9 OR other.observed_at >= $5)
@@ -121,6 +124,7 @@ SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS 
   count(*) FILTER (WHERE state IN ('occupied','reserved','out_of_service'))::int AS "knownUnavailable",
   min(observed_at) FILTER (WHERE state <> 'unknown') AS "observedAt",
   min(swiss_observed_at) FILTER (WHERE state <> 'unknown') AS "swissObservedAt",
-  ARRAY(SELECT DISTINCT unnest(evse.refresh_providers) FROM selected_evses evse
-    WHERE evse.id = selected.id ORDER BY 1) AS "refreshProviders"
+  ARRAY(SELECT unnest(evse.refresh_providers) FROM selected_evses evse WHERE evse.id = selected.id
+    UNION SELECT provider FROM catalog_refresh WHERE EXISTS (
+      SELECT FROM unresolved_locations location WHERE location.id=selected.id) ORDER BY 1) AS "refreshProviders"
 FROM selected_evses selected GROUP BY selected.id`;

@@ -60,6 +60,17 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
       XCTAssertEqual(result.eligibleOperatorNames, ["Numbat GmbH", "EnBW mobility+ AG und Co.KG"])
       let reading = try XCTUnwrap(outcome.initialAvailability.first { $0.key.id == parkID }?.value)
       XCTAssertEqual(reading.value.totalCount, 6)
+      let context = try XCTUnwrap(outcome.availabilityContext)
+      let selection = ChargingAvailabilitySelection(id: parkID,
+        operatorNames: ["EnBW mobility+ AG und Co.KG"], expectedChargingPoints: 2)
+      let batch = try await service.fetchAvailability(context: context, candidates: [selection])
+      let enbw = try XCTUnwrap(batch.candidates[parkID])
+      XCTAssertEqual(enbw.totalCount, 2)
+      XCTAssertEqual(enbw.unknownCount, 0, "Both 300 kW EVSEs have a reported operator status.")
+      let evidence = XCTAttachment(string: "\(enbw.knownAvailableCount) available of \(enbw.totalCount), \(enbw.unknownCount) unknown at \(batch.generatedAt)")
+      evidence.name = "Ingolstadt EnBW 300 kW"
+      evidence.lifetime = .keepAlways
+      add(evidence)
     }
 
     func testPhysicalStagingOperatorAvailabilityAtReichertshofen() async throws {

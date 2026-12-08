@@ -1,0 +1,147 @@
+import type { GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
+import { digest, germanEVSEKey, record, sourceInstant } from "./observations.js";
+import { readJSON } from "./read-json.js";
+import { readRelayPages } from "./relay-pages.js";
+import { providers, relayBase, relaySourceMetadata } from "./sources.js";
+
+// A full catalogue is read only alongside a full national reconciliation. Existing status-only
+// lookups still work if the optional static catalogue exceeds the worker's request or byte budget.
+const maximumCatalogueBytes = 64 * 1024 * 1024;
+export const maximumStaticImportAgeMs = 48 * 60 * 60 * 1000;
+
+type Point = GermanSiteInventory["points"][number];
+
+function text(value: unknown, maximum: number): string | undefined {
+  if (typeof value !== "string" || value.length > maximum || /\p{Cc}/u.test(value)) return undefined;
+  return value.trim() || undefined;
+}
+
+// Optional nested OCPI fields may be absent, for example connectors on a planned EVSE.
+// Such a row invalidates its complete site; keep scanning the other rows for duplicate IDs.
+function fields(value: unknown): Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? record(value) : {};
+}
+
+function members(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function readPlug(raw: unknown): Pick<Point, "powerKW" | "connector"> | undefined {
+  const plug = fields(raw);
+  const watts = plug.max_electric_power;
+  // The register projection stores integer kW. Rounding two different ratings could establish a false match.
+  if (typeof watts !== "number" || !Number.isSafeInteger(watts) || watts <= 0 || watts % 1000 !== 0 || watts > 10_000_000) return undefined;
+  const powerKW = watts / 1000;
+  if (plug.power_type === "DC" && plug.format === "CABLE") {
+    if (plug.standard === "IEC_62196_T2_COMBO") return { powerKW, connector: "DC Fahrzeugkupplung Typ Combo 2 (CCS)" };
+    if (plug.standard === "CHADEMO") return { powerKW, connector: "DC CHAdeMO" };
+  }
+  if (plug.power_type === "AC_1_PHASE" || plug.power_type === "AC_2_PHASE" || plug.power_type === "AC_3_PHASE") {
+    if (plug.standard === "IEC_62196_T2" && plug.format === "SOCKET") return { powerKW, connector: "AC Typ 2 Steckdose" };
+    if (plug.standard === "IEC_62196_T2" && plug.format === "CABLE") return { powerKW, connector: "AC Typ 2 Fahrzeugkupplung" };
+    if (plug.standard === "DOMESTIC_F" && plug.format === "SOCKET") return { powerKW, connector: "AC Schuko" };
+  }
+  return undefined;
+}
+
+/** Assemble complete sites. Conflicting keys also disqualify an otherwise valid location
+ * when its conflicting counterpart has an unsupported connector or a malformed inventory. */
+export class GermanSiteCatalogue {
+  private readonly inventories: GermanSiteInventory[] = [];
+  private readonly ownerByIdentity = new Map<string, string>();
+  private readonly ambiguous = new Set<string>();
+
+  constructor(private readonly provider: GermanLiveProviderId, private readonly staticTime: string) {}
+
+  private claim(identity: string, locationId: string): void {
+    const owner = this.ownerByIdentity.get(identity);
+    if (owner !== undefined) {
+      this.ambiguous.add(owner);
+      this.ambiguous.add(locationId);
+    } else {
+      this.ownerByIdentity.set(identity, locationId);
+    }
+  }
+
+  add(raw: unknown, fetchedAt: string): void {
+    const site = record(raw);
+    if (site.source !== providers[this.provider].relay || typeof site.publish !== "boolean" || typeof site.country !== "string") {
+      throw new Error("Unexpected operator inventory source or scope.");
+    }
+    if (!site.publish || site.country !== "DEU") return;
+    if (typeof site.id !== "string" || !/^[1-9]\d{0,18}$/u.test(site.id)) throw new Error("Invalid relay location identifier.");
+    const locationId = site.id;
+    const nativeSiteId = text(site.original_id, 200);
+    const operatorName = text(fields(site.operator).name, 200);
+    const address = text(site.address, 300);
+    const postalCode = text(site.postal_code, 5);
+    const city = text(site.city, 200);
+    const coordinates = fields(site.coordinates);
+    const latitude = coordinates.latitude, longitude = coordinates.longitude;
+    if (nativeSiteId) this.claim("site:" + nativeSiteId, locationId);
+    if (operatorName && postalCode && address) {
+      const signature = [operatorName, postalCode, address].map(part =>
+        part.toLowerCase().replaceAll("ß", "ss").replaceAll(/[^\p{L}\p{N}]+/gu, ""));
+      this.claim("address:" + JSON.stringify(signature), locationId);
+    }
+    const points: Point[] = [];
+    let complete = true;
+    for (const rawStation of members(site.charging_pool)) {
+      const evses = members(fields(rawStation).evses);
+      if (evses.length === 0) complete = false;
+      for (const rawPoint of evses) {
+        const point = fields(rawPoint);
+        const evseKey = germanEVSEKey(point.evse_id);
+        if (evseKey) this.claim("evse:" + evseKey, locationId);
+        const connectors = members(point.connectors);
+        const plug = connectors.length === 1 ? readPlug(connectors[0]) : undefined;
+        if (evseKey?.startsWith(providers[this.provider].prefix) && point.presence === "PRESENT" &&
+          point.status !== "REMOVED" && point.status !== "PLANNED" && plug) {
+          points.push({ evseKey, ...plug });
+        } else {
+          complete = false;
+        }
+      }
+    }
+    if (!complete || points.length === 0 || points.length > 256 || !nativeSiteId || !operatorName || !address ||
+      !postalCode || !/^\d{5}$/u.test(postalCode) || !city || typeof latitude !== "number" || !Number.isFinite(latitude) ||
+      Math.abs(latitude) > 90 || typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180) return;
+    points.sort((a, b) => a.evseKey.localeCompare(b.evseKey));
+    const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address, latitude, longitude, points };
+    this.inventories.push({ ...identity, observedAt: this.staticTime, fetchedAt,
+      sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId, contentHash: digest(identity) });
+  }
+
+  result(): readonly GermanSiteInventory[] {
+    return this.inventories.filter(site => !this.ambiguous.has(site.locationId)).sort((a, b) => a.locationId.localeCompare(b.locationId));
+  }
+}
+
+export async function readGermanSiteInventories(provider: GermanLiveProviderId, staticTime: string, fetcher: typeof fetch,
+  now: () => Date, signal: AbortSignal, existing?: GermanSiteCatalogue): Promise<readonly GermanSiteInventory[]> {
+  if (now().getTime() - Date.parse(staticTime) > maximumStaticImportAgeMs) return [];
+  try {
+    const catalogue = existing ?? new GermanSiteCatalogue(provider, staticTime);
+    if (!existing) {
+      const url = new URL(relayBase + "/ocpi/3.0/locations");
+      url.searchParams.set("source_uid", providers[provider].relay);
+      url.searchParams.set("country", "DEU");
+      if (provider === "ionity_ecomovement") url.searchParams.set("operator_name", "IONITY");
+      let bytes = 0;
+      // Fewer source pages fit chargecloud's nationwide catalogue within the worker deadline.
+      // Tesla locations have many EVSEs per site, so use smaller pages for that catalogue.
+      const pageSize = provider === "chargecloud" ? 1000 : provider === "tesla_de" ? 50 : 250;
+      await readRelayPages(url, pageSize, fetcher, signal, size => {
+        bytes += size;
+        if (bytes > maximumCatalogueBytes) throw new Error("Operator inventory exceeds the total byte budget.");
+      }, site => catalogue.add(site, now().toISOString()), provider === "chargecloud" ? 8 * 1024 * 1024 : undefined);
+    }
+    const source = relaySourceMetadata(await readJSON(relayBase + "/v1/sources", fetcher, signal, 1024 * 1024), provider);
+    if (source.static_status !== "ACTIVE" || source.static_error_count !== 0 ||
+      sourceInstant(source.static_data_updated_at, now().toISOString()) !== staticTime) return [];
+    return catalogue.result();
+  } catch {
+    // An incomplete or shifted list must withdraw all previous catalogue evidence for this provider.
+    return [];
+  }
+}

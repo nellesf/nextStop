@@ -33,7 +33,7 @@ class TransferTests(unittest.TestCase):
         self.assertIn("--exclude-table=nextstop.user_error_reports", backup["dumpArgv"])
 
     def test_inventory_is_exact_and_durable_backup_rejects_reports(self):
-        for migrations in (17, 18, 19, 20, 21, 22, 23):
+        for migrations in transfer.SUPPORTED_MIGRATIONS:
             transfer.validate_listing(listing(migrations=migrations), "handoff", migrations)
             transfer.validate_listing(listing("backup", migrations), "backup", migrations)
         for text, purpose in [(listing(), "backup"), (listing()+"\n99; 0 99 TABLE DATA nextstop future_private_table nextstop_app", "handoff"),
@@ -47,10 +47,16 @@ class TransferTests(unittest.TestCase):
         self.assertIn("; 2; 0 0 SCHEMA", filtered)
 
     def test_schema_versions_preserve_the_exact_data_inventory(self):
-        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28)), ("backup", (24, 25, 25, 25, 26, 27, 27))):
-            for migrations, count in zip((17, 18, 19, 20, 21, 22, 23), counts):
+        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28, 29)),
+                                ("backup", (24, 25, 25, 25, 26, 27, 27, 28))):
+            self.assertEqual(len(counts), len(transfer.SUPPORTED_MIGRATIONS))
+            for migrations, count in zip(transfer.SUPPORTED_MIGRATIONS, counts):
                 with self.subTest(purpose=purpose, migrations=migrations):
                     self.assertEqual(len(transfer.expected_tables(purpose, migrations)), count)
+            self.assertEqual(transfer.expected_tables(purpose, 24) - transfer.expected_tables(purpose, 23),
+                             {"german_site_inventories"})
+            with self.assertRaises(ValueError):
+                transfer.validate_listing(listing(purpose, 23), purpose, 24)
             self.assertEqual(transfer.expected_tables(purpose, 22) - transfer.expected_tables(purpose, 21),
                              {"additional_live_refresh_control"})
             self.assertEqual(transfer.expected_tables(purpose, 21) - transfer.expected_tables(purpose, 20),
@@ -62,22 +68,22 @@ class TransferTests(unittest.TestCase):
                               (listing("handoff", 17), "handoff")):
             with self.assertRaises(ValueError):
                 transfer.validate_listing(text, purpose, 19)
-        for migrations in (16, 24):
+        for migrations in (16, 25):
             with self.assertRaises(ValueError):
                 transfer.expected_tables("handoff", migrations)
 
-    def test_schema_23_cli_plan_is_local_and_rejects_unreviewed_schema(self):
+    def test_schema_24_cli_plan_is_local_and_rejects_unreviewed_schema(self):
         with tempfile.TemporaryDirectory() as value:
             directory = Path(value)
             args = [sys.executable, "-B", str(HERE / "database-transfer.py"), "plan", "--directory", str(directory),
-                    "--purpose", "handoff", "--source-migrations", "23",
+                    "--purpose", "handoff", "--source-migrations", "24",
                     "--connection-name", "nextstop-tech-testing:europe-west1:stage-db"]
             result = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout), {"prepared": "plan", "cloudOrDatabaseActions": 0})
             plan = json.loads((directory / "plan.json").read_text())
-            self.assertEqual(plan["sourceMigrations"], 23)
-            args[args.index("--source-migrations") + 1] = "24"
+            self.assertEqual(plan["sourceMigrations"], 24)
+            args[args.index("--source-migrations") + 1] = "25"
             rejected = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(rejected.returncode, 2)
             self.assertEqual(json.loads((directory / "plan.json").read_text()), plan)

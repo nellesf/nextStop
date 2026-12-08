@@ -91,8 +91,8 @@ the deployment files include that source. The Cloud Run migration job executes
 `node dist/src/jobs/cloud-migrate.js`: additive migrations first, then these grants
 and verification as the restricted owner. It does not create or administer roles.
 
-After restore, apply pending reviewed migrations as `nextstop_app`, including
-`0018_monthly_import_budget.sql`, then run:
+After restore, apply the migrations in the candidate's reviewed manifest as
+`nextstop_app`. The German site inventory requires schema 24. Then run:
 
 ```sh
 psql -Xq -v ON_ERROR_STOP=1 --dbname=service=nextstop_staging_cloudsql \
@@ -119,7 +119,7 @@ Prepare a private directory and command plan; this executes no database commands
 ```sh
 python3 deploy/gcp-run/database-transfer.py plan \
   --directory /private/tmp/nextstop-staging-transfer \
-  --purpose backup --source-migrations 17 \
+  --purpose backup --source-migrations 24 \
   --connection-name nextstop-tech-testing:europe-west1:nextstop-staging
 ```
 
@@ -131,11 +131,13 @@ restoration, bounded lock waits, and no provider downloads. After dumping:
 ```sh
 python3 deploy/gcp-run/database-transfer.py prepare \
   --directory /private/tmp/nextstop-staging-transfer \
-  --purpose backup --source-migrations 17
+  --purpose backup --source-migrations 24
 ```
 
-`prepare` checks the exact TABLE DATA inventory for 17 or 18 migrations, hashes the
-archive, and writes private `restore.list` and receipt files. It cannot attest to
+`prepare` checks the exact TABLE DATA inventory for the supplied source migration
+count (17 through 24), hashes the archive, and writes private `restore.list`
+and receipt files. Schema 24 includes the public German site inventories in both
+backup and handoff archives. Use the actual source version for older archives. It cannot attest to
 endpoint identity or arbitrary archive SQL safety; use only the operator's trusted
 dump. Execute the reviewed restore argv with its filtered list.
 

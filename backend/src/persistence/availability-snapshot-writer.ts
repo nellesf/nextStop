@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { assertLiveRefreshLease, type LiveRefreshLease } from "./live-refresh-control.js";
+import { replaceGermanSiteInventories } from "./german-site-inventory-writer.js";
 import { germanLiveProviderIds, type GermanLiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 import { activeGermanState, confirmGermanState, cursorValues, eligibleGermanInputsSQL, mergeGermanState, requireMonotonePublication,
   reviewedGermanKeys, withdrawGermanInventories, type GermanPublication } from "./german-availability-state.js";
@@ -23,16 +24,18 @@ export class AvailabilitySnapshotWriter {
   constructor(private readonly pool: Pool) {}
 
   async germanRefreshScope(providerId: GermanLiveProviderId): Promise<{
-    projectionId: string | null; cursor?: { fullFetchedAt: string; lastFetchedAt: string };
+    projectionId: string | null; cursor?: { fullFetchedAt: string; lastFetchedAt: string; siteInventoryObservedAt?: string };
   }> {
-    const result = await this.pool.query<{ id: string | null; full: Date | null; cursor: Date | null }>(
+    const result = await this.pool.query<{ id: string | null; full: Date | null; cursor: Date | null; inventory: Date | null }>(
       `WITH projection AS (SELECT (SELECT id FROM nextstop.projection_versions WHERE status = 'active') AS id)
-      SELECT projection.id, s.german_relay_full_at AS full, s.german_relay_cursor_at AS cursor
+      SELECT projection.id, s.german_relay_full_at AS full, s.german_relay_cursor_at AS cursor,
+        (SELECT observed_at FROM nextstop.german_site_inventories WHERE provider_id = s.provider_id LIMIT 1) AS inventory
       FROM projection LEFT JOIN nextstop.availability_snapshots s ON s.provider_id = $1 AND s.status = 'active'
-        AND s.german_projection_id IS NOT DISTINCT FROM projection.id`, [providerId]);
+        AND s.german_projection_id IS NOT DISTINCT FROM projection.id AND s.german_site_catalog_at IS NOT NULL`, [providerId]);
     const row = result.rows[0]!;
     return { projectionId: row.id, ...(row.full && row.cursor ?
-      { cursor: { fullFetchedAt: row.full.toISOString(), lastFetchedAt: row.cursor.toISOString() } } : {}) };
+      { cursor: { fullFetchedAt: row.full.toISOString(), lastFetchedAt: row.cursor.toISOString(),
+        ...(row.inventory ? { siteInventoryObservedAt: row.inventory.toISOString() } : {}) } } : {}) };
   }
 
   async confirmGermanSourceHash(providerId: GermanLiveProviderId, hash: string, sourceTime: string, fetchTime: string,
@@ -49,7 +52,10 @@ export class AvailabilitySnapshotWriter {
       requireMonotonePublication(active, observedAt, fetchedAt);
       const matched = active && active.sourceHash === hash && active.projectionId === publication.projectionId &&
         (!publication.relayCursorAt || active.fullAt !== null);
-      if (matched) await confirmGermanState(client, active, publication, hash, observedAt, fetchedAt);
+      if (matched) {
+        if (publication.siteInventories !== undefined) await replaceGermanSiteInventories(client, providerId, publication.siteInventories);
+        await confirmGermanState(client, active, publication, hash, observedAt, fetchedAt);
+      }
       await client.query("COMMIT");
       return matched ? active.id : undefined;
     } catch (error) {
@@ -90,6 +96,7 @@ export class AvailabilitySnapshotWriter {
     snapshotId: string,
     observations: readonly NormalizedAvailabilityObservation[],
     scope?: Pick<GermanPublication, "projectionId">,
+    catalogKeys?: ReadonlySet<string>,
   ): Promise<number> {
     if (observations.length === 0) {
       return 0;
@@ -99,7 +106,7 @@ export class AvailabilitySnapshotWriter {
          SELECT * FROM jsonb_to_recordset($2::jsonb) AS item(
            provider_id text, provider_evse_key text, native_identity text, availability_state text,
            observed_at timestamptz, source_reference jsonb))
-       ${scope ? ", " + eligibleGermanInputsSQL("$3", "$4") : ""}
+       ${scope ? ", " + eligibleGermanInputsSQL("$3", "$4", catalogKeys === undefined) : ""}
        INSERT INTO nextstop.availability_observations (
          snapshot_id, provider_id, provider_evse_key, native_identity, availability_state, observed_at, source_reference)
        SELECT $1, provider_id, provider_evse_key, native_identity, availability_state, observed_at, source_reference
@@ -116,7 +123,9 @@ export class AvailabilitySnapshotWriter {
             source_reference: observation.sourceReference,
           })),
         ),
-        ...(scope ? [scope.projectionId, reviewedGermanKeys] : []),
+        ...(scope ? [scope.projectionId, catalogKeys === undefined ? reviewedGermanKeys : [
+          ...reviewedGermanKeys, ...observations.map(row => row.providerEVSEKey).filter(key => catalogKeys.has(key)),
+        ]] : []),
       ],
     );
     return inserted.rowCount ?? 0;
@@ -161,13 +170,19 @@ export class AvailabilitySnapshotWriter {
         throw new Error("Availability snapshot row count does not match the import.");
       }
       let total = recordCount;
-      let fullAt: Date | null = null, cursorAt: Date | null = null;
+      let fullAt: Date | null = null, cursorAt: Date | null = null, catalogAt: Date | null = null;
       let reused: string | undefined;
       if (publication) {
         if (!germanLiveProviderIds.some(id => id === providerId)) throw new Error("German publication metadata on a foreign provider.");
         const active = await activeGermanState(client, providerId, publication);
         requireMonotonePublication(active, building.observedAt, building.fetchedAt);
         [fullAt, cursorAt] = cursorValues(publication, building.fetchedAt, active);
+        if (publication.siteInventories !== undefined) {
+          await replaceGermanSiteInventories(client, providerId, publication.siteInventories);
+          catalogAt = building.fetchedAt;
+        } else if (active?.projectionId === publication.projectionId) {
+          catalogAt = active.catalogAt;
+        }
         if (active) {
           const merge = await mergeGermanState(client, snapshotId, active, publication, building.observedAt, building.fetchedAt, building.sourceHash);
           if (merge.unchanged) {
@@ -196,9 +211,10 @@ export class AvailabilitySnapshotWriter {
          SET status = 'active',
              published_at = $2,
              record_count = $3,
-             quarantine_count = $4, german_projection_id = $5, german_relay_full_at = $6, german_relay_cursor_at = $7
+             quarantine_count = $4, german_projection_id = $5, german_relay_full_at = $6,
+             german_relay_cursor_at = $7, german_site_catalog_at = $8
          WHERE id = $1 AND status = 'building'`,
-        [snapshotId, publishedAt, total, quarantineCount, publication?.projectionId ?? null, fullAt, cursorAt],
+        [snapshotId, publishedAt, total, quarantineCount, publication?.projectionId ?? null, fullAt, cursorAt, catalogAt],
       );
       if (published.rowCount !== 1) {
         throw new Error("Availability snapshot could not be published.");

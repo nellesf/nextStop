@@ -3,7 +3,7 @@ import { list, record } from "./observations.js";
 import { readJSON } from "./read-json.js";
 
 const maximumPages = 40;
-const maximumPageBytes = 3 * 1_024 * 1_024;
+const defaultMaximumPageBytes = 3 * 1_024 * 1_024;
 export const relayDownloadTimeoutMs = 180_000;
 
 /** Reuse the same URL after a bulk limit. The enclosing download deadline also bounds these waits. */
@@ -25,7 +25,7 @@ export function withRelayBackoff(fetcher: typeof fetch,
 
 /** OCPI publishes next_offset and total_count. Only follow offsets under our own fixed source URL. */
 export async function readRelayPages(url: URL, pageSize: number, fetcher: typeof fetch, signal: AbortSignal,
-  countBytes: (size: number) => void, consume: (row: unknown) => void): Promise<number> {
+  countBytes: (size: number) => void, consume: (row: unknown) => void, maximumPageBytes = defaultMaximumPageBytes): Promise<number> {
   const load = async (offset: number) => {
     const request = new URL(url);
     request.searchParams.set("sorted_by", "id");

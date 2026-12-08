@@ -14,6 +14,26 @@ On 2026-12-07 the owner approved three additional public feeds and an aggregate 
 
 The initial reviewed inventories cover EWE Go and EnBW in Reichertshofen and IONITY at Köschinger Forst Ost and West. Each review pins one upstream operator location, its full EVSE identifier set, the corresponding register installation IDs, and each installation's connector, power and point count. Current upstream inventory and the entire selected register group must still agree. Only observations corroborated at that operator location count in the aggregate. Anonymous register slots retain their original identities. Mixed or incomplete selections, changed inventories and conflicting observations fall back to the available individual evidence. Counting takes place in the existing authenticated availability request and retains its park, campus and selected-operator boundaries.
 
+On 2026-12-08 the owner approved automatic matching of a complete operator
+location across the supported German feeds. An operator's name, address or pin
+alone cannot prove which power-qualified EVSEs reported a state. Compare the
+complete public operator inventory with the pinned register, including points
+below the requested power. Verify the operator, address, proximity, uniqueness,
+and the counts for every connector and power rating. Existing individual
+identities must agree. Once the full site matches, use the live keys for the
+qualifying groups in the count. Anonymous register slots keep their identities.
+Incomplete, competing or contradictory evidence leaves the affected points
+unknown. Apply the same rule to every operator for which the source supplies
+sufficient evidence. For example, two 150 kW and two 300 kW points in Ingolstadt
+allow exactly two live keys at a 300 kW minimum. A purely static location has no
+reported availability.
+
+The worker obtains the catalogue from bounded national OCPI downloads. It
+publishes each provider's site evidence atomically with its status snapshot.
+Search checks that evidence locally, using the existing signed availability
+context. Swiss per-EVSE matching and the park-wide minimum retain their existing
+semantics.
+
 ## Search and presentation
 
 The optional minimum defaults to off for new and existing profiles and remains independent of minimum power and total EVSE count. It applies to ride drafts on both iPhone and CarPlay. The signed static candidate search still accepts the same criteria from every supported app version. This amends [ADR 0013](0013-informational-availability.md) and the timing of the optional lookup in [ADR 0019](0019-demand-driven-staging-ingestion.md).

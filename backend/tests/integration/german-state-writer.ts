@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import type { NormalizedAvailabilityObservation } from "../../src/domain/live-provider.js";
+import type { GermanSiteInventory, NormalizedAvailabilityObservation } from "../../src/domain/live-provider.js";
+import { refreshLiveProvider } from "../../src/jobs/refresh-providers.js";
 import { AvailabilitySnapshotWriter } from "../../src/persistence/availability-snapshot-writer.js";
 import type { GermanPublication } from "../../src/persistence/german-availability-state.js";
 import { reviewedGermanSites } from "../../src/providers/mobilithek/reviewed-sites.js";
@@ -28,7 +29,8 @@ export async function verifyGermanStateWriter(pool: Pool): Promise<void> {
     const id = randomUUID(), sourceHash = hash(id);
     await writer.create({ id, providerId, sourceHash, observedAt: time(day), fetchedAt: time(day) });
     const filtered = await writer.write(id, rows, { projectionId });
-    const published = await writer.publish(id, filtered, 0, time(day), undefined, { ...publication, projectionId });
+    const published = await writer.publish(id, filtered, 0, time(day), undefined,
+      { ...(publication.kind === "snapshot" ? { siteInventories: [] } : {}), ...publication, projectionId });
     return { id: published, hash: sourceHash, filtered };
   };
   const observations = async (snapshot: string) => {
@@ -100,5 +102,46 @@ export async function verifyGermanStateWriter(pool: Pool): Promise<void> {
     assert.equal((await writer.germanRefreshScope(providerId)).cursor?.fullFetchedAt, time(12));
   } finally {
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId]);
+  }
+  await verifyCatalogPublication(pool);
+}
+
+async function verifyCatalogPublication(pool: Pool): Promise<void> {
+  const providerId = "enbw", nativeIdentity = "DE*EBW*E906628*1", key = "DEEBWE9066281";
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 8, minute)).toISOString();
+  const inventory: GermanSiteInventory = {
+    providerId, locationId: "309618", nativeSiteId: "800006972", operatorName: "ENBW", postalCode: "85053",
+    city: "Ingolstadt", address: "Eriagstraße 13", latitude: 48.74866, longitude: 11.47034,
+    points: [{ evseKey: key, powerKW: 300, connector: "DC Fahrzeugkupplung Typ Combo 2 (CCS)" }],
+    observedAt: at(0), fetchedAt: at(1), contentHash: "a".repeat(64), sourceUrl: "https://example.test/309618",
+  };
+  const snapshot = (minute: number, sites?: readonly GermanSiteInventory[]) =>
+    refreshLiveProvider(pool, providerId, {
+      now: () => new Date(at(minute)), inlineLiveRetention: false,
+      downloadGermanFeed: () => Promise.resolve({
+        kind: sites === undefined ? "delta" : "snapshot", sha256: createHash("sha256").update(String(minute)).digest("hex"),
+        observedAt: at(minute), fetchedAt: at(minute), relayCursorAt: at(minute), quarantineCount: 0,
+        ...(sites === undefined ? {} : { siteInventories: sites }),
+        observations: [{ providerEVSEKey: key, nativeIdentity, state: minute === 1 ? "available" : "occupied",
+          observedAt: at(minute), sourceReference: { providerId, sourceRecordId: nativeIdentity, qualityTier: "operator",
+            observedAt: at(minute), fetchedAt: at(minute), contentHash: "b".repeat(64) } }],
+      }),
+    });
+  const sites = () => pool.query("SELECT location_id FROM nextstop.german_site_inventories WHERE provider_id=$1", [providerId]);
+  try {
+    await snapshot(1, [inventory]);
+    assert.equal((await sites()).rowCount, 1);
+    const updated = await snapshot(2);
+    assert.equal((await pool.query<{availability_state: string}>("SELECT availability_state FROM nextstop.availability_observations WHERE snapshot_id=$1 AND provider_evse_key=$2",
+      [updated.snapshotId, key])).rows[0]?.availability_state, "occupied");
+    const scope = await new AvailabilitySnapshotWriter(pool).germanRefreshScope(providerId);
+    assert.equal(scope.cursor?.siteInventoryObservedAt, at(0));
+    await assert.rejects(snapshot(3, [{ ...inventory, providerId: "chargecloud" }]), /Foreign operator inventory/u);
+    assert.equal((await sites()).rowCount, 1);
+    await snapshot(4, []);
+    assert.equal((await sites()).rowCount, 0);
+  } finally {
+    await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId]);
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id=$1", [providerId]);
   }
 }

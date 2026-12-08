@@ -170,6 +170,7 @@ export async function refreshLiveProvider(
     throw new Error("German availability has an invalid or future timestamp.");
   }
   const publication = { kind: feed.kind, projectionId: scope.projectionId,
+    ...(feed.siteInventories !== undefined ? { siteInventories: feed.siteInventories } : {}),
     ...(feed.relayCursorAt ? { relayCursorAt: feed.relayCursorAt } : {}),
     ...(feed.withdrawnSiteInventoryIds ? { withdrawnSiteInventoryIds: feed.withdrawnSiteInventoryIds } : {}) };
   const active = await writer.confirmGermanSourceHash(providerId, feed.sha256, feed.observedAt, feed.fetchedAt,
@@ -195,11 +196,14 @@ async function publishLiveObservations(
   });
   try {
     let recordCount = 0;
+    const catalogKeys = germanPublication?.siteInventories === undefined ? undefined
+      : new Set(germanPublication.siteInventories.flatMap(site => site.points.map(point => point.evseKey)));
     for (let offset = 0; offset < observations.length; offset += writeBatchSize) {
       recordCount += await writer.write(
         snapshotId,
         observations.slice(offset, offset + writeBatchSize),
         germanPublication,
+        catalogKeys,
       );
     }
     const publishedId = await writer.publish(

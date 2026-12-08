@@ -2,6 +2,7 @@ import type { GermanLiveProviderId, NormalizedAvailabilityObservation } from "..
 import type { SourceReference } from "../../domain/normalized-charging.js";
 import { digest, instant, list, ocpiStatus, record } from "./observations.js";
 import { readJSON } from "./read-json.js";
+import { maximumStaticImportAgeMs } from "./site-inventories.js";
 import { providers, relayBase, relaySourceMetadata } from "./sources.js";
 
 interface SiteReview {
@@ -67,8 +68,6 @@ export const reviewedGermanSites = reviews.map(site => ({ ...site, evseKeys: sit
 export type ReviewedGermanSite = (typeof reviewedGermanSites)[number];
 
 const maximumSiteBytes = 256 * 1024;
-// The national static imports run daily. An overdue importer cannot attest that an inventory still exists.
-const maximumStaticImportAgeMs = 48 * 60 * 60 * 1_000;
 type Evidence = NonNullable<SourceReference["siteInventoryEvidence"]>;
 
 function siteReadings(site: ReviewedGermanSite, input: unknown) {

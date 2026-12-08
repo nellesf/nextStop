@@ -12,7 +12,7 @@ import stat
 import subprocess
 
 PROJECT = "nextstop-tech-testing"
-SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22, 23)
+SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22, 23, 24)
 BASE_TABLES = frozenset({
     "availability_observations", "availability_snapshots", "charging_campus_park_memberships",
     "charging_campus_power_projection", "charging_campus_projection", "charging_park_food_poi_matches",
@@ -42,6 +42,8 @@ def expected_tables(purpose, migrations):
         tables.add("german_live_refresh_control")
     if migrations >= 22:
         tables.add("additional_live_refresh_control")
+    if migrations >= 24:
+        tables.add("german_site_inventories")
     if purpose == "backup":
         tables.remove("user_error_reports")
     return tables
