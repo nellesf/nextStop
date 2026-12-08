@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { GermanLiveCursor, GermanLiveProviderId } from "../../domain/live-provider.js";
-import { readJSON } from "./read-json.js";
-import { readRelayPages, relayDownloadTimeoutMs, withRelayBackoff } from "./relay-pages.js";
+import { readJSON, type DownloadByteBudget } from "./read-json.js";
+import { InventoryDrift, readRelayPages, relayDownloadTimeoutMs, withRelayBackoff } from "./relay-pages.js";
 import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
 import { reviewedGermanSites, reviewedSiteReadings, verifyReportedSiteInventories } from "./reviewed-sites.js";
 import { GermanSiteCatalogue, maximumStaticImportAgeMs, readGermanSiteInventories } from "./site-inventories.js";
@@ -19,6 +20,8 @@ const catalogueDeadlineMs = 240_000;
 // The nationwide Eco-Movement baseline spans about 18 bulk pages. Its dedicated
 // task allows 540 s, reserving 90 s for publication before the lease expires.
 const ecoMovementCatalogueDeadlineMs = 450_000;
+const ecoMovementRestartDelayMs = 10_000;
+const locationsPath = new URL(relayBase + "/ocpi/3.0/locations").pathname;
 
 class IncompleteLocationSnapshot extends Error {}
 
@@ -40,6 +43,7 @@ interface FeedOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly now?: () => Date;
   readonly cursor?: GermanLiveCursor;
+  readonly waitForInventoryChange?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
 export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed> {
@@ -48,10 +52,20 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
   try {
     // The bulk relay can still return 429 after two attempts on the same national page.
     const relayFetcher = withRelayBackoff(fetcher, undefined, provider === "ionity_ecomovement" ? 3 : 2);
-    const deadline = AbortSignal.timeout(provider === "ionity_ecomovement" ? ecoMovementCatalogueDeadlineMs : catalogueDeadlineMs);
+    const ecoMovement = provider === "ionity_ecomovement";
+    const deadline = AbortSignal.timeout(ecoMovement ? ecoMovementCatalogueDeadlineMs : catalogueDeadlineMs);
+    const budget = ecoMovement ? { remainingBytes: 64 * MiB } : undefined;
     try {
-      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true);
+      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true, budget);
     } catch (error) {
+      if (ecoMovement && error instanceof InventoryDrift && error.collection === locationsPath) {
+        // Only a full Eco-Movement reconciliation paginates locations. No rows from
+        // the discarded generation enter the new snapshot, including its cursor.
+        const wait = options.waitForInventoryChange ?? ((ms, signal) => sleep(ms, undefined, { signal }));
+        await wait(ecoMovementRestartDelayMs, deadline);
+        deadline.throwIfAborted();
+        return await readRelay(provider, relayFetcher, now, undefined, deadline, true, budget);
+      }
       // A structurally incomplete location view cannot define withdrawals. Retry the ordinary
       // flat status feed with new accumulators and the remaining task budget.
       if (!(error instanceof IncompleteLocationSnapshot)) throw error;
@@ -67,10 +81,10 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
 }
 
 async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date,
-  cursor: FeedOptions["cursor"], catalogueSignal: AbortSignal, allowCombined: boolean): Promise<GermanLiveFeed> {
+  cursor: FeedOptions["cursor"], catalogueSignal: AbortSignal, allowCombined: boolean, budget?: DownloadByteBudget): Promise<GermanLiveFeed> {
   const started = now();
   const signal = AbortSignal.any([catalogueSignal, AbortSignal.timeout(relayDownloadTimeoutMs)]);
-  const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB);
+  const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB, undefined, budget);
   const source = relaySourceMetadata(catalogue, provider);
   if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new Error("Operator relay is unavailable.");
   if (source.static_status !== "ACTIVE" || source.static_error_count !== 0) throw new Error("Operator inventory is unavailable.");
@@ -169,7 +183,7 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
     }
   } else {
     total = await readRelayPages(url, pageSize, fetcher, ecoMovementSnapshot ? catalogueSignal : signal, countBytes, locations ? addLocation : addPoint,
-      ecoMovementSnapshot ? 8 * MiB : undefined);
+      ecoMovementSnapshot ? 8 * MiB : undefined, budget);
   }
   const withdrawals = new Set<string>();
   if (incremental) {
@@ -202,7 +216,7 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
     }
   }
   if (ecoMovement || combined || (!incremental && total > pageSize)) {
-    const after = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, locations ? catalogueSignal : signal, MiB), provider);
+    const after = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, locations ? catalogueSignal : signal, MiB, undefined, budget), provider);
     if (after.realtime_status !== "ACTIVE" || after.realtime_error_count !== 0 ||
       sourceInstant(after.realtime_data_updated_at, now().toISOString()) < sourceTime) throw new Error("Operator relay changed health or regressed during reconciliation.");
     if (after.static_status !== "ACTIVE" || after.static_error_count !== 0 || sourceInstant(after.static_data_updated_at, now().toISOString()) !== staticTime) {

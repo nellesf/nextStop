@@ -99,3 +99,99 @@ void test("an unsteady Eco-Movement inventory or duplicate nested relay UID neve
   await assert.rejects(read([first, site("2", "B", [point("11", "DE*DEF*E2")])]).feed, /Ambiguous nested/u);
   await assert.rejects(read([first, site("2", "B", [])]).feed, /Incomplete nested/u);
 });
+
+function locationPage(offset: number, total: number, sample?: ReturnType<typeof site>) {
+  const size = Math.max(0, Math.min(1000, total - offset));
+  const items = Array.from({ length: size }, (_, i) => ({ id: String(offset + i + 1), source: source.uid, country: "DEU", publish: false }));
+  if (sample && items.length) items[0] = sample;
+  return { items, total_count: total, next_offset: offset + size >= total ? null : offset + size };
+}
+
+void test("a changing Eco-Movement count restarts once with entirely new rows, evidence and source clocks", async () => {
+  for (const changesAgain of [false, true]) {
+    const calls: string[] = [];
+    const pauses: number[] = [];
+    const deadlines = new Set<AbortSignal | null | undefined>();
+    let second = false;
+    const secondTime = new Date(+clock + 10_000);
+    const snapshot = downloadGermanLiveFeed("ionity_ecomovement", {
+      now: () => second ? secondTime : clock,
+      waitForInventoryChange: (ms, signal) => {
+        signal.throwIfAborted(); deadlines.add(signal); pauses.push(ms); second = true; return Promise.resolve();
+      },
+      fetchImplementation: (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/sources")) {
+          calls.push("metadata");
+          return Promise.resolve(Response.json({ items: [second ? { ...source, static_data_updated_at: before(5),
+            realtime_data_updated_at: before(1) } : source] }));
+        }
+        deadlines.add(init?.signal);
+        assert.equal(url.searchParams.get("country"), "DEU");
+        assert.equal(url.searchParams.get("limit"), "1000");
+        const offset = Number(url.searchParams.get("offset"));
+        calls.push(String(offset));
+        const firstSite = second ? site("1", "New operator", [point("11", "AT*HTB*E2")]) : site("1", "Discarded", [point("11", "DE*IOY*E1")]);
+        const total = offset === 0 || (second && !changesAgain) ? 1001 : second ? 999 : 1002;
+        return Promise.resolve(Response.json(locationPage(offset, total, offset === 0 ? firstSite : undefined)));
+      },
+    });
+    if (changesAgain) {
+      await assert.rejects(snapshot, /changed during pagination/u);
+    } else {
+      const feed = await snapshot;
+      assert.equal(feed.kind, "snapshot");
+      assert.equal(feed.relayCursorAt, secondTime.toISOString());
+      assert.equal(feed.observedAt, before(1));
+      assert.deepEqual(feed.observations.map(row => [row.providerEVSEKey, row.sourceReference.relayEVSEUid]), [["ATHTBE2", "11"]]);
+      assert.deepEqual(feed.siteInventories?.map(row => [row.operatorName, row.observedAt]), [["New operator", before(5)]]);
+    }
+    assert.deepEqual(pauses, [10_000]);
+    assert.equal(deadlines.size, 1);
+    assert.deepEqual(calls, ["metadata", "0", "1000", "metadata", "0", "1000", ...(changesAgain ? [] : ["metadata"])]);
+  }
+});
+
+void test("the Eco-Movement generation restart does not retry transport errors, malformed pages or a changing flat delta", async () => {
+  const cursor = { fullFetchedAt: before(120), lastFetchedAt: before(60), siteInventoryObservedAt: source.static_data_updated_at,
+    ecoMovementEVSEKeys: new Map([["11", "DEABCE1"]]) };
+  for (const failure of ["http", "schema", "delta"] as const) {
+    const calls: string[] = [];
+    await assert.rejects(downloadGermanLiveFeed("ionity_ecomovement", {
+      now: () => clock, ...(failure === "delta" ? { cursor } : {}),
+      waitForInventoryChange: () => assert.fail("Only a changing full location count can trigger the wait"),
+      fetchImplementation: input => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        calls.push(url.pathname.split("/").at(-1)!);
+        if (url.pathname.endsWith("/sources")) return Promise.resolve(Response.json({ items: [source] }));
+        if (failure === "http") return Promise.resolve(new Response(null, { status: 503 }));
+        if (failure === "schema") return Promise.resolve(Response.json({ total_count: 2, items: [], next_offset: 1 }));
+        const offset = Number(url.searchParams.get("offset"));
+        const total = offset === 0 ? 1001 : 1002;
+        const page = locationPage(offset, total);
+        return Promise.resolve(Response.json({ ...page, items: page.items.map(({ id }) => point("ignored-" + id, "DE*ABC*E" + id)) }));
+      },
+    }), failure === "http" ? /HTTP response rejected/u : failure === "schema" ? /incomplete.*pagination/u : /changed during pagination/u);
+    assert.deepEqual(calls, failure === "delta" ? ["sources", "evses", "evses"] : ["sources", "locations"]);
+  }
+});
+
+void test("discarded pages consume the same 64 MiB allowance as the next full Eco-Movement generation", async () => {
+  let round = 1;
+  const offsets: number[] = [];
+  const padding = " ".repeat(7 * 1024 * 1024);
+  await assert.rejects(downloadGermanLiveFeed("ionity_ecomovement", {
+    now: () => clock, waitForInventoryChange: () => { round++; return Promise.resolve(); },
+    fetchImplementation: input => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname.endsWith("/sources")) return Promise.resolve(Response.json({ items: [source] }));
+      const offset = Number(url.searchParams.get("offset"));
+      offsets.push(offset);
+      const total = round === 1 && offset === 4000 ? 4001 : 5000;
+      const body = JSON.stringify(locationPage(offset, total)) + padding;
+      return Promise.resolve(new Response(body, { headers: { "content-type": "application/json" } }));
+    },
+  }), /total byte budget/u);
+  assert.equal(round, 2);
+  assert.deepEqual(offsets, [0, 1000, 2000, 3000, 4000, 0, 1000, 2000, 3000, 4000]);
+});

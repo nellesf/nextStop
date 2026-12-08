@@ -49,7 +49,11 @@ takes precedence. The worker ends the attempt when the requested delay exceeds
 three minutes or the task's download deadline expires. The flat status feed
 has a three-minute deadline.
 During full reconciliation the Eco-Movement location download has up to 450
-seconds within its 540-second task. Other location acquisitions have up to
+seconds within its 540-second task. If the German location count changes
+between pages, the worker discards the incomplete inventory and starts one
+new scan at the first page. Both scans share the download deadline and byte
+budget. When neither scan completes, the previously published inventory
+remains active. Other location acquisitions have up to
 four minutes. The remaining task time is available for database publication. Chargecloud
 supplies status and inventory in the same unfiltered location download. Before
 accepting that baseline, the worker verifies that the distinct nested relay EVSE
