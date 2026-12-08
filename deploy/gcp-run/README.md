@@ -249,7 +249,7 @@ verification.
 
 On 2026-12-07 the owner approved staging release `1b574bb3f0fc` for the physical iPhone test. Operator commit `01d19688345c0e7aaae95c5b5d6ee008416cdeac` recorded the forwarded-prefix test as skipped and verified the remaining release gates. The time-bound controller has been retired.
 
-On 2026-12-08 the owner approved the forwarded-prefix test as skipped for manual staging release `836e27b49552` of source `41dc186c152ac1ec2e730ede3391c11649ca09ac`. This single-release window expires at `2026-12-08T10:36:54Z` and requires every other gate to pass.
+On 2026-12-08 the owner approved staging release `836e27b49552` for the physical iPhone test. Operator commit `b8b01e2eef094343b5202e7ca774088e15a2f5e7` recorded the forwarded-prefix test as skipped and verified the other twelve gates. The stable gateway serves feature commit `41dc186c152ac1ec2e730ede3391c11649ca09ac` as of this rollout. The time-bound controller has been retired.
 
 ```bash
 python3 deploy/gcp-run/release.py promote --project nextstop-tech-testing \
