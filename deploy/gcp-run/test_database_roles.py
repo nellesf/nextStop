@@ -186,6 +186,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
 
     def test_register_quarantine_exposes_only_fixed_evidence_to_the_api(self):
         names = ("nextstop.register_quarantine_locations(uuid)", "nextstop.register_quarantine_key_conflict(uuid,text[])",
+                 "nextstop.register_shell_cabinet_conflict(uuid,text[])",
                  "nextstop.register_site_name_matches(uuid,uuid,uuid)")
         for signature in names:
             attributes = self.sql("nextstop_app", f"""SELECT prosecdef, provolatile, proconfig,
@@ -200,6 +201,12 @@ class RestrictedBootstrapTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("permission denied", result.stderr)
         projection = "'8390927f-ef11-416d-97b8-30ea5203f829'::uuid"
+        def shell_conflict(keys):
+            return self.sql("nextstop_api", f"SELECT nextstop.register_shell_cabinet_conflict({projection},{keys})").stdout.strip()
+        self.assertEqual(shell_conflict("ARRAY['49-02-3140-01']"), "f")
+        for invalid in ("NULL::text[]", "'{}'::text[]", "ARRAY[NULL::text]", "ARRAY['DETNMEGL49023140011']",
+                        "ARRAY['49-02-3140-01','unexpected']", "array_fill('49-02-3140-01'::text,ARRAY[129])"):
+            self.assertEqual(shell_conflict(invalid), "t")
         def conflict(keys):
             return self.sql("nextstop_api", f"SELECT nextstop.register_quarantine_key_conflict({projection},{keys})").stdout.strip()
         self.assertEqual(conflict("ARRAY['DECPIE12345671','DECPI12345671']"), "f")
@@ -236,6 +243,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
           import {verifyChargePointOutletIdentity} from './tests/integration/chargepoint-identity.ts';
           import {verifyGeographicSiteAvailability} from './tests/integration/geographic-site-availability.ts';
           import {verifyRegisterSiteNames} from './tests/integration/register-site-names.ts';
+          import {verifyShellCabinets} from './tests/integration/shell-cabinet-availability.ts';
           import {verifyPlenitudeCables} from './tests/integration/plenitude-cable-availability.ts';
           const owner=new Pool({user:'nextstop_app'}),api=new Pool({user:'nextstop_api'});
           try {
@@ -244,6 +252,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
             await verifyChargePointOutletIdentity(owner,api);
             await verifyGeographicSiteAvailability(owner,api);
             await verifyPlenitudeCables(owner,api);
+            await verifyShellCabinets(owner,api);
             await verifyRegisterSiteNames(owner,api);
           } finally { await Promise.all([owner.end(),api.end()]); }
         """

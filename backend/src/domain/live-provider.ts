@@ -22,6 +22,8 @@ export interface GermanInventoryConnector {
 export interface GermanSingleConnectorPoint {
   /** A cable row from the named German Plenitude owner and operator in its own relay namespace. */
   readonly plenitudeCable?: true;
+  /** Public cabinet ID and independent source hardware ID shared by its two CCS outlets. */
+  readonly shellCabinet?: { readonly registerKey: string; readonly hardwareId: string };
   readonly evseKey: string;
   readonly powerKW: number;
   readonly connector: string;

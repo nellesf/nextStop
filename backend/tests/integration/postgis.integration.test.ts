@@ -13,6 +13,7 @@ import { verifyRegisterSiteNames } from "./register-site-names.js";
 import { verifyGeographicSiteAvailability } from "./geographic-site-availability.js";
 import { verifyMultiConnectorAvailability } from "./multi-connector-availability.js";
 import { verifyCircleKCabinetAvailability } from "./circle-k-cabinet-availability.js";
+import { verifyShellCabinets } from "./shell-cabinet-availability.js";
 import { verifyEweLegacySiteAvailability } from "./ewe-legacy-site-availability.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
@@ -146,6 +147,9 @@ void test(
     });
     await context.test("EWE Go legacy identities can support the complete operator aggregate", async () => {
       await verifyEweLegacySiteAvailability(pool);
+    });
+    await context.test("Shell proves complete two-outlet cabinets before selecting their power group", async () => {
+      await verifyShellCabinets(pool);
     });
     await context.test("German last-reported snapshots retain changes across deltas", async () => {
       await verifyGermanStateWriter(pool);

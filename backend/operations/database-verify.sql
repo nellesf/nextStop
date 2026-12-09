@@ -74,6 +74,7 @@ BEGIN
        SELECT FROM pg_proc p CROSS JOIN pg_roles r
        WHERE p.oid IN ('nextstop.register_quarantine_locations(uuid)'::regprocedure,
                        'nextstop.register_quarantine_key_conflict(uuid,text[])'::regprocedure,
+                       'nextstop.register_shell_cabinet_conflict(uuid,text[])'::regprocedure,
                        'nextstop.register_site_name_matches(uuid,uuid,uuid)'::regprocedure)
          AND r.rolname IN ('nextstop_api','nextstop_worker','nextstop_auth','nextstop_support','nextstop_backup')
          AND has_function_privilege(r.oid,p.oid,'EXECUTE')<>(r.rolname IN ('nextstop_api','nextstop_worker'))

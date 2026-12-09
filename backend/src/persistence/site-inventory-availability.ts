@@ -7,6 +7,7 @@ import { exactGermanPointSQL } from "./point-live-providers.js";
 import { geographicSiteAnchorsSQL, matchesGeographicRegisterSQL, equivalentPublisher } from "./geographic-site-availability.js";
 import { formerEweIdSQL, formerEweInventorySQL } from "./ewe-site-availability.js";
 import { formerMbltyIdSQL, formerMbltyInventorySQL } from "./mblty-inventory-availability.js";
+import { shellCabinetIdSQL, shellCabinetProofSQL } from "./shell-cabinet-availability.js";
 import { circleKCabinetProofSQL, circleKCabinetSerialSQL } from "./circle-k-cabinet-availability.js";
 import { plenitudeCablesSQL } from "./plenitude-cable-availability.js";
 
@@ -64,7 +65,8 @@ pending_site_locations AS MATERIALIZED (
   JOIN nextstop.normalized_charging_locations l ON l.projection_id=p.projection_id AND l.location_id=p.location_id
   WHERE $9 AND p.provider_id='${register}' AND (
       (p.identity_decision='unresolved' AND (p.native_identity IS NULL OR
-        (l.operator_name='Circle K Deutschland GmbH' AND ${circleKCabinetSerialSQL("p")}))) OR
+        (l.operator_name='Circle K Deutschland GmbH' AND ${circleKCabinetSerialSQL("p")}) OR
+        (l.operator_name='Shell Deutschland GmbH' AND ${shellCabinetIdSQL("p")}))) OR
       (l.operator_name='Tank & Rast Entwicklungsgesellschaft mbH' AND ${formerMbltyIdSQL("p")}) OR
       (l.operator_name='EWE Go GmbH' AND ${formerEweIdSQL("p")}))
     AND l.active AND l.source_reference->>'providerId'='${register}'
@@ -145,7 +147,8 @@ pending_site_locations AS MATERIALIZED (
     ), ${formerMbltyInventorySQL}, ${formerEweInventorySQL}
     SELECT array_agg(p.charging_point_id) AS point_ids, (SELECT verified FROM former_ewe_site) AS former_ewe
     FROM registry p
-    HAVING CASE WHEN s.points->0 ? 'circleKCabinet' AND
+    HAVING CASE WHEN s.points->0 ? 'shellCabinet' AND bool_or(${shellCabinetIdSQL("p")}) THEN ${shellCabinetProofSQL}
+      WHEN s.points->0 ? 'circleKCabinet' AND
       (NOT (s.points->0 ? 'connector') OR bool_or(${circleKCabinetSerialSQL("p")})) THEN ${circleKCabinetProofSQL}
       ELSE array_agg(jsonb_build_array(p.maximum_power_kw,p.standards) ORDER BY p.maximum_power_kw,p.standards)
       = (SELECT array_agg(jsonb_build_array(u."powerKW",u.standards) ORDER BY u."powerKW",u.standards)

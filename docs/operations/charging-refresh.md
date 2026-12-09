@@ -153,7 +153,18 @@ the discrepancy, verify the operator's current count again. At the same park
 and power threshold, verify that available, unavailable and unknown EVSEs
 add up to the displayed operator total.
 
-Apply migrations through 0027 and the matching role grants before rolling out the
+Shell Recharge publishes two CCS outlet IDs per verified cabinet at some German sites.
+The register repeats the matching `49-02-XXXX-YY` cabinet identifier on both EVSEs.
+A new complete Eco-Movement import must confirm the Shell operator and owner, OBN
+site number, both distinct outlets and their common source hardware ID. Compare
+the entire site, including every cabinet below the selected power minimum, and
+check fresh neighbouring-site evidence. Each cabinet must have two equal-power
+register EVSEs. A power filter can then count the two readings for a qualified
+cabinet. At Dortmund, Schleefstraße, the complete register lists four cabinets,
+two at 150 kW and two at 300 kW. The expected denominators are eight at 150 kW
+and four at 300 kW. Store the original register identifiers on their EVSEs.
+
+Apply migrations through 0028 and the matching role grants before rolling out the
 candidate API and worker. The worker writes `nextstop.german_site_inventories`;
 the candidate API and filtered backup role read this table. The active German snapshot records its register projection,
 last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in

@@ -40,6 +40,18 @@ cabinet number or use an explicit E and a hyphen before outlet 1 or 2, require a
 same cabinet in ChargePoint's native site ID, the matching outlet, address,
 coordinates, connector and power, and a reading from the identified site.
 The register retains its original spelling.
+
+Some Shell register installations put the same cabinet number in both EVSE
+fields. Apply the complete-site rule when the Shell site number and all
+cabinet numbers match the original operator publication. Each cabinet must
+have two distinct published EVSE IDs, two distinct outlet suffixes on the
+same underlying hardware identifier, and exactly two CCS points of the same
+power in both sources. Verify the complete address, the pins within 50 m,
+nearby competing sites and conflicting claims on each cabinet number.
+At a higher minimum power, only complete qualifying cabinets contribute.
+For example, the Dortmund site at Schleefstraße 15 has eight points at
+150 kW or above. Four of those points meet a 300 kW minimum. Preserve both
+register slots with their original identities.
 For a published German Eco-Movement site with a four-digit postcode missing
 the initial zero, use the five-digit spelling in an address or exact-ID
 comparison. This repaired spelling cannot establish a geographic-only match.

@@ -1,0 +1,141 @@
+{
+  "id": "325617",
+  "original_id": "Shell Recharge-5205",
+  "source": "datex2_ecomovement",
+  "publish": true,
+  "country": "DEU",
+  "name": "Shell Recharge OBN 3140 - Redevco Schleefstraße",
+  "operator": {
+    "name": "Shell Recharge"
+  },
+  "owner": {
+    "name": "Shell Recharge"
+  },
+  "coordinates": {
+    "latitude": 51.506446,
+    "longitude": 7.570172,
+    "lat": 51.506446,
+    "lon": 7.570172
+  },
+  "city": "Dortmund",
+  "address": "Schleefstraße 15",
+  "postal_code": "44287",
+  "charging_pool": [
+    {
+      "evses": [
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*04*1",
+          "original_uid": "54916e4722804b8b844cd792618c21a8-1",
+          "presence": "PRESENT",
+          "status": "CHARGING",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            }
+          ]
+        },
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*02*1",
+          "original_uid": "cbc0ccb124a7417d82800c79afb9ea9b-1",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 150000
+            }
+          ]
+        },
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*02*2",
+          "original_uid": "cbc0ccb124a7417d82800c79afb9ea9b-2",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 150000
+            }
+          ]
+        },
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*01*1",
+          "original_uid": "bf383093fedc40cab38ad2376982ef68-1",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 150000
+            }
+          ]
+        },
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*04*2",
+          "original_uid": "54916e4722804b8b844cd792618c21a8-2",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            }
+          ]
+        },
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*01*2",
+          "original_uid": "bf383093fedc40cab38ad2376982ef68-2",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 150000
+            }
+          ]
+        },
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*03*2",
+          "original_uid": "7c27a32d4fdd4c548c36d9902eeffbb1-2",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            }
+          ]
+        },
+        {
+          "evse_id": "DE*TNM*EGL49*02*3140*03*1",
+          "original_uid": "7c27a32d4fdd4c548c36d9902eeffbb1-1",
+          "presence": "PRESENT",
+          "status": "CHARGING",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

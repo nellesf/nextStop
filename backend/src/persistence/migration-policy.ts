@@ -36,6 +36,7 @@ export const migrationManifest: readonly MigrationManifestEntry[] = [
   { name: "0025_viafrei_site_cache.sql", sha256: "bbc2fd62a8369dff6a890007442d500ce0e2256111dbc8e2820615d7dd32e440", compatibility: "expand" },
   { name: "0026_german_geographic_evidence.sql", sha256: "602117dcaf78674a853562efcc07acae09157d8c7a8f520bfe24c46f5dcbebf6", compatibility: "expand" },
   { name: "0027_register_quarantine_evidence.sql", sha256: "6729b80a9e4635b9380fd81144ae1bd21f4c0f7bbfceb7eb0f5a134b686cb69c", compatibility: "expand" },
+  { name: "0028_shell_cabinet_quarantine.sql", sha256: "d6dd45c9e71726a1345f73aa85e473ed2632cc2861992d23af28a8c7c0f42934", compatibility: "expand" },
 ];
 
 export interface MigrationSource {

@@ -6,6 +6,7 @@ import { providers, relayBase, relaySourceMetadata } from "./sources.js";
 import { germanRetailBrands } from "./german-retail-brands.js";
 import { circleKCabinetPoints, circleKCCS, circleKCHAdeMO } from "./circle-k-cabinets.js";
 import { geographicClaim, reconcileGeography } from "./geographic-claims.js";
+import { ShellCabinetCatalogue } from "./shell-cabinets.js";
 import { ingolstadtSiteOwner } from "./ingolstadt-site-owner.js";
 
 // A full catalogue is read only alongside a full national reconciliation. Existing status-only
@@ -53,6 +54,7 @@ export class GermanSiteCatalogue {
   private readonly rawGeography: GermanGeographicClaim[] = [];
   private readonly ownerByIdentity = new Map<string, string>();
   private readonly ambiguous = new Set<string>();
+  private readonly shellCabinets = new ShellCabinetCatalogue();
 
   constructor(private readonly provider: GermanLiveProviderId, private readonly staticTime: string) {}
 
@@ -81,6 +83,7 @@ export class GermanSiteCatalogue {
     if (typeof site.id !== "string" || !/^[1-9]\d{0,18}$/u.test(site.id)) throw new Error("Invalid relay location identifier.");
     const locationId = site.id;
     const nativeSiteId = text(site.original_id, 200);
+    if (this.provider === "ionity_ecomovement") this.shellCabinets.recordSite(locationId, site.name);
     const relayOperator = text(fields(site.operator).name, 200);
     // At German Circle K sites the register names the owner, while Eco-Movement
     // names its charging-platform provider as operator. Never alias Spirii alone.
@@ -115,6 +118,7 @@ export class GermanSiteCatalogue {
       for (const rawPoint of evses) {
         const point = fields(rawPoint);
         const evseKey = relayEVSEKey(this.provider, point.evse_id);
+        if (this.provider === "ionity_ecomovement") this.shellCabinets.recordOutlet(locationId, point.evse_id, point.original_uid);
         if (evseKey) this.claim("evse:" + evseKey, locationId);
         if (this.provider === "ionity_ecomovement" && relayOperator === "Spirii" && typeof point.original_uid === "string") {
           const cabinet = /^([1-9]\d{0,18})\*[1-9]\d{0,18}$/u.exec(point.original_uid)?.[1];
@@ -185,7 +189,7 @@ export class GermanSiteCatalogue {
 
   reconciliation() {
     const accepted = this.inventories.filter(site => !this.ambiguous.has(site.locationId)).sort((a, b) => a.locationId.localeCompare(b.locationId));
-    return reconcileGeography(accepted,this.rawGeography);
+    return reconcileGeography(accepted.map(site => this.shellCabinets.attach(site)),this.rawGeography);
   }
 }
 

@@ -1,3 +1,4 @@
+import { shellCabinetIdSQL } from "./shell-cabinet-availability.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
 import { ewePartySQL, formerEweIdSQL } from "./ewe-site-availability.js";
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
@@ -62,9 +63,21 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
     AND nextstop.register_site_name_matches($1,pending.location_id,l.location_id)
   GROUP BY pending.id,pending.location_id,s.provider_id,s.location_id,l.address
   HAVING count(DISTINCT point.canonical_evse_identity)>=2
+), geographic_inputs AS MATERIALIZED (
+  SELECT * FROM pending_site_locations
+  UNION ALL
+  -- A high-power selection may omit whole Shell cabinets. Check the original
+  -- coordinates and competing claims of those lower-power installations as well.
+  SELECT m.id,l.location_id,l.operator_name,l.name,l.address,l.coordinate FROM locations m
+  JOIN nextstop.normalized_charging_locations l ON l.projection_id=$1 AND l.location_id=m.location_id
+  WHERE l.active AND l.operator_name='Shell Deutschland GmbH' AND l.source_reference->>'providerId'='${register}'
+    AND EXISTS (SELECT FROM pending_site_locations p WHERE p.id=m.id AND p.operator_name=l.operator_name)
+    AND NOT EXISTS (SELECT FROM pending_site_locations p WHERE p.id=m.id AND p.location_id=m.location_id)
+    AND EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1 AND p.location_id=m.location_id
+      AND p.provider_id='${register}' AND ${shellCabinetIdSQL("p")})
 ), geographic_anchors AS MATERIALIZED (
   SELECT a.id,a.location_id AS anchor,a.address AS register_address,a.coordinate AS register_coordinate,s.provider_id,s.location_id
-  FROM pending_site_locations a JOIN nextstop.german_site_inventories s
+  FROM geographic_inputs a JOIN nextstop.german_site_inventories s
     ON s.geographic_unique AND s.postal_code=a.address->>'postalCode'
     AND ${close("a.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
     AND (${legalName("a.operator_name")}=${legalName("s.operator_name")} OR ${dedicatedParty})
@@ -73,7 +86,10 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
     AND a.address->>'houseNumber' NOT IN ('','0') AND
     ${normalizedSiteAddress("(a.address->>'street') || ' ' || (a.address->>'houseNumber')")}=${normalizedSiteAddress("s.address")}) IS NOT TRUE
     OR (${ewePartySQL("a","s")} AND EXISTS (SELECT FROM nextstop.normalized_charging_points p
-      WHERE p.projection_id=$1 AND p.location_id=a.location_id AND ${formerEweIdSQL("p")})))
+      WHERE p.projection_id=$1 AND p.location_id=a.location_id AND ${formerEweIdSQL("p")}))
+    OR (s.provider_id='ionity_ecomovement' AND s.operator_name='Shell Deutschland GmbH' AND s.points->0 ? 'shellCabinet'
+      AND EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
+        AND p.location_id=a.location_id AND ${shellCabinetIdSQL("p")})))
     AND NOT EXISTS (
     SELECT FROM unnest(ARRAY['ionity_ecomovement','chargecloud',s.provider_id] || CASE
       WHEN lower(a.operator_name) LIKE 'enbw %' THEN ARRAY['enbw']

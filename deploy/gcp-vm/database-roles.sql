@@ -174,6 +174,7 @@ TO nextstop_api, nextstop_auth;
 
 GRANT EXECUTE ON FUNCTION nextstop.register_quarantine_locations(uuid),
   nextstop.register_quarantine_key_conflict(uuid,text[]),
+  nextstop.register_shell_cabinet_conflict(uuid,text[]),
   nextstop.register_site_name_matches(uuid,uuid,uuid) TO nextstop_api, nextstop_worker;
 
 DO $verify$
