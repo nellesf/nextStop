@@ -244,6 +244,16 @@ the checks actually pass: `apiReady`, `authReady`, `syntheticSearchPassed`,
 `idleScaleToZeroPassed`, `databasePerformancePassed`. Keep request bodies, tokens and private backup
 identifiers out of this evidence file and CI output.
 
+For manual iPhone tests on Staging, the owner granted standing approval on
+2026-12-09 to record the forwarded-prefix throttling test as skipped. A prior
+two-client isolation result may be reused after independently verifying its
+original immutable record, the gateway code and the deployed gateway configuration
+for the candidate. Record the original test and the equivalence checks separately
+from checks run on the candidate. Bind each manual release receipt to its commit,
+image, release and test window. Run the other release checks, including a filtered
+backup restore in isolated Staging resources when the restore scope changes.
+The standard CI and production release gates continue to apply to their releases.
+
 On 2026-12-09 staging release `a59a09d4a3b7` used the single-release controller `51802f6fcb685c3b709db0696f390b181492b75d`. The owner accepted the original client-isolation test after its independent verification against the deployed gateway configuration and recorded the forwarded-prefix test as skipped. The corrected national inventory and original observation timestamps were verified in Staging before its traffic change. The temporary controller has been retired.
 
 Staging candidate `f769d8eb60f1` used operator commit `4c7d8152626f88e66fcb5db1b2fd006dc6ae4a9a` on 2026-12-08. The owner accepted the original client-isolation test after verification of the deployed gateway configuration and recorded the forwarded-prefix test as skipped. A mixed-version refresh removed German EVSE bindings during acceptance. The candidate was never promoted and its single-release controller has been retired.
