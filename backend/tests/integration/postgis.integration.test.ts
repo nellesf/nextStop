@@ -13,6 +13,7 @@ import { verifyRegisterSiteNames } from "./register-site-names.js";
 import { verifyGeographicSiteAvailability } from "./geographic-site-availability.js";
 import { verifyMultiConnectorAvailability } from "./multi-connector-availability.js";
 import { verifyCircleKCabinetAvailability } from "./circle-k-cabinet-availability.js";
+import { verifyCircleKSiteSpellings } from "./circle-k-site-spellings.js";
 import { verifyShellCabinets } from "./shell-cabinet-availability.js";
 import { verifyEweLegacySiteAvailability } from "./ewe-legacy-site-availability.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
@@ -144,6 +145,9 @@ void test(
     });
     await context.test("matches complete Circle K cabinets and counts a shared alternate cable once", async () => {
       await verifyCircleKCabinetAvailability(pool);
+    });
+    await context.test("reads complete Circle K sites in Idstein, Suhl and Eckental", async () => {
+      await verifyCircleKSiteSpellings(pool);
     });
     await context.test("EWE Go legacy identities can support the complete operator aggregate", async () => {
       await verifyEweLegacySiteAvailability(pool);

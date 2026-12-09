@@ -17,6 +17,8 @@ export interface GermanLiveFeed {
   /** Present only after every published German location in a healthy, unchanged baseline was read. */
   readonly geographicClaims?: readonly GermanGeographicClaim[];
   readonly relayCursorAt?: string;
+  /** Direct DATEX status using this previously verified OCPI baseline, without advancing it. */
+  readonly retainedRelayFullAt?: string;
   readonly inventoryScope?: "published_DEU_locations";
 }
 

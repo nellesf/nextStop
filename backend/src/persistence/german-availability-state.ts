@@ -42,6 +42,7 @@ export interface GermanPublication {
   readonly kind: "snapshot" | "delta";
   readonly projectionId: string | null;
   readonly relayCursorAt?: string;
+  readonly retainedRelayFullAt?: string;
   readonly inventoryScope?: "published_DEU_locations";
   readonly withdrawnSiteInventoryIds?: readonly string[];
   readonly siteInventories?: readonly GermanSiteInventory[];
@@ -77,6 +78,14 @@ export function requireMonotonePublication(active: GermanActiveSnapshot | undefi
 }
 
 export function cursorValues(publication: GermanPublication, fetchedAt: Date, active?: GermanActiveSnapshot) {
+  if (publication.retainedRelayFullAt) {
+    if (active?.projectionId !== publication.projectionId || !active.catalogAt || !active.cursorAt ||
+      active.fullAt?.toISOString() !== publication.retainedRelayFullAt ||
+      publication.relayCursorAt !== undefined || publication.siteInventories !== undefined) {
+      throw new Error("Relay baseline changed during direct status refresh.");
+    }
+    return [active.fullAt, active.cursorAt] as const;
+  }
   if (!publication.relayCursorAt) return [null, null] as const;
   const cursor = new Date(publication.relayCursorAt);
   if (!Number.isFinite(+cursor) || +cursor > +fetchedAt) throw new Error("Invalid relay refresh cursor.");

@@ -174,6 +174,7 @@ export async function refreshLiveProvider(
     ...(feed.siteInventories !== undefined ? { siteInventories: feed.siteInventories } : {}),
     ...(feed.geographicClaims !== undefined ? { geographicClaims: feed.geographicClaims } : {}),
     ...(feed.relayCursorAt ? { relayCursorAt: feed.relayCursorAt } : {}),
+    ...(feed.retainedRelayFullAt ? { retainedRelayFullAt: feed.retainedRelayFullAt } : {}),
     ...(feed.withdrawnSiteInventoryIds ? { withdrawnSiteInventoryIds: feed.withdrawnSiteInventoryIds } : {}) };
   const active = await writer.confirmGermanSourceHash(providerId, feed.sha256, feed.observedAt, feed.fetchedAt,
     publication, dependencies.liveRefreshLease);

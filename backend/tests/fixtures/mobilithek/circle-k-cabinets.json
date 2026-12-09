@@ -1,0 +1,70 @@
+[
+  {
+    "id": "317245",
+    "original_id": "Spirii-52052",
+    "source": "datex2_ecomovement",
+    "publish": true,
+    "country": "DEU",
+    "operator": {"name": "Spirii"},
+    "owner": {"name": "Circle K"},
+    "coordinates": {"latitude": 49.580242, "longitude": 11.198441},
+    "city": "Eckental",
+    "address": "Dr. Otto-Leich Str. 8",
+    "postal_code": "90542",
+    "charging_pool": [
+      {"evses": [
+        {"evse_id": "DE*CKE*EXD039024*01*1", "original_uid": "67536*230661", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T10:04:15Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 400000}]},
+        {"evse_id": "DE*CKE*EXD039024*03*1", "original_uid": "67538*230424", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T09:58:16Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 400000}]},
+        {"evse_id": "DE*CKE*EXD039024*02*2", "original_uid": "67537*230423", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T07:07:07Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 400000}]},
+        {"evse_id": "DE*CKE*EXD039024*02*1", "original_uid": "67537*230422", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T09:29:25Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 400000}]},
+        {"evse_id": "DE*CKE*EXD039024*03*2", "original_uid": "67538*230425", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T07:59:14Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 400000}]},
+        {"evse_id": "DE*CKE*EXD039024*01*2", "original_uid": "67536*230662", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T08:29:17Z", "connectors": [{"standard": "CHADEMO", "format": "CABLE", "power_type": "DC", "max_electric_power": 200000}]},
+        {"evse_id": "DE*CKE*EXD039024*01*3", "original_uid": "67536*230663", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T08:29:18Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 400000}]}
+      ]}
+    ]
+  },
+  {
+    "id": "318594",
+    "original_id": "Spirii-32553",
+    "source": "datex2_ecomovement",
+    "publish": true,
+    "country": "DEU",
+    "operator": {"name": "Spirii"},
+    "owner": {"name": "Circle K"},
+    "coordinates": {"latitude": 50.216918, "longitude": 8.254197},
+    "city": "Idstein",
+    "address": "Wiesbadener Str. 77",
+    "postal_code": "65510",
+    "charging_pool": [
+      {"evses": [
+        {"evse_id": "DE*CKE*EXD035626*01*1", "original_uid": "42308*178165", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T09:30:19Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 150000}]},
+        {"evse_id": "DE*CKE*EXD035626*02*2", "original_uid": "42309*178320", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T09:30:23Z", "connectors": [{"standard": "CHADEMO", "format": "CABLE", "power_type": "DC", "max_electric_power": 100000}]},
+        {"evse_id": "DE*CKE*EXD035626*03*1", "original_uid": "42310*178141", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T10:16:15Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 150000}]},
+        {"evse_id": "DE*CKE*EXD035626*02*3", "original_uid": "42309*178321", "status": "CHARGING", "presence": "PRESENT", "last_updated": "2026-12-08T10:10:16Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 300000}]},
+        {"evse_id": "DE*CKE*EXD035626*02*1", "original_uid": "42309*178319", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T10:25:10Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 300000}]}
+      ]}
+    ]
+  },
+  {
+    "id": "316859",
+    "original_id": "Spirii-35453",
+    "source": "datex2_ecomovement",
+    "publish": true,
+    "country": "DEU",
+    "operator": {"name": "Spirii"},
+    "owner": {"name": "Circle K"},
+    "coordinates": {"latitude": 50.588436, "longitude": 10.719341},
+    "city": "Suhl",
+    "address": "Schuetzenstr. 1A",
+    "postal_code": "98527",
+    "charging_pool": [
+      {"evses": [
+        {"evse_id": "DE*CKE*EXD037697*01*1", "original_uid": "43528*202009", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-05-05T11:34:43Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 300000}]},
+        {"evse_id": "DE*CKE*EXD037697*01*3", "original_uid": "43528*202011", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-12-08T07:26:10Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 300000}]},
+        {"evse_id": "DE*CKE*EXD037697*02*2", "original_uid": "46152*202029", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-05-05T11:34:43Z", "connectors": [{"standard": "CHADEMO", "format": "CABLE", "power_type": "DC", "max_electric_power": 100000}]},
+        {"evse_id": "DE*CKE*EXD037697*01*2", "original_uid": "43528*202010", "status": "AVAILABLE", "presence": "PRESENT", "last_updated": "2026-05-05T11:34:43Z", "connectors": [{"standard": "CHADEMO", "format": "CABLE", "power_type": "DC", "max_electric_power": 100000}]},
+        {"evse_id": "DE*CKE*EXD037697*02*1", "original_uid": "46152*202028", "status": "CHARGING", "presence": "PRESENT", "last_updated": "2026-12-08T10:22:20Z", "connectors": [{"standard": "IEC_62196_T2_COMBO", "format": "CABLE", "power_type": "DC", "max_electric_power": 150000}]}
+      ]}
+    ]
+  }
+]

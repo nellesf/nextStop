@@ -9,6 +9,8 @@ import { PostgresCandidateAvailability } from "../../src/persistence/postgres-ca
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { readBundesnetzagenturCSV } from "../../src/providers/bundesnetzagentur/csv-provider.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
+import { refreshLiveProvider } from "../../src/jobs/refresh-providers.js";
+import { downloadGermanLiveFeed } from "../../src/providers/mobilithek/live-provider.js";
 
 export async function verifyEweLegacySiteAvailability(pool: Pool): Promise<void> {
   const projectionId = randomUUID(), now = new Date("2026-12-09T15:00:00Z");
@@ -40,10 +42,10 @@ export async function verifyEweLegacySiteAvailability(pool: Pool): Promise<void>
     "UPDATE nextstop.german_site_inventories SET points=$3 WHERE provider_id=$1 AND location_id=$2",
     [provider,sourceSite,JSON.stringify(inventory)]);
   async function expectCounts(expected: number[], reason: string, minimumPowerKW: MinimumPowerKW = 150,
-    candidateKind: "park" | "campus" = "park", requestedOperator = operator) {
+    candidateKind: "park" | "campus" = "park", requestedOperator = operator, asOf = now) {
     const id = candidateKind === "park" ? parks[0]!.id : campuses[0]!.id;
     const result = await repository.read({ projectionId, candidateKind, minimumPowerKW,
-      expiresAt: +now+3_600_000, germanStatusPolicy: "lastReported" }, [{ id, operatorNames: [requestedOperator] }], now);
+      expiresAt: +asOf+3_600_000, germanStatusPolicy: "lastReported" }, [{ id, operatorNames: [requestedOperator] }], asOf);
     const availability = result.candidates[0]?.availability;
     assert.ok(availability, reason);
     assert.deepEqual([availability.knownAvailable, availability.knownUnavailable, availability.unknown], expected, reason);
@@ -163,6 +165,50 @@ export async function verifyEweLegacySiteAvailability(pool: Pool): Promise<void>
     const persisted = await pool.query<{key:string}>(`SELECT canonical_evse_identity AS key FROM nextstop.normalized_charging_points
       WHERE projection_id=$1 ORDER BY canonical_evse_identity`,[projectionId]);
     assert.deepEqual(persisted.rows.map(row=>row.key),oldKeys);
+
+    // A real direct-status fallback at chargecloud briefly made independent EWE
+    // site aggregates unknown. Exercise both a new snapshot and its repeated hash.
+    await pool.query(`UPDATE nextstop.availability_snapshots SET german_projection_id=$2,
+      german_relay_full_at=$3,german_relay_cursor_at=$3 WHERE id=$1`,[snapshots.get(relay),projectionId,time]);
+    await pool.query(`INSERT INTO nextstop.german_site_inventories
+      (provider_id,location_id,native_site_id,operator_name,postal_code,city,address,latitude,longitude,
+       points,observed_at,fetched_at,source_url,content_hash,geographic_unique)
+      SELECT $3,$4,$4,'Example',postal_code,city,address,latitude+1,longitude,$5::jsonb,observed_at,fetched_at,source_url,content_hash,true
+      FROM nextstop.german_site_inventories WHERE provider_id=$1 AND location_id=$2`,
+    [provider,sourceSite,relay,neighbor,JSON.stringify([{evseKey:"DECCOE1",powerKW:150,connector:ccs}])]);
+    const asOf = new Date(+now + 60_000), packetTime = asOf.toISOString();
+    const refresh = (at: Date) => refreshLiveProvider(pool, relay, { now: () => at, inlineLiveRetention: false,
+      downloadGermanFeed: (id, options) => downloadGermanLiveFeed(id, { ...options, fetchImplementation: input => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/sources")) return Promise.resolve(new Response(null, {status:503}));
+        assert.equal(url.hostname,"mobilithek.info");
+        return Promise.resolve(Response.json({messageContainer:{
+          exchangeInformation:{exchangeContext:{codedExchangeProtocol:{value:"deltaPush"}},
+            dynamicInformation:{exchangeStatus:{value:"online"},messageGenerationTimestamp:packetTime}},
+          payload:[{aegiEnergyInfrastructureStatusPublication:{publicationTime:packetTime,
+            publicationCreator:{country:"DE",nationalIdentifier:"DE-NAP-chargecloud GmbH"},
+            energyInfrastructureSiteStatus:[{energyInfrastructureStationStatus:[{refillPointStatus:[
+              {aegiElectricChargingPointStatus:{reference:{idG:"DE*CCO*E1"},lastUpdated:packetTime,status:{value:"occupied"}}}
+            ]}]}]}}] }}));
+      } }) });
+    const direct = await refresh(asOf);
+    assert.equal(direct.kind,"published");
+    const later = new Date(+asOf + 30_000);
+    try {
+      await expectCounts([1,1,0],"the complete EWE site survives a direct chargecloud status update",100,"campus",operator,asOf);
+      const repeated = await refresh(later);
+      assert.equal(repeated.kind,"unchanged");
+      assert.equal(repeated.snapshotId,direct.snapshotId);
+      await expectCounts([1,1,0],"unchanged DATEX cannot clear or renew geographic evidence",100,"park",operator,later);
+      const proof = await pool.query<{catalog:Date; full:Date; cursor:Date; receipt:Date}>(`
+        SELECT s.german_site_catalog_at AS catalog,s.german_relay_full_at AS full,s.german_relay_cursor_at AS cursor,
+          c.fetched_at AS receipt FROM nextstop.availability_snapshots s JOIN nextstop.german_geographic_catalogues c
+          USING(provider_id) WHERE s.id=$1 AND s.status='active'`,[direct.snapshotId]);
+      assert.deepEqual(Object.values(proof.rows[0]!).map(date=>date.toISOString()),[time,time,time,time]);
+      const reading = await pool.query<{availability_state:string}>(`SELECT availability_state FROM nextstop.availability_observations
+        WHERE snapshot_id=$1 AND provider_evse_key='DECCOE1'`,[direct.snapshotId]);
+      assert.equal(reading.rows[0]?.availability_state,"occupied");
+    } finally { await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[direct.snapshotId]); }
   } finally {
     await pool.query("DELETE FROM nextstop.german_site_claims WHERE provider_id=$1 AND location_id=$2",[relay,neighbor]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE (provider_id=$1 AND location_id=$2) OR (provider_id=$3 AND location_id=$4)",

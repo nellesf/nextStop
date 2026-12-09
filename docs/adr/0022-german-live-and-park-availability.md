@@ -126,7 +126,8 @@ group them by the source's cabinet ID and compare the complete profile of each
 cabinet with the register installation. A cabinet can have up to two CCS
 outlets sharing one additional CHAdeMO cable. Count each physical position
 once. A labelled Hypercharger cabinet serial can be repeated on the two
-outlets of that cabinet. It must occur on only one cabinet in the group.
+outlets of that cabinet, or appear once on a verified one-outlet cabinet.
+It must occur on only one cabinet in the group.
 If the alternate cable could belong to either outlet, report only the
 free and unavailable counts supported by both assignments. At the reviewed Alsfeld site, one physical
 EVSE has separate CCS and CHAdeMO reports. Count it once. Either cable can

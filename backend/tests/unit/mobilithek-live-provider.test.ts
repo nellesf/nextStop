@@ -265,6 +265,29 @@ void test("unhealthy relay or incomplete pages fall back to the same operator wi
     fetchImplementation: () => Promise.resolve(new Response("", { status: 503 })) }), /rejected/u);
 });
 
+void test("status-only DATEX keeps the last verified relay baseline through an outage without extending it", async () => {
+  const baseline = { fullFetchedAt: time(-300), lastFetchedAt: time(-120), siteInventoryObservedAt: source.static_data_updated_at };
+  for (const [problem, retain] of [
+    ["transport", true], ["dynamic", true], ["license", false], ["static", false], ["revision", false], ["age", false],
+  ] as const) {
+    const revision = problem === "age" ? time(-49 * 3600) : baseline.siteInventoryObservedAt;
+    const feed = await downloadGermanLiveFeed("chargecloud", { cursor: { ...baseline, siteInventoryObservedAt: revision },
+      now: () => now, fetchImplementation: input => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.hostname === "mobilithek.info") return Promise.resolve(json(packet([datexPoint("DE*ABC*E9", "reserved")])));
+        assert.ok(url.pathname.endsWith("/sources"), "no extra catalogue or EVSE page");
+        if (problem === "transport") return Promise.resolve(new Response(null, { status: 503 }));
+        return Promise.resolve(json({ items: [{ ...source, realtime_error_count: 1, static_error_count: Number(problem === "static"),
+          attribution_license: problem === "license" ? null : "cc-zero",
+          static_data_updated_at: problem === "revision" ? time(-1800) : revision }] }));
+      } });
+    assert.equal(feed.observations[0]?.state, "reserved");
+    assert.deepEqual(feed.siteInventories, retain ? undefined : [], problem);
+    assert.equal(feed.retainedRelayFullAt, retain ? baseline.fullFetchedAt : undefined, problem);
+    assert.equal(feed.relayCursorAt, undefined);
+  }
+});
+
 void test("partial DATEX snapshots cannot delete omitted EVSEs and withdrawals override closures", () => {
   const payload = packet([datexPoint("DE*ABC*E1", "removed", { lastUpdated: time(-90), isAvailable: false })]);
   payload.messageContainer.exchangeInformation.exchangeContext.codedExchangeProtocol.value = "snapshotPush";

@@ -83,6 +83,15 @@ unsupported or ambiguous site can still use exact EVSE matches. For the
 Ingolstadt device check, examine the four EnBW EVSEs at Eriagstraße 13 and
 compare only its two 300 kW EVSEs to the operator row.
 
+A direct DATEX status publication contains no static catalogue. During a
+transport or dynamic-feed outage it can update status while retaining the
+last verified OCPI catalogue for the same projection. It retains the original
+catalogue receipt and relay cursor. Repeated direct reads cannot extend the
+48-hour limit or skip relay updates. A changed static revision, failed
+static health or attribution check, or incomplete inventory reconciliation
+withdraws the evidence. To diagnose a brief loss across unrelated operators,
+compare the chargecloud catalogue receipt and active snapshot at that instant.
+
 For the former EWE Go identifier series, compare register installation
 1021624 in Lauingen with EWE site 393814. Check the two 150 kW CCS points,
 the civic address, both pins and the current geographic catalogue receipts
@@ -108,6 +117,12 @@ observations for both CCS and the shared cable after a full import and delta.
 At the same address, each inventory must show the same CCS maximum and the
 same cabinet connector layout. Compare a shared CHAdeMO cable as a weaker
 connector only when both ratings are positive and below the CCS maximum.
+A labelled one-outlet Hypercharger installation must contain exactly one
+registered EVSE, and the complete cabinet profiles must agree in both
+inventories. Keep serials unique across the cabinets being compared. At
+Eckental the two spellings of the street differ only in the separators
+between words. This comparison still requires the full 50 m geographic
+proof, exact civic number and municipality for every register installation.
 A match based on coordinates and a different address requires equal cable ratings.
 The [Ingolstadt source record](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/318894)
 is one example. A full catalogue import makes the new equipment and verified

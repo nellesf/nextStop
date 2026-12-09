@@ -1,4 +1,5 @@
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
+import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
 
 const ccs = "DC Fahrzeugkupplung Typ Combo 2 (CCS)";
 const chademo = "DC CHAdeMO";
@@ -16,8 +17,11 @@ export const circleKCabinetSerialSQL = (point: string) => `(${point}.native_iden
   AND ${point}.identity_decision='unresolved' AND ${point}.canonical_evse_identity IS NULL)`;
 
 // Zero represents a present, strictly weaker cable after validating its positive rating.
-// The geographic-only match still requires the exact equipment in both inventories.
-const alternateProfile = "CASE WHEN NOT scope.geographic AND alternate_power < powers[1] THEN 0 ELSE alternate_power END";
+// At an otherwise identical civic address the source may use spaces between
+// words in a hyphenated street name. Keep the house number, ranges and suffix.
+const streetWords = (sql: string) =>
+  `regexp_replace(${normalizedSiteAddress(sql)}, '(?<=[[:alpha:].])-(?=[[:alpha:]])', ' ', 'g')`;
+const alternateProfile = "CASE WHEN (SELECT same FROM civic_address) AND alternate_power < powers[1] THEN 0 ELSE alternate_power END";
 
 // The source publishes cables, whereas one register location is one cabinet.
 // Compare complete multisets of cabinet profiles: each CCS provides one position,
@@ -29,7 +33,17 @@ export const circleKCabinetProofSQL = `s.provider_id='ionity_ecomovement' AND s.
     AND p.canonical_evse_identity IS NULL AND (p.native_identity IS NULL AND p.provider_evse_key IS NULL
       OR ${circleKCabinetSerialSQL("p")})) IS TRUE)
   AND EXISTS (
-    WITH source_cabinets AS (
+    WITH civic_address AS (
+      SELECT NOT scope.geographic OR NOT EXISTS (
+        SELECT FROM registry r WHERE NOT EXISTS (
+          SELECT FROM geographic_anchors a WHERE a.id=scope.id AND a.anchor=r.location_id
+            AND (a.provider_id,a.location_id)=(s.provider_id,s.location_id)
+            AND a.register_address->>'houseNumber' NOT IN ('','0')
+            AND ${normalizedSiteText("a.register_address->>'city'")}=${normalizedSiteText("s.city")}
+            AND ${streetWords("(a.register_address->>'street') || ' ' || (a.register_address->>'houseNumber')")}=${streetWords("s.address")}
+        )
+      ) AS same
+    ), source_cabinets AS (
       SELECT e."circleKCabinet"->>'id' AS cabinet,
         array_agg(e."powerKW" ORDER BY e."powerKW") AS powers,
         max(alt.power_kw) AS alternate_power,
@@ -57,7 +71,7 @@ export const circleKCabinetProofSQL = `s.provider_id='ionity_ecomovement' AND s.
         count(*) BETWEEN 1 AND 2 AND count(r.alternate_power)<=1 AND
         bool_and((r.valid AND '${ccs}'=ANY(r.strongest)
           AND cardinality(r.standards)=1+(r.alternate_power IS NOT NULL)::int) IS TRUE)
-          AND (count(r.native_identity)=0 OR (count(*)=2 AND count(r.native_identity)=2
+          AND (count(r.native_identity)=0 OR (count(r.native_identity)=count(*)
             AND count(DISTINCT r.native_identity)=1)) AS valid
       FROM register_points r GROUP BY r.location_id
     )

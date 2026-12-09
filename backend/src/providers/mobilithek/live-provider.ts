@@ -49,6 +49,22 @@ interface FeedOptions {
 export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed> {
   const fetcher = options.fetchImplementation ?? fetch;
   const now = options.now ?? (() => new Date());
+  const baseline = options.cursor;
+  const revision = Date.parse(baseline?.siteInventoryObservedAt ?? "");
+  let canKeepCatalogue = Number.isFinite(revision) && revision <= +now();
+  // A transport failure supplies no new static evidence. An explicitly changed,
+  // unhealthy or unlicensed source does invalidate the previous catalogue.
+  const inspectSource = (payload: unknown) => {
+    try {
+      const source = relaySourceMetadata(payload, provider);
+      if (source.static_status !== "ACTIVE" || source.static_error_count !== 0 ||
+        Date.parse(sourceInstant(source.static_data_updated_at, now().toISOString())) !== revision) canKeepCatalogue = false;
+      return source;
+    } catch (error) {
+      canKeepCatalogue = false;
+      throw error;
+    }
+  };
   try {
     // The bulk relay can still return 429 after two attempts on the same national page.
     const relayFetcher = withRelayBackoff(fetcher, undefined, provider === "ionity_ecomovement" ? 3 : 2);
@@ -56,7 +72,7 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
     const deadline = AbortSignal.timeout(ecoMovement ? ecoMovementCatalogueDeadlineMs : catalogueDeadlineMs);
     const budget = ecoMovement ? { remainingBytes: 64 * MiB } : undefined;
     try {
-      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true, budget);
+      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true, inspectSource, budget);
     } catch (error) {
       if (ecoMovement && error instanceof InventoryDrift && error.collection === locationsPath) {
         // Only a full Eco-Movement reconciliation paginates locations. No rows from
@@ -64,28 +80,36 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
         const wait = options.waitForInventoryChange ?? ((ms, signal) => sleep(ms, undefined, { signal }));
         await wait(ecoMovementRestartDelayMs, deadline);
         deadline.throwIfAborted();
-        return await readRelay(provider, relayFetcher, now, undefined, deadline, true, budget);
+        return await readRelay(provider, relayFetcher, now, undefined, deadline, true, inspectSource, budget);
       }
       // A structurally incomplete location view cannot define withdrawals. Retry the ordinary
       // flat status feed with new accumulators and the remaining task budget.
       if (!(error instanceof IncompleteLocationSnapshot)) throw error;
-      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, false);
+      canKeepCatalogue = false;
+      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, false, inspectSource);
     }
   } catch (error) {
     if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
     const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${directPublications[provider].publication}/file/noauth`;
     const payload = await readJSON(url, fetcher, AbortSignal.timeout(10_000), 24 * MiB);
     const feed = readGermanDatex(provider, payload, now().toISOString());
-    return { ...feed, sha256: digest([feed.sha256, "no-site-inventory"]), siteInventories: [] };
+    // DATEX describes status. It has no list of civic addresses, equipment or
+    // competing sites. Keep the original OCPI receipt and cursor on transport
+    // outages; repeated direct polls must never extend the static evidence.
+    const retained = baseline && canKeepCatalogue && +now() - revision <= maximumStaticImportAgeMs
+      ? baseline.fullFetchedAt : undefined;
+    return { ...feed, sha256: digest([feed.sha256, retained ?? "no-site-inventory"]),
+      ...(retained ? { retainedRelayFullAt: retained } : { siteInventories: [] }) };
   }
 }
 
 async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date,
-  cursor: FeedOptions["cursor"], catalogueSignal: AbortSignal, allowCombined: boolean, budget?: DownloadByteBudget): Promise<GermanLiveFeed> {
+  cursor: FeedOptions["cursor"], catalogueSignal: AbortSignal, allowCombined: boolean,
+  inspectSource: (payload: unknown) => Record<string, unknown>, budget?: DownloadByteBudget): Promise<GermanLiveFeed> {
   const started = now();
   const signal = AbortSignal.any([catalogueSignal, AbortSignal.timeout(relayDownloadTimeoutMs)]);
   const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB, undefined, budget);
-  const source = relaySourceMetadata(catalogue, provider);
+  const source = inspectSource(catalogue);
   if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new Error("Operator relay is unavailable.");
   if (source.static_status !== "ACTIVE" || source.static_error_count !== 0) throw new Error("Operator inventory is unavailable.");
   const staticTime = sourceInstant(source.static_data_updated_at, now().toISOString());
@@ -227,7 +251,7 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
     }
   }
   if (ecoMovement || combined || (!incremental && total > pageSize)) {
-    const after = relaySourceMetadata(await readJSON(`${relayBase}/v1/sources`, fetcher, locations ? catalogueSignal : signal, MiB, undefined, budget), provider);
+    const after = inspectSource(await readJSON(`${relayBase}/v1/sources`, fetcher, locations ? catalogueSignal : signal, MiB, undefined, budget));
     if (after.realtime_status !== "ACTIVE" || after.realtime_error_count !== 0 ||
       sourceInstant(after.realtime_data_updated_at, now().toISOString()) < sourceTime) throw new Error("Operator relay changed health or regressed during reconciliation.");
     if (after.static_status !== "ACTIVE" || after.static_error_count !== 0 || sourceInstant(after.static_data_updated_at, now().toISOString()) !== staticTime) {
