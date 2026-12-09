@@ -254,7 +254,7 @@ image, release and test window. Run the other release checks, including a filter
 backup restore in isolated Staging resources when the restore scope changes.
 The standard CI and production release gates continue to apply to their releases.
 
-The manual Staging window for `1975b9690930` covers the Eco-Movement delta lookup from `cd6794a0c361`. The release-specific receipt records the actual database refresh and the previously approved test conditions.
+On 2026-12-09 Staging candidate `1975b9690930` tested the Eco-Movement delta lookup from `cd6794a0c361`. The isolated writer published all 1,000 public sample records correctly. Three attempts on the candidate received HTTP 503. A source probe returned HTTP 429. The candidate stayed at zero traffic and `a15db60d8bba` continued serving the iPhone app. The release-specific controller `8a40f0ee3936` has been retired.
 
 On 2026-12-09 Staging release `a15db60d8bba` deployed `bbbf1fcecaad` for the Circle K, E.ON and JET iPhone test. The operator recorded the skipped throttling test and verified the historical isolation result against the deployed gateway. The schema 25 restore passed in an isolated database. The release-specific controller `181976228031` has been retired.
 
