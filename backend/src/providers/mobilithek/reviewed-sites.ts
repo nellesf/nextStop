@@ -22,9 +22,16 @@ interface SiteReview {
   readonly latitude: number;
   readonly longitude: number;
   readonly nativeEvseIds: readonly string[];
+  readonly relayOwner?: string;
+  readonly relayPowerWatts?: number;
+  /** One registered EVSE exposes two mutually exclusive cables as separate status IDs. */
+  readonly sharedOutlet?: {
+    readonly primary: string; readonly secondary: string; readonly secondaryWatts: number;
+    readonly spiriiOutlet: string; readonly registerRecord: string;
+  };
 }
 
-// Reviewed 2026-12-07 against the public 2026-11-12 register and full OCPI operator locations.
+// Reviewed against the public 2026-11-12 register and full OCPI operator locations.
 // A review links two complete sets. The order of IDs establishes no relation to the order of anonymous register slots.
 const registerStations = (latitude: number, longitude: number, pointCount: number, ...sourceRecordIds: string[]) =>
   sourceRecordIds.map(sourceRecordId => ({ sourceRecordId, pointCount, latitude, longitude }));
@@ -62,9 +69,24 @@ const reviews: readonly SiteReview[] = [
     relayAddress: "A9 Köschinger Forst", latitude: 48.837085, longitude: 11.469313,
     nativeEvseIds: ["DE*IOY*E100401", "DE*IOY*E100402", "DE*IOY*E100403", "DE*IOY*E100404", "DE*IOY*E100405", "DE*IOY*E100406"],
   },
+  {
+    id: "alsfeld-circle-k-v1", providerId: "ionity_ecomovement", operatorName: "Circle K Deutschland GmbH",
+    registerLocations: registerStations(50.733329, 9.240842, 1, "1032229", "1032230", "1032231", "1032232"),
+    registryStreet: "Pfefferhöhe", registryHouseNumber: "18", registryCity: "Alsfeld", registryPostalCode: "36304",
+    powerKW: 175, relayPowerWatts: 174_800, locationId: "316755", nativeSiteId: "Spirii-32529",
+    relayOperator: "Spirii", relayOwner: "Circle K", relayAddress: "Autohof Pfefferhoehe 18",
+    latitude: 50.733066, longitude: 9.241991,
+    nativeEvseIds: ["DE*CKE*EXD124140*01*1", "DE*CKE*EXD124140*02*1", "DE*CKE*EXD124140*03*1", "DE*CKE*EXD124140*04*1"],
+    sharedOutlet: { primary: "DE*CKE*EXD124140*04*1", secondary: "DE*CKE*EXD124140*04*2",
+      secondaryWatts: 100_280, spiriiOutlet: "40957", registerRecord: "1032232" },
+  },
 ];
 
-export const reviewedGermanSites = reviews.map(site => ({ ...site, evseKeys: site.nativeEvseIds.map(id => id.replaceAll("*", "")) }));
+export const reviewedGermanSites = reviews.map(site => {
+  const sourceIds = site.sharedOutlet ? [...site.nativeEvseIds, site.sharedOutlet.secondary] : site.nativeEvseIds;
+  return { ...site, evseKeys: site.nativeEvseIds.map(id => id.replaceAll("*", "")),
+    sourceKeys: sourceIds.map(id => id.replaceAll("*", "")), sourceIds };
+});
 export type ReviewedGermanSite = (typeof reviewedGermanSites)[number];
 
 const maximumSiteBytes = 256 * 1024;
@@ -76,29 +98,42 @@ export function reviewedSiteReadings(site: ReviewedGermanSite, input: unknown) {
   if (data.publish !== true || data.id !== site.locationId || data.original_id !== site.nativeSiteId ||
     data.source !== providers[site.providerId].relay || record(data.operator).name !== site.relayOperator ||
     data.country !== "DEU" || data.city !== site.registryCity || data.postal_code !== site.registryPostalCode ||
-    data.address !== site.relayAddress || coordinates.latitude !== site.latitude || coordinates.longitude !== site.longitude) {
+    data.address !== site.relayAddress || coordinates.latitude !== site.latitude || coordinates.longitude !== site.longitude ||
+    (site.relayOwner && record(data.owner).name !== site.relayOwner)) {
     throw new Error("Reviewed operator location changed.");
   }
   const readings = new Map<string, { state: ReturnType<typeof ocpiStatus>; observedAt: string | undefined; point: Readonly<Record<string, unknown>> }>();
+  const physicalOutlets = new Set<string>();
   for (const station of list(data.charging_pool)) {
     for (const raw of list(record(station).evses)) {
       const point = record(raw);
       const id = point.evse_id;
-      if (typeof id !== "string" || !site.nativeEvseIds.includes(id) || point.presence !== "PRESENT") {
+      if (typeof id !== "string" || !site.sourceIds.includes(id) || point.presence !== "PRESENT") {
         throw new Error("Reviewed operator EVSE changed.");
       }
       const key = id.replaceAll("*", "");
       const connectors = list(point.connectors);
       if (readings.has(key) || connectors.length !== 1) throw new Error("Reviewed operator inventory is ambiguous.");
       const plug = record(connectors[0]);
-      if (plug.standard !== "IEC_62196_T2_COMBO" || plug.power_type !== "DC" || plug.max_electric_power !== site.powerKW * 1_000) {
+      const shared = site.sharedOutlet;
+      const secondary = id === shared?.secondary;
+      const expectedWatts = secondary ? shared.secondaryWatts : (site.relayPowerWatts ?? site.powerKW * 1_000);
+      if (shared) {
+        const outlet = typeof point.original_uid === "string" && /^(\d+)\*\d+$/u.exec(point.original_uid)?.[1];
+        if (!outlet || (outlet === shared.spiriiOutlet) !== (secondary || id === shared.primary) || plug.format !== "CABLE") {
+          throw new Error("Reviewed physical outlet identity changed.");
+        }
+        physicalOutlets.add(outlet);
+      }
+      if (plug.standard !== (secondary ? "CHADEMO" : "IEC_62196_T2_COMBO") || plug.power_type !== "DC" || plug.max_electric_power !== expectedWatts) {
         throw new Error("Reviewed EVSE power or connector changed.");
       }
       readings.set(key, { point, state: ocpiStatus(point.status),
         observedAt: point.status_last_updated == null ? undefined : instant(point.status_last_updated) });
     }
   }
-  if (readings.size !== site.evseKeys.length) throw new Error("Incomplete reviewed site inventory.");
+  if (readings.size !== site.sourceKeys.length) throw new Error("Incomplete reviewed site inventory.");
+  if (site.sharedOutlet && physicalOutlets.size !== site.evseKeys.length) throw new Error("Ambiguous physical outlet inventory.");
   return readings;
 }
 
@@ -116,7 +151,7 @@ export async function verifyReportedSiteInventories(provider: GermanLiveProvider
   });
   const byKey = new Map(unverified.map(row => [row.providerEVSEKey, row]));
   const relevantSites = reviewedGermanSites.filter(site => site.providerId === provider &&
-    (options.recheckAll || site.evseKeys.some(key => byKey.has(key))));
+    ((options.recheckAll && !site.sharedOutlet) || site.sourceKeys.some(key => byKey.has(key))));
   if (!relevantSites.length) return unverified;
   const now = options.now ?? (() => new Date());
   const fetcher = options.fetchImplementation ?? fetch;
@@ -138,7 +173,8 @@ export async function verifyReportedSiteInventories(provider: GermanLiveProvider
       const fetchedAt = now().toISOString();
       const evidence: Evidence = { sourceUrl: url, sourceRecordId: site.nativeSiteId, observedAt: staticImport, fetchedAt,
         contentHash: digest([site.id, site.providerId, site.locationId, site.nativeSiteId, site.relayOperator, site.latitude, site.longitude,
-          site.relayAddress, site.powerKW, site.nativeEvseIds]) };
+          site.relayAddress, site.powerKW, site.nativeEvseIds,
+          ...(site.sharedOutlet ? [site.relayOwner, site.relayPowerWatts, site.sharedOutlet] : [])]) };
       const confirmed: NormalizedAvailabilityObservation[] = [];
       for (const [key, reading] of readings) {
         const row = byKey.get(key);
@@ -147,7 +183,7 @@ export async function verifyReportedSiteInventories(provider: GermanLiveProvider
           confirmed.push(row);
         }
       }
-      if (options.recheckAll && confirmed.length !== site.evseKeys.length) {
+      if (options.recheckAll && confirmed.length !== site.sourceKeys.length) {
         options.withdrawals?.add(site.id);
         return;
       }

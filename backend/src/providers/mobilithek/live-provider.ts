@@ -111,6 +111,10 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   };
   let recognized = false;
   let unverifiable = false;
+  const updatedOutletReviews = new Set<string>();
+  const reviewedSites = reviewedGermanSites.filter(site => site.providerId === provider);
+  const outletReviewsByKey = new Map(reviewedSites.filter(site => site.sharedOutlet)
+    .flatMap(site => site.sourceKeys.map(key => [key, site.id] as const)));
   const addPoint = (value: unknown) => {
     const point = record(value);
     const relayUid = ecoMovement && typeof point.uid === "string" ? point.uid : undefined;
@@ -120,6 +124,8 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
       const key = relayUid && cursor?.ecoMovementEVSEKeys?.get(relayUid);
       if (!key) return;
       if (key !== relayEVSEKey(provider, point.evse_id)) throw new Error("Scoped relay EVSE identity changed.");
+      const review = outletReviewsByKey.get(key);
+      if (review) updatedOutletReviews.add(review);
     }
     const fetchedAt = now().toISOString();
     try {
@@ -144,7 +150,6 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   };
   let siteCatalogue = locations ? new GermanSiteCatalogue(provider, staticTime) : undefined;
   const nestedUIDs = new Set<string>();
-  const reviewedSites = reviewedGermanSites.filter(site => site.providerId === provider);
   const reviewedLocations = new Map<string, unknown>();
   const addLocation = (raw: unknown) => {
     const location = record(raw);
@@ -190,6 +195,12 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
     // Recheck the complete reviewed site's EVSE list even when none of its statuses changed in this delta.
     for (const site of reviewedSites) {
       if (ecoMovement) {
+        // A static revision already forces a full location scan. An unchanged shared
+        // outlet needs no additional location request during an unrelated status delta.
+        if (site.sharedOutlet && !updatedOutletReviews.has(site.id)) {
+          if (+started - Date.parse(staticTime) > maximumStaticImportAgeMs) withdrawals.add(site.id);
+          continue;
+        }
         try {
           const location = await readJSON(`${relayBase}/ocpi/3.0/locations/${site.locationId}`, fetcher, signal, 256 * 1024, countBytes);
           const readings = reviewedSiteReadings(site, location);

@@ -5,6 +5,7 @@ import { AvailabilityContextCodec, CandidateAvailability, HTTPRefreshSignal, Inv
 import { createApp } from "../../src/api/app.js";
 import { DemandLiveRefresh, createLiveRefreshApp } from "../../src/jobs/demand-live-refresh.js";
 import type { LiveProviderId } from "../../src/domain/live-provider.js";
+import type { LiveRefreshTarget } from "../../src/application/live-refresh-request.js";
 import type { LiveRefreshLease } from "../../src/persistence/live-refresh-control.js";
 
 const now = new Date("2026-10-04T10:00:00Z");
@@ -32,7 +33,7 @@ void test("availability context binds projection, power, kind, purpose and one-h
 });
 
 void test("only requested providers signal independently; availability survives a source outage", async () => { await Promise.resolve();
-  const signals: LiveProviderId[] = [];
+  const signals: LiveRefreshTarget[] = [];
   let refreshProviders: LiveProviderId[] = [];
   const reader = new CandidateAvailability(codec, { read: () => Promise.resolve({ candidates: response.candidates, refreshProviders }) },
     { signal: async (id) => { await Promise.resolve(); signals.push(id); if (id === "chargecloud") throw new Error("offline"); return true; } }, () => now);
@@ -48,6 +49,18 @@ void test("only requested providers signal independently; availability survives 
     { signal: async () => { await Promise.resolve(); throw new Error("private URL and credential must never escape"); } }, () => now);
   assert.deepEqual(await offline.read(request), response);
   await assert.rejects(reader.read({ ...request, candidates: [...request.candidates, ...request.candidates] }), InvalidAvailabilityContextError);
+});
+
+void test("each availability read signals at most five distinct public sites", async () => {
+  const signals: LiveRefreshTarget[] = [];
+  const ids = Array.from({ length: 8 }, (_, i) => `50000000-0000-4000-8000-00000000000${i}`);
+  const service = new CandidateAvailability(codec, { read: () => Promise.resolve({ candidates: response.candidates,
+    refreshProviders: [], refreshSiteIds: [ids[0]!, ...ids] }) },
+  { signal: (target) => { signals.push(target); return Promise.resolve(true); } }, () => now);
+  assert.equal((await service.read(request)).refreshPending, true);
+  assert.deepEqual(signals, ids.slice(0, 5).map((anchorLocationId) => ({
+    providerId: "viafrei", projectionId: context.projectionId, anchorLocationId,
+  })));
 });
 
 void test("private refresh client has a fixed Docker destination, only provider body and bounded request", async () => { await Promise.resolve();

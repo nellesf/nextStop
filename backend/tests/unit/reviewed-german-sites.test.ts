@@ -17,11 +17,30 @@ function pointObservation(site = ewe, id = site.nativeEvseIds[0]!): NormalizedAv
 
 function location(site: ReviewedGermanSite) {
   return { id: site.locationId, original_id: site.nativeSiteId, publish: true, source: providers[site.providerId].relay,
-    operator: { name: site.relayOperator }, country: "DEU", city: site.registryCity, postal_code: site.registryPostalCode,
+    operator: { name: site.relayOperator }, owner: { name: site.relayOwner }, country: "DEU", city: site.registryCity, postal_code: site.registryPostalCode,
     address: site.relayAddress, coordinates: { latitude: site.latitude, longitude: site.longitude },
-    charging_pool: [{ evses: site.nativeEvseIds.map(evse_id => ({ evse_id, status: "CHARGING", presence: "PRESENT",
-      status_last_updated: reported, connectors: [{ standard: "IEC_62196_T2_COMBO", power_type: "DC", max_electric_power: site.powerKW * 1_000 }] })) }] };
+    charging_pool: [{ evses: site.sourceIds.map((evse_id,i) => {
+      const shared = site.sharedOutlet;
+      const secondary = evse_id === shared?.secondary;
+      return { evse_id, status: "CHARGING", presence: "PRESENT", status_last_updated: reported,
+        original_uid: [secondary || evse_id === shared?.primary ? shared?.spiriiOutlet : i, i+100].join("*"),
+        connectors: [{ standard: secondary ? "CHADEMO" : "IEC_62196_T2_COMBO", power_type: "DC", format: "CABLE",
+          max_electric_power: secondary ? shared.secondaryWatts : (site.relayPowerWatts ?? site.powerKW * 1_000) }] };
+    }) }] };
 }
+
+void test("the Alsfeld review rejects a changed owner, shared outlet wiring or connector power", async () => {
+  const site = reviewedGermanSites.find(s => s.sharedOutlet)!;
+  for (const mutate of [
+    (s: ReturnType<typeof location>) => { s.owner.name = "Another brand"; },
+    (s: ReturnType<typeof location>) => { s.charging_pool[0]!.evses[4]!.original_uid = "10002*205423"; },
+    (s: ReturnType<typeof location>) => { s.charging_pool[0]!.evses[4]!.connectors[0]!.max_electric_power += 1000; },
+  ]) {
+    const source = location(site); mutate(source);
+    const row = pointObservation(site);
+    assert.deepEqual(await verifyReportedSiteInventories(site.providerId, [row], {fetchImplementation:client(site,source),now}), [row]);
+  }
+});
 
 function catalog(site: ReviewedGermanSite) {
   const source = providers[site.providerId];

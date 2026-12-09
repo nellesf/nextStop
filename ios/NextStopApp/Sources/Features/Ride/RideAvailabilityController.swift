@@ -56,6 +56,7 @@ final class RideAvailabilityController: ObservableObject {
     var observations: [Date] = []
     var deadlines: [Date] = []
     var hasReportedValidity = false
+    var staleReports: [Date] = []
     for candidate in result.candidates {
       guard result.eligibleOperatorNames?.contains(operatorName) ?? true,
         let summary = candidate.park.operatorChargingPoints.first(where: { $0.name == operatorName }
@@ -91,13 +92,14 @@ final class RideAvailabilityController: ObservableObject {
         observations.append(observed)
         deadlines.append(expiry)
         hasReportedValidity = hasReportedValidity || value.validUntil != nil
+        if let staleReport = value.staleReportAt { staleReports.append(staleReport) }
       }
     }
     return try! ParkAvailability(
       knownAvailableCount: available, knownUnavailableCount: unavailable,
       unknownCount: total - available - unavailable, totalCount: total,
       lastLiveObservationAt: observations.max(),
-      validUntil: hasReportedValidity ? deadlines.min() : nil)
+      validUntil: hasReportedValidity ? deadlines.min() : nil, staleReportAt: staleReports.min())
   }
 
   func refresh(

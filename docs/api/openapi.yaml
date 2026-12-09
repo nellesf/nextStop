@@ -1014,6 +1014,10 @@ components:
         total: { type: integer, minimum: 1 }
         complete: { type: boolean }
         observedAt: { type: [string, 'null'], format: date-time }
+        staleReportAt:
+          type: string
+          format: date-time
+          description: Oldest contributing observation that its source explicitly marks as stale.
         validUntil:
           type: string
           format: date-time

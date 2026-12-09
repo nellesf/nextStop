@@ -75,6 +75,23 @@ void test("incomplete or conflicting source evidence cannot certify a partial in
   }
 });
 
+void test("Circle K needs Eco-Movement owner, platform and homogeneous CCS EVSE identities", () => {
+  const source = { ...location("ionity_ecomovement", "CKE"), operator: { name: "Spirii" }, owner: { name: "Circle K" } };
+  const read = (sample: typeof source) => {
+    const catalogue = new GermanSiteCatalogue("ionity_ecomovement", staticTime);
+    catalogue.add(sample, fetchedAt);
+    return catalogue.result()[0]?.operatorName;
+  };
+  assert.equal(read(source), "Circle K");
+  assert.equal(read({ ...source, owner: { name: "Another owner" } }), "Spirii");
+  assert.equal(read({ ...source, operator: { name: "Another operator" } }), "Another operator");
+  const mixed = structuredClone(source);
+  mixed.charging_pool[0]!.evses[0]!.evse_id = "DE*XYZ*E1";
+  assert.equal(read(mixed), undefined);
+  source.charging_pool[0]!.evses[0]!.connectors[0]!.standard = "CHADEMO";
+  assert.equal(read(source), undefined);
+});
+
 void test("complete national read can certify a group; an incomplete or shifted catalogue keeps ordinary statuses and clears proofs", async () => {
   const sample = location("enbw");
   const metadata = { uid: sample.source, attribution_license: "cc-by/4.0", attribution_contributor: "EnBW AG",

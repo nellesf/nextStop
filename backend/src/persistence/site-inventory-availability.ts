@@ -92,7 +92,7 @@ unresolved_locations AS MATERIALIZED (
     SELECT FROM verified_inventories s WHERE s.id=m.id AND m.charging_point_id=ANY(s.point_ids))
   UNION ALL
   SELECT s.id,NULL::uuid,s.operator_name,e."evseKey",ARRAY[s.provider_id],
-    'canonical:' || e."evseKey",NULL::text,true
+    'canonical:' || e."evseKey",NULL::text,false,true
   FROM verified_inventories s CROSS JOIN LATERAL jsonb_to_recordset(s.points) AS e("evseKey" text,"powerKW" integer)
   WHERE e."powerKW" >= $3
 ), catalog_refresh AS (

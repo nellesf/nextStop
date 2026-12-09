@@ -6,6 +6,23 @@ import XCTest
 
 @MainActor
 final class ChargingAvailabilityTests: XCTestCase {
+  func testOlderSourceReportShowsTimestampWithLastReportedCount() throws {
+    let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
+    let reading = try ParkAvailability(knownAvailableCount: 7, knownUnavailableCount: 1,
+      unknownCount: 0, totalCount: 8, lastLiveObservationAt: timestamp,
+      validUntil: timestamp.addingTimeInterval(60_000), staleReportAt: timestamp)
+    let locale = Locale(identifier: "de_DE")
+    let text = LocalizedFormat.availability(reading, showAllUnknown: false, locale: locale) { key in
+      switch key {
+      case "ride.result.availability.complete.format": return "%lld frei gemeldet"
+      case "ride.result.availability.stale.format": return "%@ · Ältere Meldung vom %@"
+      default: XCTFail("Unexpected key \(key)"); return ""
+      }
+    }
+    let stamp = timestamp.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: locale))
+    XCTAssertEqual(text, "7 frei gemeldet · Ältere Meldung vom \(stamp)")
+  }
+
   func testAvailablePointFilterShowsUnknownCountWithoutClaimingConfirmedAvailability() throws {
     let reading = try ParkAvailability(knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: 4, totalCount: 4)
     XCTAssertNil(LocalizedFormat.availability(reading, showAllUnknown: false))

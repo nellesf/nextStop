@@ -48,6 +48,8 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
   /// The server may confirm an unchanged state until a deadline within the search context.
   /// Legacy responses expire five minutes after the original observation.
   public let validUntil: Date?
+  /// Oldest included status that the source explicitly marks as stale.
+  public let staleReportAt: Date?
 
   public var effectiveExpiry: Date? {
     lastLiveObservationAt.map { validUntil ?? $0.addingTimeInterval(Self.maximumLiveAge) }
@@ -68,7 +70,8 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
     unknownCount: Int,
     totalCount: Int,
     lastLiveObservationAt: Date? = nil,
-    validUntil: Date? = nil
+    validUntil: Date? = nil,
+    staleReportAt: Date? = nil
   ) throws {
     guard knownAvailableCount >= 0,
       knownUnavailableCount >= 0,
@@ -92,5 +95,6 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
     self.totalCount = totalCount
     self.lastLiveObservationAt = lastLiveObservationAt
     self.validUntil = validUntil
+    self.staleReportAt = staleReportAt
   }
 }

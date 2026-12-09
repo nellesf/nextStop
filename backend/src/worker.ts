@@ -3,6 +3,8 @@ import { refreshLiveProvider } from "./jobs/refresh-providers.js";
 import { PostgresLiveRefreshControl } from "./persistence/live-refresh-control.js";
 import { ProviderIngestionCoordinator } from "./jobs/provider-ingestion-coordinator.js";
 import { createDatabasePool } from "./persistence/database.js";
+import { ViaFreiClient } from "./providers/viafrei/client.js";
+import { refreshViaFreiSite } from "./persistence/viafrei-cache.js";
 
 const databaseURL = process.env.DATABASE_URL;
 if (databaseURL === undefined) {
@@ -21,10 +23,12 @@ const refreshControlPool = demandLiveAvailability ? createDatabasePool(databaseU
   applicationName: "nextstop-live-refresh-control", maxConnections: 2,
   connectionTimeoutMilliseconds: 500, queryTimeoutMilliseconds: 750, statementTimeoutMilliseconds: 500,
 }) : undefined;
+const viaFrei = new ViaFreiClient();
 const demandRefresh = refreshControlPool === undefined ? undefined : new DemandLiveRefresh(
   new PostgresLiveRefreshControl(refreshControlPool),
   (lease) => refreshLiveProvider(pool, lease.providerId, { liveRefreshLease: lease }),
   () => writeOperationalLog("warn", { event: "live-provider-refresh-failed" }, "On-demand availability refresh failed; existing data retained."),
+  (site) => refreshViaFreiSite(pool, site.projectionId, site.anchorLocationId, viaFrei),
 );
 const refreshApp = demandRefresh === undefined ? undefined : createLiveRefreshApp(demandRefresh, process.env.LIVE_REFRESH_TOKEN ?? "");
 const coordinator = new ProviderIngestionCoordinator(

@@ -3,7 +3,7 @@ import type { GermanSiteInventory } from "../domain/live-provider.js";
 import { exactGermanPointSQL, germanPointProvidersSQL } from "./point-live-providers.js";
 import { reviewedGermanSites } from "../providers/mobilithek/reviewed-sites.js";
 
-export const reviewedGermanKeys = reviewedGermanSites.flatMap(site => site.evseKeys);
+export const reviewedGermanKeys = reviewedGermanSites.flatMap(site => site.sourceKeys);
 
 // The input CTE supplies a batch of normalized rows. Resolve the entire key set before looking up
 // locations; a correlated lookup can build a bitmap of the whole projection for each individual EVSE.

@@ -123,11 +123,14 @@ diagnostic service. Google Cloud is still a hosting processor and must be disclo
 
 ### Backend to data providers
 
-Ingestion is independent of user requests. Never proxy a user's route to national
-or operator providers. Scheduled jobs fetch/cache regional provider data, and
-searches use the local normalized PostGIS projection. Restaurant ingestion likewise
-downloads Geofabrik-hosted OSM extracts on a schedule. No route, location,
-criteria, or other request data is sent to OpenStreetMap or Geofabrik.
+Searches use the local normalized PostGIS projection. Scheduled jobs import static
+data, including Geofabrik-hosted OSM restaurant extracts. Availability requests can
+refresh a shared operator feed or the cached status of an individual public station.
+For JET and E.ON Drive Infrastructure the backend queries ViaFrei using coordinates
+from the public charging register. If several stations are returned, it can look up
+one public station from that response to verify its source. ViaFrei sees the public
+station coordinates and the time of the request. The driver's location, route,
+destination, power filter and device identifiers stay out of provider requests.
 
 ## Retention and logging
 

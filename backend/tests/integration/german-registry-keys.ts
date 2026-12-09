@@ -36,7 +36,7 @@ export async function verifyGermanRegistryKeys(pool: Pool): Promise<void> {
     await add(current, keys[2]!, 1, true, inactive);
     await add(current, keys[3]!, 1, false);
     // A DEU location can carry an EVSE ID issued by a CPO outside Germany.
-    const additional = ["DEFASE4900301", "DEBPEE0FB170101", "DETNMEGLELLI01191", "NLEXAE123"];
+    const additional = ["DEFASE4900301", "DEBPEE0FB170101", "DETNMEGLELLI01191", "NLEXAE123", "DEEDRE320001461"];
     for (const key of additional) await add(current, key, 1);
     for (const [index, providerId] of (["ewe_go", "ionity_ecomovement"] as const).entries()) {
       const snapshotId = snapshots[index]!;

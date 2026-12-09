@@ -111,6 +111,8 @@ export interface ParkAvailability {
   readonly complete: boolean;
   readonly observedAt?: string | null;
   readonly validUntil?: string;
+  /** Oldest contributing report explicitly marked stale by its publisher. */
+  readonly staleReportAt?: string;
 }
 
 export interface SourceSummary {

@@ -192,6 +192,7 @@ const availabilitySchema = {
     complete: { type: "boolean" },
     observedAt: { type: ["string", "null"], format: "date-time" },
     validUntil: { type: "string", format: "date-time" },
+    staleReportAt: { type: "string", format: "date-time" },
   },
 } as const;
 

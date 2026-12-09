@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { verifyGermanLiveAvailability } from "./german-live-regression.js";
 import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
+import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
 import { verifyPowerGroupAvailability } from "./power-group-availability.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
@@ -100,6 +101,9 @@ void test(
     });
     await context.test("reviewed operator inventory counts require a complete matching selection", async () => {
       await verifyReviewedGermanSite(pool);
+    });
+    await context.test("ViaFrei site requests coalesce and cannot double-count or misapply power groups", async () => {
+      await verifyViaFreiSiteAvailability(pool);
     });
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);

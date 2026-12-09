@@ -3,6 +3,7 @@ import type { LiveProviderId } from "../domain/live-provider.js";
 import { pointLiveProvidersSQL } from "./point-live-providers.js";
 import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-site-availability.js";
 import { siteInventoryMembershipsSQL } from "./site-inventory-availability.js";
+import { viaFreiTargetsSQL, viaFreiOperatorSQL } from "./viafrei-targets.js";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext,
   type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection } from "../application/candidate-availability.js";
 
@@ -10,6 +11,9 @@ interface Row {
   readonly id: string; readonly operatorNames: string[]; readonly total: number;
   readonly knownAvailable: number; readonly knownUnavailable: number; readonly observedAt: Date | null;
   readonly swissObservedAt: Date | null;
+  readonly staleReportAt: Date | null;
+  readonly refreshSiteIds: string[];
+  readonly siteRefreshPending: boolean;
   readonly refreshProviders: LiveProviderId[];
 }
 
@@ -41,10 +45,14 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
         row.swissObservedAt.getTime() + availabilityLimits.maximumAgeSeconds * 1_000);
       return { ...selection, availability: { knownAvailable: row.knownAvailable, knownUnavailable: row.knownUnavailable,
         unknown, total: row.total, complete: unknown === 0,
+        ...(row.staleReportAt == null ? {} : { staleReportAt: row.staleReportAt.toISOString() }),
         ...(context.germanStatusPolicy === "lastReported" && row.observedAt !== null ? { validUntil: new Date(validUntil).toISOString() } : {}),
         ...(row.observedAt === null ? {} : { observedAt: row.observedAt.toISOString() }) } };
     });
-    return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort() };
+    const refreshSiteIds = [...new Set(result.rows.flatMap((row) => row.refreshSiteIds))];
+    return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort(),
+      ...(refreshSiteIds.length ? { refreshSiteIds } : {}),
+      ...(result.rows.some((row) => row.siteRefreshPending) ? { siteRefreshPending: true } : {}) };
   }
 }
 
@@ -78,9 +86,12 @@ WITH requested AS (
 ), ${reviewedSiteMembershipsSQL}, ${siteInventoryMembershipsSQL}, evses AS (
   SELECT membership.id, membership.evse_key,
     (array_agg(membership.operator_name ORDER BY membership.charging_point_id, membership.operator_name))[1] AS operator_name,
-    CASE WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
+    CASE WHEN bool_or(membership.shared_connectors AND observation.availability_state IN ('occupied','reserved')) THEN 'occupied'
+      WHEN bool_or(membership.shared_connectors AND observation.availability_state IS NULL) THEN 'unknown'
+      WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
       THEN 'unknown' ELSE min(observation.availability_state) END AS state,
     min(observation.observed_at) FILTER (WHERE observation.availability_state <> 'unknown') AS observed_at,
+    count(observation.source_reference) > 0 AS has_observation,
     min(LEAST(observation.observed_at, snapshot.observed_at)) FILTER (
       WHERE source.provider_id = 'ich_tanke_strom' AND observation.availability_state <> 'unknown') AS swiss_observed_at,
     array_agg(DISTINCT source.provider_id) FILTER (WHERE source.provider_id IS NOT NULL AND
@@ -95,15 +106,10 @@ WITH requested AS (
   -- The primary key guarantees at most one observation here. Keep this a bounded
   -- lookup even when the planner estimates many more requested EVSEs than exist.
   LEFT JOIN LATERAL (
-    SELECT reading.availability_state, reading.observed_at, reading.source_reference
-    FROM nextstop.availability_observations reading
-    WHERE reading.snapshot_id = snapshot.id AND reading.provider_evse_key = membership.provider_evse_key
-      AND reading.provider_id = source.provider_id AND reading.observed_at <= $7
-      AND (reading.observed_at > $5 OR (NOT $9 AND reading.observed_at = $5)
-        OR ($9 AND source.provider_id <> 'ich_tanke_strom'))
-    LIMIT 1
-  ) observation ON ((membership.site_id IS NULL AND NOT membership.catalog_match) OR (
-      (membership.catalog_match OR observation.source_reference ->> 'verifiedSiteInventory' = membership.site_id)
+    -- Keep the receipt even when a contradictory report disqualifies its state.
+    -- An operator-wide fallback must never replace such an unresolved conflict.
+    SELECT CASE WHEN ((membership.site_id IS NULL AND NOT membership.catalog_match) OR (
+      (membership.catalog_match OR reading.source_reference ->> 'verifiedSiteInventory' = membership.site_id)
       AND NOT EXISTS (
         SELECT FROM nextstop.availability_snapshots other_snapshot
         JOIN nextstop.availability_observations other ON other.snapshot_id = other_snapshot.id
@@ -113,18 +119,42 @@ WITH requested AS (
           AND other_snapshot.observed_at <= $7 AND ($9 OR other_snapshot.observed_at >= $5)
           AND other.provider_id = other_snapshot.provider_id AND other.provider_evse_key = membership.provider_evse_key
           AND other.observed_at <= $7 AND ($9 OR other.observed_at >= $5)
-          AND other.availability_state <> observation.availability_state)))
+          AND other.availability_state <> reading.availability_state))) THEN reading.availability_state END AS availability_state,
+      reading.observed_at, reading.source_reference
+    FROM nextstop.availability_observations reading
+    WHERE reading.snapshot_id = snapshot.id AND reading.provider_evse_key = membership.provider_evse_key
+      AND reading.provider_id = source.provider_id AND reading.observed_at <= $7
+      AND (reading.observed_at > $5 OR (NOT $9 AND reading.observed_at = $5)
+        OR ($9 AND source.provider_id <> 'ich_tanke_strom'))
+    LIMIT 1
+  ) observation ON true
   GROUP BY membership.id, membership.evse_key
 ), selected_evses AS (
   SELECT evses.* FROM evses JOIN requested ON requested.id = evses.id
     AND evses.operator_name = ANY(requested."operatorNames")
-)
+), ${viaFreiTargetsSQL}, site_totals AS (
+  SELECT id, sum(known_available)::int AS available, sum(known_unavailable)::int AS unavailable,
+    min(observed_at) AS observed_at,
+    min(observed_at) FILTER (WHERE reported_stale AND known_available + known_unavailable > 0) AS stale_report_at,
+    array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh) AS refresh_sites,
+    bool_or(refresh_pending) AS refresh_pending
+  FROM viafrei_targets GROUP BY id
+), candidate_totals AS (
 SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS "operatorNames", count(*)::int AS total,
-  count(*) FILTER (WHERE state = 'available')::int AS "knownAvailable",
-  count(*) FILTER (WHERE state IN ('occupied','reserved','out_of_service'))::int AS "knownUnavailable",
-  min(observed_at) FILTER (WHERE state <> 'unknown') AS "observedAt",
+  count(*) FILTER (WHERE state = 'available')::int AS available,
+  count(*) FILTER (WHERE state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
+  min(observed_at) FILTER (WHERE state <> 'unknown') AS observed_at,
   min(swiss_observed_at) FILTER (WHERE state <> 'unknown') AS "swissObservedAt",
   ARRAY(SELECT unnest(evse.refresh_providers) FROM selected_evses evse WHERE evse.id = selected.id
+      AND (NOT $9 OR evse.has_observation OR ${viaFreiOperatorSQL("evse.operator_name")} IS NULL)
     UNION SELECT provider FROM catalog_refresh WHERE EXISTS (
-      SELECT FROM unresolved_locations location WHERE location.id=selected.id) ORDER BY 1) AS "refreshProviders"
-FROM selected_evses selected GROUP BY selected.id`;
+      SELECT FROM unresolved_locations location WHERE location.id=selected.id
+        AND ${viaFreiOperatorSQL("location.operator_name")} IS NULL) ORDER BY 1) AS "refreshProviders"
+FROM selected_evses selected GROUP BY selected.id
+)
+SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swissObservedAt", candidate."refreshProviders",
+  candidate.available + coalesce(site.available,0) AS "knownAvailable",
+  candidate.unavailable + coalesce(site.unavailable,0) AS "knownUnavailable",
+  least(candidate.observed_at, site.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",
+  coalesce(site.refresh_sites, '{}'::uuid[]) AS "refreshSiteIds", coalesce(site.refresh_pending,false) AS "siteRefreshPending"
+FROM candidate_totals candidate LEFT JOIN site_totals site USING (id)`;

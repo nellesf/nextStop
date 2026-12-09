@@ -8,7 +8,8 @@ refresh timing is not an availability safeguard.
 
 The static projection provides the list of EVSEs and the power-qualified counts.
 In demand mode, the secondary availability endpoint reads the selected parks from
-the current provider snapshots. A missing or older-than-60-seconds snapshot for
+the current provider snapshots and any eligible site reports. For snapshot
+providers, a missing or older-than-60-seconds snapshot for
 an eligible provider can trigger one shared refresh. The service sends only the
 provider identifier to the private handler. Each feed has its own cooldown of
 60 seconds and a fenced ten-minute database lease. The API can return the cached
@@ -24,6 +25,7 @@ expire after five minutes, including during an outage.
 | `ewe_go` | [EWE, Mobilithek](https://mobilithek.info/offers/1006184570533171200) | MobiData BW source `datex2_ewe`, German EWE EVSEs |
 | `enbw` | [EnBW AG, Mobilithek](https://mobilithek.info/offers/907575401287241728) | MobiData BW source `datex2_enbw`, German EBW EVSEs |
 | `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, all operators at published German locations. The original task and database ID is retained across upgrades. |
+| `viafrei` | [Monta (JET)](https://mobilithek.info/offers/963870983660167168) and [Ampeco (EDRI)](https://mobilithek.info/offers/972842599324557312) | One public operator site on demand through the [ViaFrei MCP](https://viafrei.de/de/connect). |
 | `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Existing national static and real-time feeds |
 
 The worker checks the source identifier, license, real-time import health and
@@ -81,6 +83,15 @@ unsupported or ambiguous site can still use exact EVSE matches. For the
 Ingolstadt device check, examine the four EnBW EVSEs at Eriagstraße 13 and
 compare only its two 300 kW EVSEs to the operator row.
 
+For Circle K, check the Eco-Movement owner (`Circle K`), operator (`Spirii`),
+and `DE*CKE` point identifiers. Automatic inventory matching also needs
+matching single-CCS equipment throughout the site. At the reviewed Alsfeld
+location 316755, verify all five cable identifiers, their four physical
+outlets and the register connector profiles. The ordinary Eco-Movement
+baseline verifies that mapping. A status delta for either cable of the
+shared outlet rechecks the published site. In Heuchelheim, E.ON Drive Germany
+uses the existing exact EVSE mapping. Both use the shared Eco-Movement import.
+
 The static import also checks confirmed operator capacity as described in
 [ADR 0022](../adr/0022-german-live-and-park-availability.md). Run the ordinary
 charging static import after the current complete operator catalogues have
@@ -106,7 +117,7 @@ the discrepancy, verify the operator's current count again. At the same park
 and power threshold, verify that available, unavailable and unknown EVSEs
 add up to the displayed operator total.
 
-Apply migrations through 0024 and the matching role grants before rolling out the
+Apply migrations through 0025 and the matching role grants before rolling out the
 candidate API and worker. The worker writes `nextstop.german_site_inventories`;
 the candidate API and filtered backup role read this table. The active German snapshot records its register projection,
 last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in
@@ -117,6 +128,40 @@ observe the same Swiss lock. Check the last attempt and success by provider,
 the active snapshot time and record count, and then the known/unknown counts for
 a power-qualified park. Repeat with an unmatchable ID to verify the unknown
 path. Candidate search itself performs no provider downloads.
+
+### Targeted site reads for JET and E.ON Drive Infrastructure
+
+The authenticated availability request can enqueue `viafrei` with the signed
+projection's ID and a public register location ID. Each availability request
+can enqueue at most five distinct sites. The private worker looks
+up the charging station coordinates in that projection. ViaFrei receives
+only public infrastructure coordinates, a fixed 1 km radius, a result limit
+and the response language. When several records are returned, a second query
+at the matched public station isolates the attribution. Both calls share a
+12-second deadline. Each worker allows two concurrent site reads and up to
+twelve site reads per minute. It honors HTTP 429 backoff. Idle sites produce
+no polling traffic.
+
+To diagnose an unknown result, check the operator's complete register site
+and the expected publisher, address, distance (at most 100 m), station ID,
+total and minimum power in the returned site record. Ambiguous neighbourhoods,
+an incomplete selection or an existing per-EVSE observation prevent an
+aggregate from filling the row. JET and EDRI each require the two publication
+credits in the [source matrix](../research/charging-data-sources.md). An
+additional or changed licence or a share-alike result cannot supply a count.
+
+Migration 0025 creates `nextstop.viafrei_site_cache`, keyed by projection and
+register location. Check `observation` for the source ID, counts, source time,
+fetch time, source stale flag, hash and credits. A 45-second fenced lease
+coalesces site reads. A successful count has a 60-second cooldown. On a
+transport or validation error the worker retains the previous observation,
+marks the failed attempt and waits five minutes before retrying on demand.
+A completed check with no verified site clears its previous count and has the
+same five-minute cooldown. Conflicting counts at the same source time are
+suppressed until a newer observation resolves them. The app marks retained
+reported counts as stale when the source flags them or the latest fetch
+failed. Cleanup runs during requested site reads and removes up to 64 rows
+per read for pruned or missing projections after seven days of inactivity.
 
 ### Upgrading from IONITY-only to nationwide Eco-Movement coverage
 

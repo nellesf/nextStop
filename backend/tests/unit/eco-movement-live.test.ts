@@ -95,6 +95,7 @@ void test("Eco-Movement status deltas accept only identifier pairs proven by the
   assert.ok(changes);
   assert.equal(changes.searchParams.get("last_updated_since"), before(180));
   assert.equal(changes.searchParams.get("source_uid"), source.uid);
+  assert.ok(calls.every(url => !url.pathname.endsWith("/locations/316755")));
   assert.deepEqual(delta.observations.map(row => [row.providerEVSEKey, row.state, row.sourceReference.relayEVSEUid]), [["ATHTBE3", "occupied", "11"]]);
   const withdrawn = await read([{ ...point("12", "DE*ABC*E1"), presence: "REMOVED", last_updated: before(25) }], cursor).feed;
   assert.deepEqual(withdrawn.observations.map(row => [row.providerEVSEKey, row.state, row.observedAt, row.sourceReference.removed]),
@@ -106,6 +107,16 @@ void test("Eco-Movement status deltas accept only identifier pairs proven by the
   assert.equal(fresh.kind, "snapshot");
   assert.equal(fresh.inventoryScope, "published_DEU_locations");
   assert.equal(fresh.observations[0]?.providerEVSEKey, "DEABCE2");
+});
+
+void test("a change to the alternate Circle K cable revalidates the shared outlet once", async () => {
+  const nativeId = "DE*CKE*EXD124140*04*2";
+  const cursor = { fullFetchedAt: before(120), lastFetchedAt: before(60), siteInventoryObservedAt: source.static_data_updated_at,
+    ecoMovementEVSEKeys: new Map([["263032512",nativeId.replaceAll("*","")]]) };
+  const { calls, feed } = read([point("263032512",nativeId,"CHARGING")], cursor);
+  // The fake location endpoint returns 404. Any stored review must be withdrawn.
+  assert.ok((await feed).withdrawnSiteInventoryIds?.includes("alsfeld-circle-k-v1"));
+  assert.equal(calls.filter(url => url.pathname.endsWith("/locations/316755")).length,1);
 });
 
 void test("an unsteady Eco-Movement inventory or duplicate nested relay UID never replaces the full baseline", async () => {

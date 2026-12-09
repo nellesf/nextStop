@@ -10,11 +10,15 @@ import { availabilityQuery, PostgresCandidateAvailability } from "../../src/pers
 import { reviewedSiteParameter } from "../../src/persistence/reviewed-site-availability.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
-import { reviewedGermanSites } from "../../src/providers/mobilithek/reviewed-sites.js";
+import { reviewedGermanSites, type ReviewedGermanSite } from "../../src/providers/mobilithek/reviewed-sites.js";
 
 export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
-  const site = reviewedGermanSites.find(s => s.providerId === "ewe_go");
-  assert.ok(site);
+  for (const site of reviewedGermanSites.filter(s => s.providerId === "ewe_go" || s.sharedOutlet)) {
+    await verifySite(pool, site);
+  }
+}
+
+async function verifySite(pool: Pool, site: ReviewedGermanSite): Promise<void> {
   const now = new Date("2026-12-07T11:04:00Z");
   const observedAt = now.toISOString();
   const providerId = bundesnetzagenturDescriptor.id;
@@ -28,7 +32,8 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
         houseNumber: site.registryHouseNumber, postalCode: site.registryPostalCode },
       chargingPoints: Array.from({ length: pointCount }, () => ({
         id: randomUUID(), identityDecision: "unresolved", maximumPowerKW: site.powerKW,
-        connectors: [{ sourceValue: "DC Fahrzeugkupplung Typ Combo 2 (CCS)", maximumPowerKW: site.powerKW }],
+        connectors: ["DC Fahrzeugkupplung Typ Combo 2 (CCS)", ...(site.sharedOutlet?.registerRecord === sourceRecordId ? ["DC CHAdeMO"] : [])]
+          .map(sourceValue => ({ sourceValue, maximumPowerKW: site.powerKW })),
         availability: { state: "unknown", isLive: false }, sourceReference,
       })),
     } };
@@ -60,7 +65,7 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
         quarantineCount: 0, observations: [{ providerEVSEKey: key, nativeIdentity: key, state: "occupied", observedAt,
           sourceReference: { providerId: site.providerId, sourceRecordId: key, qualityTier: "operator",
             observedAt, fetchedAt: observedAt, contentHash: "e".repeat(64), verifiedSiteInventory: site.id } }] }) });
-    await verifyAvailabilityPlan(pool, projectionId, park.id, site.operatorName, now);
+    if (!site.sharedOutlet) await verifyAvailabilityPlan(pool, projectionId, park.id, site.operatorName, now);
     for (const kind of ["park", "campus"] as const) {
       const current = await read(kind);
       assert.deepEqual(current.candidates[0]?.availability, { total: 4, knownAvailable: 0, knownUnavailable: 1,
@@ -69,6 +74,28 @@ export async function verifyReviewedGermanSite(pool: Pool): Promise<void> {
     const daysLater = await read("park", new Date(+now + 4 * 24 * 3600_000));
     assert.equal(daysLater.candidates[0]?.availability.knownUnavailable, 1);
     assert.deepEqual(daysLater.refreshProviders, [site.providerId]);
+    if (site.sharedOutlet) {
+      const { primary, secondary } = site.sharedOutlet;
+      const sharedKeys = [primary, secondary].map(id => id.replaceAll("*", ""));
+      const insert = async (keys: string[]) => pool.query(`INSERT INTO nextstop.availability_observations
+        (snapshot_id,provider_id,provider_evse_key,native_identity,availability_state,observed_at,source_reference)
+        SELECT s.id,s.provider_id,k,k,'available',$1,jsonb_build_object('verifiedSiteInventory',$2::text)
+        FROM nextstop.availability_snapshots s CROSS JOIN unnest($3::text[]) k WHERE s.provider_id=$4 AND s.status='active'`,
+        [now,site.id,keys,site.providerId]);
+      const counts = async () => {
+        const value = (await read()).candidates[0]!.availability;
+        return [value.knownAvailable,value.knownUnavailable,value.unknown,value.total];
+      };
+      await insert(sharedKeys.slice(0,1));
+      assert.deepEqual(await counts(),[0,1,3,4]); // The unreported alternate cable might be in use.
+      await insert(sharedKeys.slice(1));
+      assert.deepEqual(await counts(),[1,1,2,4]); // Two available cables, one available EVSE.
+      await pool.query("UPDATE nextstop.availability_observations SET availability_state='occupied' WHERE provider_id=$1 AND provider_evse_key=$2",
+        [site.providerId, sharedKeys[1]]);
+      assert.deepEqual(await counts(),[0,2,2,4]); // An active CHAdeMO session also occupies the CCS outlet.
+      await pool.query("DELETE FROM nextstop.availability_observations WHERE provider_id=$1 AND provider_evse_key=ANY($2)",
+        [site.providerId, sharedKeys]);
+    }
     const first = locations[0]?.chargingPoints[0];
     assert.ok(first);
     await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=50 WHERE projection_id=$1 AND charging_point_id=$2",

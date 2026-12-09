@@ -499,7 +499,8 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
         knownUnavailableCount: completePark ? availability.knownUnavailableCount : 0,
         unknownCount: completePark ? availability.unknownCount : retainedCount,
         totalCount: retainedCount,
-        lastLiveObservationAt: completePark ? availability.lastLiveObservationAt : nil
+        lastLiveObservationAt: completePark ? availability.lastLiveObservationAt : nil,
+        staleReportAt: completePark ? availability.staleReportAt : nil
       )
     }
     return
@@ -508,7 +509,8 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
         knownUnavailableCount: parkAvailability.reduce(0) { $0 + $1.knownUnavailableCount },
         unknownCount: parkAvailability.reduce(0) { $0 + $1.unknownCount },
         totalCount: parkAvailability.reduce(0) { $0 + $1.totalCount },
-        lastLiveObservationAt: parkAvailability.compactMap(\.lastLiveObservationAt).max()
+        lastLiveObservationAt: parkAvailability.compactMap(\.lastLiveObservationAt).max(),
+        staleReportAt: parkAvailability.compactMap(\.staleReportAt).min()
       )) ?? candidate.park.availability
   }
 

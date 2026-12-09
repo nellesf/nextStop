@@ -40,6 +40,29 @@ Search checks that evidence locally, using the existing signed availability
 context. Swiss per-EVSE matching and the park-wide minimum retain their existing
 semantics.
 
+### Circle K, E.ON and JET in Germany
+
+On 2026-12-09 the owner requested coverage for these three brands. Circle K
+and E.ON Drive Germany use the existing Eco-Movement publication. Eco-Movement
+can identify Circle K as the owner and Spirii as the platform. For an automatic
+Circle K inventory match, require both names, Circle K EVSE IDs and complete
+matching single-CCS inventories. At the reviewed Alsfeld site, one physical
+EVSE has separate CCS and CHAdeMO reports. Count it once. Either cable can
+block the EVSE and both must report available to count it as free. E.ON Drive
+Germany continues to use exact EVSE matches where available.
+
+JET Tankstellen Deutschland and E.ON Drive Infrastructure (EDRI) can also use
+site totals supplied by ViaFrei. Use this fallback only for a complete operator
+site with no individual observation for any selected EVSE. The signed selection,
+register inventory and reported EVSE total must agree. Require a unique site
+within 100 m, the same address including house number, the expected operator
+and source publications, and connector counts that reconcile with the total.
+For EDRI, the dedicated Ampeco publication can establish the operator when its
+brand field is empty. Every EVSE on both sides must meet the selected power
+minimum. A partial selection or ambiguous site remains unknown. Preserve the
+site report as an aggregate with its own provenance. Use its free, unavailable
+and unknown counts only for that operator.
+
 ### Operator-confirmed site capacity in Germany
 
 On 2026-12-09 the owner approved using an operator's confirmed complete
@@ -79,8 +102,14 @@ The optional minimum defaults to off for new and existing profiles and remains i
 3. Check live status in actual driving-distance order, in batches limited by the open result slots. If a candidate fails, check the next one. Stop when five results qualify and no remaining candidate can displace the fifth. A straight-line lower bound can prove this only when it is strictly greater than the fifth driving distance. Restaurant groups may require additional static pages to establish their membership and the distance of their nearest qualifying park.
 4. On iPhone and CarPlay, show reported free and unknown EVSEs for each displayed operator alongside its navigation option (owner decision, 2026-12-08). A restaurant result combines that operator's counts across the qualifying parks in the result. A current search reading for the same candidate and operator can be reused. For a mixed park, request each displayed operator's count through the signed availability endpoint. A missing breakdown contributes unknown EVSEs to the affected operator's row. Later display updates preserve the completed search and Apple navigation targets.
 
-With the optional minimum off, availability remains informational and the app can request the live overlay after displaying the five results. The backend shares provider snapshots and coalesces refreshes. An upstream provider receives no candidate IDs, operator selections, route, or profile from a driver's search.
+With the optional minimum off, availability remains informational and the app can request the live overlay after displaying the five results. The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. The app marks retained site counts when the source flags an old report or the latest fetch fails.
 
 ## Attribution and operations
 
 The chargecloud, Tesla and EWE publications use CC0. EnBW AG and Eco-Movement use CC BY 4.0. The redistributed MobiData BW dataset requires attribution under Data Licence Germany – Attribution 2.0. The app credits the original publishers and relay and explains the normalization. The [charging refresh runbook](../operations/charging-refresh.md) lists the sources, delivery limits, and database checks.
+
+ViaFrei relays Monta's JET status under CC0 1.0 and Monta's site inventory
+under Mobilithek's “Open Data (freie Nutzung)” designation. For Ampeco's EDRI
+publication the status carries the open-data designation and the site inventory
+uses CC0 1.0. Validate both credits and the licence metadata on each result.
+The app credits the original publisher, Mobilithek and ViaFrei. [ViaFrei source directory](https://viafrei.de/de/connect).

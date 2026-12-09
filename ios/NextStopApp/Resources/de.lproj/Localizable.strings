@@ -125,6 +125,7 @@
 "ride.error.title" = "Fahrt konnte nicht vorbereitet werden";
 "ride.result.availability.complete.format" = "%lld frei gemeldet";
 "ride.result.availability.partial.format" = "%lld frei gemeldet, %lld unbekannt";
+"ride.result.availability.stale.format" = "%@ · Ältere Meldung vom %@";
 "ride.result.driving_distance_to_stop.format" = "%lld km bis zum Ladestopp";
 "ride.result.matching_charging_points.format" = "%lld passende Ladepunkte";
 "ride.result.navigate" = "In Apple Maps öffnen";

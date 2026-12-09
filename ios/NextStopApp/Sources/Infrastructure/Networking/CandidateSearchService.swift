@@ -620,6 +620,11 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
         lastLiveObservationAt = nil
       }
       let validUntil = availability.validUntil.flatMap(parseServerDate)
+      let staleReportAt = availability.staleReportAt.flatMap(parseServerDate)
+      if availability.staleReportAt != nil {
+        guard let staleReportAt, staleReportAt <= generatedAt, lastLiveObservationAt != nil
+        else { throw CandidateSearchServiceError.invalidResponse }
+      }
       if availability.validUntil != nil {
         guard let validUntil, let lastLiveObservationAt, lastLiveObservationAt <= generatedAt,
           lastLiveObservationAt <= validUntil, validUntil.timeIntervalSince(generatedAt) <= 3_600
@@ -631,7 +636,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
         unknownCount: availability.unknown,
         totalCount: availability.total,
         lastLiveObservationAt: lastLiveObservationAt,
-        validUntil: validUntil
+        validUntil: validUntil, staleReportAt: staleReportAt
       )
       let sourceReferences = try sources.map { source in
         guard !source.id.isEmpty,
@@ -791,6 +796,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let complete: Bool
     let observedAt: String?
     let validUntil: String?
+    let staleReportAt: String?
   }
 
   struct SourceDTO: Decodable, Equatable {

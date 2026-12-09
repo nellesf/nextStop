@@ -5,6 +5,8 @@ import { createDatabasePool } from "./persistence/database.js";
 import { PostgresLiveRefreshControl } from "./persistence/live-refresh-control.js";
 import { deploymentRuntime, httpShutdownGraceMilliseconds } from "./runtime/deployment-runtime.js";
 import { installHTTPShutdown } from "./runtime/graceful-shutdown.js";
+import { ViaFreiClient } from "./providers/viafrei/client.js";
+import { refreshViaFreiSite } from "./persistence/viafrei-cache.js";
 
 // Deployed as a separate IAM-private service, never as a public-origin sidecar.
 const runtime = deploymentRuntime();
@@ -24,9 +26,10 @@ const controlPool = createDatabasePool(databaseURL, {
 });
 const controller = new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPool),
   (lease) => refreshLiveProvider(pool, lease.providerId, { liveRefreshLease: lease, inlineLiveRetention: false }));
+const viaFrei = new ViaFreiClient();
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), () => {
   process.stderr.write('{"event":"live_task_refresh_failed"}\n');
-});
+}, (site) => refreshViaFreiSite(pool, site.projectionId, site.anchorLocationId, viaFrei));
 app.addHook("onClose", async () => { await controlPool.end(); await pool.end(); });
 installHTTPShutdown(app, { graceMilliseconds: httpShutdownGraceMilliseconds(runtime) });
 await app.listen({ host: "0.0.0.0", port });

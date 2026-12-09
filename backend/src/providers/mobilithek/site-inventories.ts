@@ -72,7 +72,11 @@ export class GermanSiteCatalogue {
     if (typeof site.id !== "string" || !/^[1-9]\d{0,18}$/u.test(site.id)) throw new Error("Invalid relay location identifier.");
     const locationId = site.id;
     const nativeSiteId = text(site.original_id, 200);
-    const operatorName = text(fields(site.operator).name, 200);
+    const relayOperator = text(fields(site.operator).name, 200);
+    // At German Circle K sites the register names the owner, while Eco-Movement
+    // names its charging-platform provider as operator. Never alias Spirii alone.
+    const circleK = this.provider === "ionity_ecomovement" && relayOperator === "Spirii" && fields(site.owner).name === "Circle K";
+    const operatorName = circleK ? "Circle K" : relayOperator;
     const address = text(site.address, 300);
     const postalCode = text(site.postal_code, 5);
     const city = text(site.city, 200);
@@ -95,7 +99,10 @@ export class GermanSiteCatalogue {
         if (evseKey) this.claim("evse:" + evseKey, locationId);
         const connectors = members(point.connectors);
         const plug = connectors.length === 1 ? readPlug(connectors[0]) : undefined;
-        if (evseKey && point.presence === "PRESENT" &&
+        // Multi-standard Circle K outlets can have one relay ID per cable; the
+        // general single-connector inventory proof is restricted to CCS-only sites.
+        if (evseKey && (!circleK || (evseKey.startsWith("DECKEE") && plug?.connector === "DC Fahrzeugkupplung Typ Combo 2 (CCS)")) &&
+          point.presence === "PRESENT" &&
           point.status !== "REMOVED" && point.status !== "PLANNED" && plug) {
           points.push({ evseKey, ...plug });
         } else {
@@ -109,7 +116,8 @@ export class GermanSiteCatalogue {
     points.sort((a, b) => a.evseKey.localeCompare(b.evseKey));
     const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address, latitude, longitude, points };
     this.inventories.push({ ...identity, observedAt: this.staticTime, fetchedAt,
-      sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId, contentHash: digest(identity) });
+      sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId,
+      contentHash: digest(circleK ? { ...identity, relayOperator, owner: "Circle K" } : identity) });
   }
 
   result(): readonly GermanSiteInventory[] {

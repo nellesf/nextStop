@@ -29,6 +29,7 @@ import {
 import { ichTankeStromDescriptor } from "../providers/ich-tanke-strom/descriptor.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanLiveAttributions } from "../providers/mobilithek/sources.js";
+import { viaFreiAttributions } from "../providers/viafrei/attributions.js";
 import { germanLiveProviderIds } from "../domain/live-provider.js";
 import { pointLiveProvidersSQL } from "../persistence/point-live-providers.js";
 import { openStreetMapFoodPOIDescriptor } from "../providers/openstreetmap/descriptor.js";
@@ -198,6 +199,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       attributions: [
         ...(request.criteria.foodChain == null ? [] : [openStreetMapAttribution]),
         ...(projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? germanLiveAttributions : []),
+        ...(demandLiveAvailability && projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? viaFreiAttributions : []),
       ],
     };
   }

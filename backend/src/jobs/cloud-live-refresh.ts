@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { OAuth2Client } from "google-auth-library";
-import { liveProviderIds, type LiveProviderId } from "../domain/live-provider.js";
+import type { LiveProviderId } from "../domain/live-provider.js";
+import { liveRefreshRequestSchema, type LiveRefreshRequest, type SiteRefreshHandler } from "../application/live-refresh-request.js";
 import type { SearchAuthenticating } from "../api/bearer-authentication.js";
 import type { CloudLiveRefreshConfiguration } from "../application/cloud-tasks-refresh-signal.js";
 import type { LiveRefreshLease, LiveRefreshLeasing } from "../persistence/live-refresh-control.js";
@@ -45,19 +46,23 @@ export class GoogleTaskAuthenticator implements SearchAuthenticating {
 }
 
 export function createCloudLiveRefreshApp(controller: CloudLiveRefresh, authenticator: SearchAuthenticating,
-  failure: () => void = () => {}): FastifyInstance {
-  const app = Fastify({ logger: false, bodyLimit: 128, requestTimeout: 5_000,
+  failure: () => void = () => {}, refreshSite?: SiteRefreshHandler): FastifyInstance {
+  const app = Fastify({ logger: false, bodyLimit: 256, requestTimeout: 5_000,
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false, useDefaults: false } } });
   app.setErrorHandler((_error, _request, reply) => reply.status(400).send({ status: "rejected" }));
   app.get("/health", () => ({ status: "ok" }));
-  app.post<{ Body: { providerId: LiveProviderId } }>("/refresh", {
+  app.post<{ Body: LiveRefreshRequest }>("/refresh", {
     onRequest: async (request, reply) => {
       if (!await authenticator.isAuthorized(request.headers.authorization)) return reply.status(401).send({ status: "rejected" });
     },
-    schema: { body: { type: "object", additionalProperties: false, required: ["providerId"],
-      properties: { providerId: { enum: liveProviderIds, type: "string" } } } },
+    schema: { body: liveRefreshRequestSchema },
   }, async (request, reply) => {
     try {
+      if (request.body.providerId === "viafrei") {
+        if (refreshSite === undefined) return reply.status(503).send({ status: "unavailable" });
+        await refreshSite(request.body);
+        return reply.status(204).send();
+      }
       if (await controller.run(request.body.providerId) === "completed") return reply.status(204).send();
     } catch { failure(); }
     // Never acknowledge busy leases, failed fetches, fencing failures or failed

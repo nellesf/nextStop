@@ -42,7 +42,9 @@ appears.
 | Germany | Bundesnetzagentur Ladesäulenregister | Authoritative static locations, EVSE/power data; downloadable CSV | Official public register; no useful live availability in the register | Recommended first ingestion; exercises unknown-live behavior |
 | Germany | chargecloud and Tesla Germany via Mobilithek or MobiData BW | Dynamic EVSE status for a subset of register points | Operator data CC0. MobiData BW relay under DL-DE/BY 2.0 with attribution. See [ADR 0022](../adr/0022-german-live-and-park-availability.md). | Implemented for exact EVSE matches |
 | Germany | EWE Go and EnBW via MobiData BW | German EWE and EBW EVSE status | EWE uses CC0, EnBW AG uses CC BY 4.0. Relay under DL-DE/BY 2.0. | Exact EVSE matches and reviewed complete site inventories |
-| Germany | [Eco-Movement via MobiData BW](https://mobilithek.info/offers/955166494396665856) | Last reported EVSE status for all operators at published German locations, including IONITY, Fastned, Aral pulse and Shell Recharge | Eco-Movement CC BY 4.0, relay under DL-DE/BY 2.0. | Unique register EVSE identities and verified operator inventories. Coverage depends on source reports and register matches. |
+| Germany | [Eco-Movement via MobiData BW](https://mobilithek.info/offers/955166494396665856) | Last reported EVSE status for all operators at published German locations, including IONITY, Fastned, Aral pulse, Shell Recharge, Circle K and E.ON Drive Germany | Eco-Movement CC BY 4.0, relay under DL-DE/BY 2.0. | Unique register EVSE identities and verified operator inventories. Coverage depends on source reports and register matches. |
+| Germany | Monta ApS via Mobilithek and ViaFrei | JET Strom site availability | [Status, CC0 1.0](https://mobilithek.info/offers/963870983660167168) and [inventory, Open Data (freie Nutzung)](https://mobilithek.info/offers/963836072152719360) | Targeted fallback for the full power-qualified JET site. |
+| Germany | Ampeco Ltd. via Mobilithek and ViaFrei | E.ON Drive Infrastructure (EDRI) site availability | [Status, Open Data (freie Nutzung)](https://mobilithek.info/offers/972842599324557312) and [inventory, CC0 1.0](https://mobilithek.info/offers/972837891969273856) | Targeted fallback for the full power-qualified EDRI site. |
 | France | data.gouv.fr national IRVE base | Large consolidated static CSV/GeoJSON and APIs | Licence Ouverte / Open Licence | Early authority provider after vertical slice |
 | Netherlands | NDW DOT-NL | AFIR charging data, locations and dynamic status; OCPI/DATEX/GeoJSON access evolves | Official NAP platform managed for the ministry; open-data downloads/API | High-priority live provider |
 | Norway | NOBIL / Enova | Broad Norway/Sweden static and real-time data | Free registered API; CC BY 3.0 NO/NLOD references | High-priority non-EU provider |
@@ -169,6 +171,25 @@ Eriagstraße 13 without individual EVSE IDs. This is a reference case for
 automatic operator inventory matching. The nearby Numbat entries only had
 static MobiData records. A static entry alone cannot establish occupancy.
 [EnBW location 309618](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/309618).
+
+Checks on 2026-12-09 found eight 400 kW Circle K points in Nettetal and four
+175 kW points in Alsfeld. In Alsfeld the relay lists five cable IDs. Two
+of these identify CCS and CHAdeMO on the same Spirii outlet, consistent with
+the four physical EVSEs and the connector combinations in the German register.
+In Heuchelheim the two 400 kW E.ON Drive Germany EVSEs have identifiers in
+both datasets. [Nettetal](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/345698),
+[Alsfeld](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/316755),
+[Heuchelheim](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/358253).
+
+On the same date, the ViaFrei MCP returned operator site totals for JET in
+Laupheim (Monta) and EDRI in Karlsfeld (Ampeco). ViaFrei flagged the JET
+observation as stale. These are spot checks. The provider publishes counts by
+site, so a count for a mixed-power site cannot answer a query that selects
+only its higher-power EVSEs. ViaFrei offers rate-limited, account-free access
+during its setup phase. The worker uses its public MCP without Monta
+credentials or a direct Mobilithek subscription.
+[ViaFrei access and source directory](https://viafrei.de/de/connect),
+[charging tool contract](https://viafrei.de/de/developers).
 
 The complete combined shadow import on 2026-08-15 used the current 2026-07-28
 German CSV plus the current Swiss static feed. It produced 133,206 valid

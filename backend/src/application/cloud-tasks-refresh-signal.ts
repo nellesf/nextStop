@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { CloudTasksClient, type protos } from "@google-cloud/tasks";
 import type { LiveRefreshSignaling } from "./candidate-availability.js";
-import type { LiveProviderId } from "../domain/live-provider.js";
+import { refreshRequest, type LiveRefreshTarget } from "./live-refresh-request.js";
 import type { RuntimeEnvironment } from "../runtime/deployment-runtime.js";
 
 export const cloudLiveRefreshLimits = {
@@ -44,14 +44,17 @@ export interface LiveTaskCreating {
   close(): Promise<void>;
 }
 
-/** Only the fixed public provider identifier enters the durable queue. ADC supplies short-lived credentials. */
+/** The queue carries public data identifiers only. ADC supplies short-lived credentials. */
 export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
   constructor(private readonly configuration: CloudLiveRefreshConfiguration,
     private readonly client: LiveTaskCreating = new CloudTasksClient(), private readonly now: () => number = Date.now) {}
 
-  async signal(providerId: LiveProviderId): Promise<boolean> {
+  async signal(target: LiveRefreshTarget): Promise<boolean> {
     const window = Math.floor(this.now() / cloudLiveRefreshLimits.taskWindowMilliseconds);
-    const id = createHash("sha256").update(`${providerId}\0${this.configuration.queue}\0${window}`).digest("hex");
+    const body = refreshRequest(target);
+    const key = body.providerId === "viafrei"
+      ? `viafrei:${body.projectionId}:${body.anchorLocationId}` : body.providerId;
+    const id = createHash("sha256").update(`${key}\0${this.configuration.queue}\0${window}`).digest("hex");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const operation = this.client.createTask({
@@ -59,12 +62,12 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
         responseView: "BASIC",
         task: {
           name: `${this.configuration.queue}/tasks/${id}`,
-          dispatchDeadline: { seconds: providerId === "ionity_ecomovement"
+          dispatchDeadline: { seconds: body.providerId === "ionity_ecomovement"
             ? cloudLiveRefreshLimits.ecoMovementDispatchSeconds : cloudLiveRefreshLimits.dispatchSeconds },
           httpRequest: {
             httpMethod: "POST", url: this.configuration.target,
             headers: { "Content-Type": "application/json" },
-            body: Buffer.from(JSON.stringify({ providerId })),
+            body: Buffer.from(JSON.stringify(body)),
             oidcToken: { serviceAccountEmail: this.configuration.serviceAccount, audience: this.configuration.audience },
           },
         },
