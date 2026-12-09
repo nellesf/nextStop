@@ -7,15 +7,14 @@ responses, HTTP payloads or credentials. Existing production release tooling is
 not imported or modified.
 """
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 
-from render import (JOBS, PROJECT, REGISTRY, STAGING, TARGETS, log_exclusion,
+from render import (JOBS, PROJECT, STAGING, TARGETS, log_exclusion,
                     QUEUE, REGION, SCHEDULES, SERVICES, ConfigurationError, account,
                     canonical, release_id, render, validate, write_rendered)
 
@@ -231,24 +230,13 @@ def preflight(config, queue_exists, candidates_applied=False):
             raise ReleaseError("An unfinished maintenance execution must complete before release.")
 
 
-RECEIPT_GATES = {"apiReady", "authReady", "syntheticSearchPassed", "clientIPIsolationPassed",
-                 "loggingExclusionVerified", "jobsBudgetVerified", "privateIAMVerified", "artifactVerified",
-                 "filteredBackupRestorePassed", "liveTaskCompatibilityPassed", "xffPrefixResistancePassed",
-                 "idleScaleToZeroPassed", "databasePerformancePassed"}
-
-# Release-bound application of the standing manual staging iPhone approval. The standard
-# receipt verifier and the CI deployer continue to require a positive smoke result.
-OWNER_RELEASE = "a15db60d8bba"
-OWNER_COMMIT = "bbbf1fcecaad3332bbec896a7c29de4ea9245b78"
-OWNER_IMAGE = REGISTRY + "@sha256:6d0efa60913c4a40a0b33cb58379e3f2ff4b4a633894e884b1d0aecacf33dcfc"
-OWNER_APPROVAL = {"authorizedBy": "owner", "gate": "xffPrefixResistancePassed", "status": "skipped",
-                  "project": "nextstop-tech-testing", "projectNumber": "353471052580", "region": "europe-west1",
-                  "expiresAt": "2026-12-09T10:42:15Z"}
-
-
-def verify_receipt_binding(config, receipt, now, required):
-    if not isinstance(receipt, dict) or set(receipt) != required | {"release", "image", "commit", "verifiedAt"} or (
-        receipt["release"], receipt["image"], receipt["commit"]) != (
+def verify_receipt(config, receipt, now=None):
+    now = now or datetime.now(timezone.utc)
+    required = {"release", "image", "commit", "verifiedAt", "apiReady", "authReady", "syntheticSearchPassed",
+                "clientIPIsolationPassed", "loggingExclusionVerified", "jobsBudgetVerified", "privateIAMVerified",
+                "artifactVerified", "filteredBackupRestorePassed", "liveTaskCompatibilityPassed",
+                "xffPrefixResistancePassed", "idleScaleToZeroPassed", "databasePerformancePassed"}
+    if not isinstance(receipt, dict) or set(receipt) != required or (receipt["release"], receipt["image"], receipt["commit"]) != (
         release_id(config), config["backendImage"], config["commit"],
     ):
         raise ReleaseError("Verification receipt is not bound to this exact release.")
@@ -257,29 +245,8 @@ def verify_receipt_binding(config, receipt, now, required):
         seconds = (now - stamp).total_seconds()
     except (ValueError, TypeError, AttributeError):
         raise ReleaseError("Invalid verification timestamp.") from None
-    if not 0 <= seconds <= 3600:
-        raise ReleaseError("Candidate evidence must be verified within the last hour.")
-
-
-def verify_receipt(config, receipt, now=None):
-    verify_receipt_binding(config, receipt, now or datetime.now(timezone.utc), RECEIPT_GATES)
-    if any(receipt[key] is not True for key in RECEIPT_GATES):
+    if not 0 <= seconds <= 3600 or any(receipt[key] is not True for key in required - {"release", "image", "commit", "verifiedAt"}):
         raise ReleaseError("All candidate gates must pass within the last hour.")
-
-
-def verify_owner_receipt(config, receipt, now=None):
-    now = now or datetime.now(timezone.utc)
-    verify_receipt_binding(config, receipt, now, RECEIPT_GATES | {"ownerApproval"})
-    target = (config["environment"], config["project"], STAGING.number, config["region"])
-    deadline = datetime.fromisoformat(OWNER_APPROVAL["expiresAt"].replace("Z", "+00:00"))
-    if (target != ("staging", OWNER_APPROVAL["project"], OWNER_APPROVAL["projectNumber"], OWNER_APPROVAL["region"])
-            or (receipt["release"], receipt["commit"], receipt["image"]) != (OWNER_RELEASE, OWNER_COMMIT, OWNER_IMAGE)
-            or receipt["ownerApproval"] != OWNER_APPROVAL
-            or not deadline - timedelta(hours=1) <= now < deadline):
-        raise ReleaseError("Manual owner approval does not cover this release, target or time.")
-    if (receipt["xffPrefixResistancePassed"] is not False
-            or any(receipt[key] is not True for key in RECEIPT_GATES - {"xffPrefixResistancePassed"})):
-        raise ReleaseError("Manual evidence must declare the single approved skip and pass every other gate.")
 
 
 def promotion_plan(config):
@@ -317,11 +284,8 @@ def main():
     parser.add_argument("--queue-exists", action="store_true")
     parser.add_argument("--expected-plan-sha256")
     parser.add_argument("--verification", type=Path)
-    parser.add_argument("--owner-approval", choices=(OWNER_RELEASE,))
     args = parser.parse_args()
     try:
-        if args.owner_approval and (args.mode != "promote" or os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
-            raise ReleaseError("This owner approval is restricted to manual staging promotion.")
         if args.mode == "snapshot":
             print(json.dumps({"retainedTraffic": service_snapshot(current_services())}, indent=2))
             return
@@ -348,24 +312,13 @@ def main():
         else:
             if args.verification is None:
                 raise ReleaseError("A local candidate verification receipt is required.")
-            receipt = json.loads(args.verification.read_text())
-            if args.owner_approval:
-                verify_owner_receipt(config, receipt)
-                print(json.dumps({"phase": "promote", "release": OWNER_RELEASE, "commit": OWNER_COMMIT,
-                                  "image": OWNER_IMAGE, "xffPrefixResistancePassed": False,
-                                  "ownerApproval": OWNER_APPROVAL}), flush=True)
-            else:
-                verify_receipt(config, receipt)
+            verify_receipt(config, json.loads(args.verification.read_text()))
             commands = promotion_plan(config)
         for index, command in enumerate(commands, 1):
-            if args.owner_approval:
-                verify_owner_receipt(config, receipt)
             print(json.dumps({"phase": args.mode, "step": index, "state": "starting"}), flush=True)
             run(command, timeout=900)
             print(json.dumps({"phase": args.mode, "step": index, "state": "completed"}), flush=True)
         if args.mode == "promote" and config["retainedTraffic"].get("gateway"):
-            if args.owner_approval:
-                verify_owner_receipt(config, receipt)
             finalize_public_gateway(config)
     except (ReleaseError, ConfigurationError, OSError, ValueError, TypeError, KeyError) as error:
         # Known messages are fixed, not provider error text or secret-bearing config.

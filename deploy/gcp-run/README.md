@@ -254,6 +254,8 @@ image, release and test window. Run the other release checks, including a filter
 backup restore in isolated Staging resources when the restore scope changes.
 The standard CI and production release gates continue to apply to their releases.
 
+On 2026-12-09 Staging release `a15db60d8bba` deployed `bbbf1fcecaad` for the Circle K, E.ON and JET iPhone test. The operator recorded the skipped throttling test and verified the historical isolation result against the deployed gateway. The schema 25 restore passed in an isolated database. The release-specific controller `181976228031` has been retired.
+
 On 2026-12-09 staging release `a59a09d4a3b7` used the single-release controller `51802f6fcb685c3b709db0696f390b181492b75d`. The owner accepted the original client-isolation test after its independent verification against the deployed gateway configuration and recorded the forwarded-prefix test as skipped. The corrected national inventory and original observation timestamps were verified in Staging before its traffic change. The temporary controller has been retired.
 
 Staging candidate `f769d8eb60f1` used operator commit `4c7d8152626f88e66fcb5db1b2fd006dc6ae4a9a` on 2026-12-08. The owner accepted the original client-isolation test after verification of the deployed gateway configuration and recorded the forwarded-prefix test as skipped. A mixed-version refresh removed German EVSE bindings during acceptance. The candidate was never promoted and its single-release controller has been retired.
