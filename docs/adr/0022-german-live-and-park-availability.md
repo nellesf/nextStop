@@ -140,7 +140,12 @@ register has two or three distinct ratings and each physical EVSE has a single
 CCS outlet. Request the higher equipment thresholds only when a search needs a
 group, independently of the driver's chosen value. Verify the source site ID,
 publisher, source time, physical outlet counts and maximum power against the
-whole site and register. Use a group only at the exact threshold it reports.
+whole site and register. A minimum power selection is inclusive. A group can
+also serve a lower threshold when the register and the independent source
+identify every physical EVSE at the site with the same per-ID power and the
+two thresholds select identical sets of (EVSE ID, kW) pairs. This rule
+applies across operators. Preserve the threshold and time the source actually
+reported. An additional qualifying EVSE requires its own evidence.
 Retain the source hash for each group. When a group cannot be verified, the
 independently verified whole-site reading still serves whole-site selections.
 

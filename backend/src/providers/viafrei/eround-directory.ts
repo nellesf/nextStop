@@ -1,4 +1,5 @@
 import { geodesicDistanceMeters } from "../../domain/geodesy.js";
+import { verifiedPowerInventory, type IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
 import directory from "./eround-directory.generated.json" with { type: "json" };
 import type { DirectoryTarget, SiteRow, ViaFreiSite } from "./observation.js";
 import { registerCCS, type RegisterSitePoint } from "./reviewed-site-addresses.js";
@@ -7,6 +8,7 @@ type SourceSite = (typeof directory.sites)[number];
 type Station = SourceSite["stations"][number];
 
 export interface ERoundDirectoryTarget extends DirectoryTarget {
+  readonly verifiedOutlets?: readonly IdentifiedOutlet[];
   readonly address: string;
   readonly city: string;
   readonly postalCode: string;
@@ -91,7 +93,10 @@ function resolveDirectoryTarget(site: ViaFreiSite): ERoundDirectoryTarget | null
     }
   }
   const peak = Math.max(...points.map(point => point.powerKW));
+  const verifiedOutlets = verifiedPowerInventory(points.map(p => [p.evseKey, p.powerKW]),
+    source.stations.flatMap(s => s.points.map(p => [p.evse, p.kw] as const)));
   return { siteId: source.id, latitude: anchor.latitude, longitude: anchor.longitude, address, city: source.city,
+    ...(verifiedOutlets ? { verifiedOutlets } : {}),
     postalCode: source.postalCode, matchesEquipment(row) {
       if (!Array.isArray(row.connectors) || row.connectors.length !== 1 || row.maxPowerKw !== peak) return false;
       const connector: unknown = row.connectors[0];

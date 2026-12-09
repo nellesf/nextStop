@@ -42,7 +42,7 @@ export class ViaFreiClient {
         if (!observation) return null;
         const full = { ...observation, inventoryHash: eroundInventoryHash };
         if (!site.includePowerGroups) return full;
-        return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now);
+        return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now, target.verifiedOutlets);
       }
       if (site.operator === "vaylens") {
         const directory = await this.transport.search(site, candidateLimit, deadline, "LEW");

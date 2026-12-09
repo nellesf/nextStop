@@ -15,27 +15,31 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
   const provider = "ionity_ecomovement", operator = "Circle K Deutschland GmbH";
   const hash = "2".repeat(64), timestamp = at.toISOString(), register = bundesnetzagenturDescriptor.id;
   const updated = new Date(+at + 60_000), changeTime = updated.toISOString();
-  const coordinate = { latitude: 53.552, longitude: 9.91 };
+  // Saarbrücken, Martin-Luther-Str. 21. Cabinet and EVSE identifiers and ratings come
+  // from the register and Eco-Movement 318477. The availability states are test data.
+  const coordinate = { latitude: 49.238016, longitude: 7.005075 };
   const observations: NormalizedLocationObservation[] = [0,1].map(cabinet => {
-    const sourceReference = { providerId: register, sourceRecordId: String(1212345+cabinet),
+    const sourceReference = { providerId: register, sourceRecordId: String(1154084-cabinet),
       observedAt: timestamp, fetchedAt: timestamp, qualityTier: "authority" as const, contentHash: hash };
     return { rawPayload: {}, location: { id: randomUUID(), name: operator, operatorName: operator, coordinate, active: true,
-      address: { postalCode: "22765", city: "Hamburg", street: "Teststraße", houseNumber: "15" }, sourceReference,
-      chargingPoints: [0,1].map(point => ({ id: randomUUID(), identityDecision: "unresolved", maximumPowerKW: 300,
-        connectors: [{sourceValue:circleKCCS,maximumPowerKW:300},...(cabinet===0 && point===0
+      address: { postalCode: "66111", city: "Saarbrücken", street: "Martin-Luther-Str.", houseNumber: "21" }, sourceReference,
+      chargingPoints: [0,1].map(point => ({ id: randomUUID(), identityDecision: "unresolved", maximumPowerKW: 400,
+        nativeIdentity: cabinet === 0 ? "HYC_400_24BZ4670D" : "HYC_400_24BZ4671D",
+        connectors: [{sourceValue:circleKCCS,maximumPowerKW:400},...(cabinet===0 && point===0
           ? [{sourceValue:circleKCHAdeMO,maximumPowerKW:100}] : [])], sourceReference,
         availability:{state:"unknown",isLive:false} })) } };
   });
   const fixtures = [
-    ["101*1", "DE*CKE*E111111", "IEC_62196_T2_COMBO", 300000],
-    ["101*2", "DE*CKE*E111112", "IEC_62196_T2_COMBO", 300000],
-    ["101*3", "DE*CKE*E111113", "CHADEMO", 100000],
-    ["102*1", "DE*CKE*E111121", "IEC_62196_T2_COMBO", 300000],
-    ["102*2", "DE*CKE*E111122", "IEC_62196_T2_COMBO", 300000],
+    ["72622*240569", "DE*CKE*EXD002493*02*1", "IEC_62196_T2_COMBO", 400000],
+    ["72622*240571", "DE*CKE*EXD002493*02*3", "IEC_62196_T2_COMBO", 400000],
+    ["72622*240570", "DE*CKE*EXD002493*02*2", "CHADEMO", 200000],
+    ["69757*232571", "DE*CKE*EXD002493*01*1", "IEC_62196_T2_COMBO", 400000],
+    ["69757*232572", "DE*CKE*EXD002493*01*2", "IEC_62196_T2_COMBO", 400000],
   ] as const;
   const catalog = new GermanSiteCatalogue(provider,timestamp);
-  catalog.add({ id:"360004",original_id:"Spirii-999999",source:"datex2_ecomovement",publish:true,country:"DEU",
-    operator:{name:"Spirii"},owner:{name:"Circle K"},address:"Teststr. 15",postal_code:"22765",city:"Hamburg",coordinates:coordinate,
+  catalog.add({ id:"318477",original_id:"Spirii-50082",source:"datex2_ecomovement",publish:true,country:"DEU",
+    operator:{name:"Spirii"},owner:{name:"Circle K"},address:"Martin-Luther-Str. 21",postal_code:"66111",city:"Saarbrücken",
+    coordinates:{latitude:49.237831,longitude:7.005066},
     charging_pool:[{evses:fixtures.map(([original_uid,evse_id,standard,max_electric_power]) => ({
       original_uid, evse_id, status:"AVAILABLE",presence:"PRESENT",
       connectors:[{standard,max_electric_power,power_type:"DC",format:"CABLE"}],
@@ -45,7 +49,7 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
   const parks = buildChargingParkProjection(locations), campuses = buildChargingCampusProjection(locations,parks);
   const repo = new PostgresCandidateAvailability(pool);
   async function counts() {
-    const response = await repo.read({ projectionId,candidateKind:"campus",minimumPowerKW:300,
+    const response = await repo.read({ projectionId,candidateKind:"campus",minimumPowerKW:400,
       expiresAt:+updated+3600000,germanStatusPolicy:"lastReported" },[{id:campuses[0]!.id,operatorNames:[operator]}],updated);
     const v=response.candidates[0]!.availability;
     return [v.knownAvailable,v.knownUnavailable,v.unknown,v.total];
@@ -94,13 +98,35 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
     const pureCCS = mixed.map(p => ({evseKey:p.evseKey,powerKW:p.powerKW,connector:circleKCCS,
       circleKCabinet:{id:p.circleKCabinet!.id,connector:circleKCCS}}));
     const setInventory = (points: unknown) => pool.query(
-      "UPDATE nextstop.german_site_inventories SET points=$2 WHERE provider_id=$1 AND location_id='360004'",
+      "UPDATE nextstop.german_site_inventories SET points=$2 WHERE provider_id=$1 AND location_id='318477'",
       [provider,JSON.stringify(points)]);
     const registerPoint = locations[0]!.chargingPoints[0]!;
     const setConnectors = (connectors: typeof registerPoint.connectors) => pool.query(
       "UPDATE nextstop.normalized_charging_points SET connectors=$3 WHERE projection_id=$1 AND charging_point_id=$2",
       [projectionId,registerPoint.id,JSON.stringify(connectors)]);
     await setSerial(1,"HYC_400_24BZ1124D");
+    const withSourceAlternate = (powerKW: number | undefined) => mixed.map(point => {
+      const cabinet = point.circleKCabinet;
+      if (!cabinet?.alternate) return point;
+      return {...point,circleKCabinet:{...cabinet,alternate:{evseKey:cabinet.alternate.evseKey,powerKW}}};
+    });
+    const withRegisterAlternate = (maximumPowerKW: number) => registerPoint.connectors.map(plug =>
+      plug.sourceValue === circleKCHAdeMO ? {...plug,maximumPowerKW} : plug);
+    await setInventory(withSourceAlternate(100));
+    await setConnectors(withRegisterAlternate(200));
+    assert.deepEqual(await counts(),[4,0,0,4]); // Both sources agree that CCS alone reaches 400 kW.
+    for (const invalid of [undefined,0,-1,401,400]) {
+      await setInventory(withSourceAlternate(invalid));
+      assert.deepEqual(await counts(),[0,0,4,4]);
+    }
+    await setConnectors(withRegisterAlternate(400));
+    assert.deepEqual(await counts(),[4,0,0,4]); // Both cables at the same maximum in both inventories.
+    await setInventory(mixed);
+    for (const invalid of [0,-1,401,400]) {
+      await setConnectors(withRegisterAlternate(invalid));
+      assert.deepEqual(await counts(),[0,0,4,4]);
+    }
+    await setConnectors(registerPoint.connectors);
     await setInventory(pureCCS);
     assert.deepEqual(await counts(),[0,0,4,4]); // The register still has an alternate cable.
     await setConnectors(registerPoint.connectors.filter(c => c.sourceValue === circleKCCS));
@@ -120,15 +146,17 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
     }) });
     assert.deepEqual(await counts(),[3,1,0,4]);
     await pool.query("UPDATE nextstop.availability_observations SET availability_state='occupied' WHERE provider_id=$1 AND provider_evse_key=$2",
-      [provider,"DECKEE111112"]);
+      [provider,fixtures[1][1].replaceAll("*","")]);
     assert.deepEqual(await counts(),[2,1,1,4]);
     // A competing site claiming only the secondary cable still invalidates the association.
     await pool.query(`INSERT INTO nextstop.german_site_inventories
       (provider_id,location_id,native_site_id,operator_name,postal_code,city,address,latitude,longitude,
       points,observed_at,fetched_at,source_url,content_hash)
       SELECT provider_id,'360005','Spirii-999998',operator_name,'10115','Berlin','Teststr. 22',52.5,13.4,
-        jsonb_build_array(points->0 || '{"evseKey":"DECKEE222222"}'::jsonb),observed_at,fetched_at,source_url,content_hash
-      FROM nextstop.german_site_inventories WHERE provider_id=$1 AND location_id='360004'`, [provider]);
+        jsonb_build_array(mixed.point || '{"evseKey":"DECKEE222222"}'::jsonb),observed_at,fetched_at,source_url,content_hash
+      FROM nextstop.german_site_inventories CROSS JOIN LATERAL
+        (SELECT point FROM jsonb_array_elements(points) point WHERE point->'circleKCabinet' ? 'alternate' LIMIT 1) mixed
+      WHERE provider_id=$1 AND location_id='318477'`, [provider]);
     assert.deepEqual(await counts(),[0,0,4,4]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id=$1 AND location_id='360005'",[provider]);
     // Same total and same connector multiset, but the register would imply a three-position cabinet.
@@ -136,7 +164,7 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
       [locations[0]!.id,projectionId,locations[1]!.chargingPoints[0]!.id]);
     assert.deepEqual(await counts(),[0,0,4,4]);
   } finally {
-    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id=$1 AND location_id IN ('360004','360005')",[provider]);
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id=$1 AND location_id IN ('318477','360005')",[provider]);
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1 AND source_hash IN ($2,$3)",[provider,hash,"3".repeat(64)]);
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1",[projectionId]);
   }

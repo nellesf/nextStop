@@ -31,7 +31,8 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
   const evidence = [...(previous.powerGroups ?? []), ...(previous.withheldPowerGroups ?? [])];
   const contradiction = received.powerGroups?.some(group => evidence.some(other =>
     other.minimumPowerKW === group.minimumPowerKW && (other.total !== group.total ||
-    other.knownAvailable !== group.knownAvailable || other.knownUnavailable !== group.knownUnavailable || other.unknown !== group.unknown)));
+    other.knownAvailable !== group.knownAvailable || other.knownUnavailable !== group.knownUnavailable || other.unknown !== group.unknown ||
+    (other.qualifiedOutlets && group.qualifiedOutlets && JSON.stringify(other.qualifiedOutlets) !== JSON.stringify(group.qualifiedOutlets)))));
   const lastCheckedAt = checkedAt ?? previous.powerGroupsCheckedAt;
   if (previous.powerGroupsConflictAt || contradiction) {
     return { ...received, powerGroups: [], powerGroupsConflictAt: received.observedAt,

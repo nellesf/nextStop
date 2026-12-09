@@ -3,6 +3,7 @@ import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/
 import { germanGeographicMatchRadiusMeters } from "../../domain/live-provider.js";
 import { digest, list, record, sourceInstant } from "../mobilithek/observations.js";
 import { registerCCS, reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
+import type { IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
 
 export interface ViaFreiSite extends GeographicCoordinate {
   readonly operator: ViaFreiOperator;
@@ -19,6 +20,7 @@ export interface ViaFreiSite extends GeographicCoordinate {
 }
 
 export interface ViaFreiPowerGroup {
+  readonly qualifiedOutlets?: readonly IdentifiedOutlet[];
   readonly minimumPowerKW: number;
   readonly total: number;
   readonly knownAvailable: number;

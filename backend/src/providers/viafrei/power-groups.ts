@@ -1,4 +1,5 @@
 import { minimumPowerOptions } from "../../domain/candidate-search.js";
+import type { IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
 import { digest, list, record } from "../mobilithek/observations.js";
 import {
   coordinate, readObservation, sameIsolatedSite, searchRows,
@@ -16,10 +17,19 @@ function matchesCCS(row: SiteRow, total: number, maximumKW: number): boolean {
   return connector.type === "CCS2" && connector.count === total && connector.powerKw === maximumKW;
 }
 
+// Choose one public threshold per distinguishable hardware group, independent of the driver's filter.
+export function hardwareGroupMinima(sortedRatings: readonly number[], fullyIdentified: boolean): number[] {
+  return sortedRatings.slice(1).flatMap((rating, index) => {
+    const minimum = minimumPowerOptions.findLast(kw => kw <= rating && kw > sortedRatings[index]!);
+    return minimum !== undefined && (minimum === rating || fullyIdentified) ? [minimum] : [];
+  });
+}
+
 /** Each threshold and its expected inventory come from the complete public register site. */
 export async function readPowerGroups(
   site: ViaFreiSite, fullRow: SiteRow & { readonly siteId: string }, full: ViaFreiObservation,
   transport: ViaFreiTransport, deadline: AbortSignal, now: () => Date,
+  verifiedOutlets?: readonly IdentifiedOutlet[],
 ): Promise<ViaFreiObservation> {
   const points = site.registerPoints;
   if (points?.length !== full.total || !points.every(point =>
@@ -29,7 +39,7 @@ export async function readPowerGroups(
   const ratings = [...new Set(points.map(point => point.powerKW))].sort((a, b) => a - b);
   if (ratings.length < 2 || ratings.length > 3) return full;
   const maximumKW = ratings[ratings.length - 1]!;
-  const thresholds = minimumPowerOptions.filter(power => power > ratings[0]! && ratings.includes(power));
+  const thresholds = hardwareGroupMinima(ratings, verifiedOutlets !== undefined);
   if (!thresholds.length || !matchesCCS(fullRow, full.total, maximumKW)) return full;
 
   const groups: ViaFreiPowerGroup[] = [];
@@ -49,10 +59,13 @@ export async function readPowerGroups(
       // readObservation already validated occupied and outOfOrder as bounded integer counts.
       if (Number(status.occupied) > Number(previousStatus.occupied) ||
           Number(status.outOfOrder) > Number(previousStatus.outOfOrder)) return full;
+      const qualifiedOutlets = verifiedOutlets?.filter(([, power]) => power >= minimumPowerKW);
+      const proof = qualifiedOutlets?.length === expected ? { qualifiedOutlets } : {};
       groups.push({
+        ...proof,
         minimumPowerKW, total: part.total, knownAvailable: part.knownAvailable, knownUnavailable: part.knownUnavailable,
         unknown: part.unknown, observedAt: part.observedAt, stale: part.stale,
-        contentHash: digest({ minimumPowerKW, sourceHash: part.contentHash }),
+        contentHash: digest({ minimumPowerKW, sourceHash: part.contentHash, ...proof }),
       });
       previous = part;
       previousStatus = status;

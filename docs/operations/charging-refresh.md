@@ -97,6 +97,10 @@ For Circle K, check the Eco-Movement owner (`Circle K`), operator (`Spirii`),
 and `DE*CKE` point identifiers. For mixed CCS/CHAdeMO sites, check the
 source's per-cabinet cable IDs, register installation profiles and retained
 observations for both CCS and the shared cable after a full import and delta.
+At the same address, each inventory must show the same CCS maximum and the
+same cabinet connector layout. Compare a shared CHAdeMO cable as a weaker
+connector only when both ratings are positive and below the CCS maximum.
+A match based on coordinates and a different address requires equal cable ratings.
 The [Ingolstadt source record](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/318894)
 is one example. A full catalogue import makes the new equipment and verified
 retail operator associations available to searches. At the reviewed Alsfeld
@@ -228,7 +232,13 @@ A request for a mixed-power selection can also ask the worker to check the site'
 public equipment groups. The private task carries a boolean. The worker derives
 the thresholds from the complete register inventory. Look for `powerGroups` and
 `powerGroupsCheckedAt` in the same site record. Each directly reported group
-has its own count, source time and hash. A missing group on a positive whole-site
+has its own count, source time and hash. When both complete static inventories
+agree on every EVSE ID and rating, the group also records the sorted qualifying
+ID and kW pairs in `qualifiedOutlets`. For Pfalzwerke at Am Hochfeldweg 4,
+Ingolstadt, minima of 150, 300, 350 and 400 kW select the same six 400 kW
+points. The two 50 kW points remain outside these selections. Inspect the
+stored pairs when diagnosing a different threshold or an unknown count.
+A missing group on a positive whole-site
 record can be checked immediately on first demand. After an unsuccessful group
 check the worker waits five minutes before checking that group again.
 If the transfer of the first power-group response fails while the whole-site

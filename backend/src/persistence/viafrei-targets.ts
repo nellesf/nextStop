@@ -57,6 +57,9 @@ const anchorValid = `a.active AND a.source_reference->>'providerId'='${register}
 
 const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::int AS qualified_total,
     bool_or(p.maximum_power_kw = $3) AS has_threshold,
+    bool_and(p.canonical_evse_identity IS NOT NULL) AS fully_identified,
+    jsonb_agg(jsonb_build_array(p.canonical_evse_identity,p.maximum_power_kw)
+      ORDER BY p.canonical_evse_identity COLLATE "C") FILTER (WHERE p.maximum_power_kw >= $3) AS qualified_outlets,
     count(DISTINCT p.maximum_power_kw) BETWEEN 2 AND 3 AND bool_and((${simpleCCS}) IS TRUE) AS single_outlet_groups`;
 
 // An existing whole-site observation can be upgraded on first demand. An unsuccessful group
@@ -70,7 +73,7 @@ export const viaFreiRefreshDueSQL = (group: string, now: string) => `(CASE WHEN 
   ELSE cache.next_attempt_at IS NULL OR cache.next_attempt_at <= ${now} END)`;
 
 // The signed selection must cover this operator's entire site or an independently
-// reported group at the exact public power threshold. Individual readings take precedence.
+// reported group for exactly the selected physical outlets. Individual readings take precedence.
 export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators AS MATERIALIZED (
   SELECT DISTINCT id, operator_name FROM selected_evses
   WHERE $9 AND ${viaFreiOperatorSQL("operator_name")} IS NOT NULL
@@ -108,7 +111,9 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
   LEFT JOIN nextstop.viafrei_site_cache cache ON cache.projection_id=a.projection_id AND cache.anchor_id=a.location_id
   LEFT JOIN LATERAL (
     SELECT (array_agg(g))[1] AS value FROM jsonb_array_elements(cache.observation->'powerGroups') g
-    WHERE (g->>'minimumPowerKW')::numeric=$3 AND (g->>'total')::integer=scope.total
+    WHERE ((g->>'minimumPowerKW')::numeric=$3 OR ((g->>'minimumPowerKW')::numeric>$3
+      AND inv.fully_identified AND g->'qualifiedOutlets'=inv.qualified_outlets))
+      AND (g->>'total')::integer=scope.total
       AND g->>'observedAt'=cache.observation->>'observedAt'
     HAVING count(*)=1
   ) subgroup ON inv.total>scope.total
@@ -126,7 +131,8 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     THEN CASE WHEN inv.total=scope.total AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
       THEN cache.observation ELSE subgroup.value END END AS value) report
   WHERE ${anchorValid} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
-    AND (inv.total=scope.total OR (inv.has_threshold AND inv.single_outlet_groups))
+    AND (inv.total=scope.total OR (inv.single_outlet_groups AND (inv.has_threshold OR
+      (inv.fully_identified AND ${inDirectory("operators","a.operator_name")}))))
 )`;
 
 export const viaFreiWorkerSiteSQL = `WITH ${sourceDirectory("$3")} SELECT ${viaFreiOperatorSQL("a.operator_name")} AS operator,a.operator_name AS "registerOperator",

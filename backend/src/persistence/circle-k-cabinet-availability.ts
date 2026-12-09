@@ -15,6 +15,10 @@ const labelledCabinet = "^(" + serialLabel + "(" + model + delimiter + ")?|" + m
 export const circleKCabinetSerialSQL = (point: string) => `(${point}.native_identity ~* '${labelledCabinet}'
   AND ${point}.identity_decision='unresolved' AND ${point}.canonical_evse_identity IS NULL)`;
 
+// Zero represents a present, strictly weaker cable after validating its positive rating.
+// The geographic-only match still requires the exact equipment in both inventories.
+const alternateProfile = "CASE WHEN NOT scope.geographic AND alternate_power < powers[1] THEN 0 ELSE alternate_power END";
+
 // The source publishes cables, whereas one register location is one cabinet.
 // Compare complete multisets of cabinet profiles: each CCS provides one position,
 // and exactly one CCS in a mixed cabinet shares the additional CHAdeMO cable.
@@ -28,18 +32,22 @@ export const circleKCabinetProofSQL = `s.provider_id='ionity_ecomovement' AND s.
     WITH source_cabinets AS (
       SELECT e."circleKCabinet"->>'id' AS cabinet,
         array_agg(e."powerKW" ORDER BY e."powerKW") AS powers,
-        max((e."circleKCabinet"#>>'{alternate,powerKW}')::integer) AS alternate_power,
+        max(alt.power_kw) AS alternate_power,
         bool_and((e."circleKCabinet"->>'connector'='${ccs}'
           AND e."circleKCabinet"->>'id' ~ '^[0-9]+$' AND e."evseKey" LIKE 'DECKEE%'
-          AND e."powerKW">0) IS TRUE) AND count(*) BETWEEN 1 AND 2
+          AND e."powerKW">0 AND (NOT (e."circleKCabinet" ? 'alternate') OR
+            (alt.power_kw>0 AND alt.power_kw<=e."powerKW"
+             AND e."circleKCabinet"#>>'{alternate,evseKey}' LIKE 'DECKEE%'))) IS TRUE) AND count(*) BETWEEN 1 AND 2
           AND count(DISTINCT e."circleKCabinet")=1
           AND (count(e."circleKCabinet"->'alternate')=0 OR min(e."powerKW")=max(e."powerKW")) AS valid
       FROM jsonb_to_recordset(s.points) AS e("evseKey" text,"powerKW" integer,"circleKCabinet" jsonb)
+      CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(e."circleKCabinet"#>'{alternate,powerKW}')='number'
+        THEN (e."circleKCabinet"#>>'{alternate,powerKW}')::numeric END AS power_kw) alt
       GROUP BY e."circleKCabinet"->>'id'
     ), register_points AS (
       SELECT r.*, (
-        SELECT (plug->>'maximumPowerKW')::integer FROM jsonb_array_elements(r.connectors) plug
-        WHERE plug->>'sourceValue'='${chademo}' LIMIT 1
+        SELECT (plug->>'maximumPowerKW')::numeric FROM jsonb_array_elements(r.connectors) plug
+        WHERE plug->>'sourceValue'='${chademo}' AND jsonb_typeof(plug->'maximumPowerKW')='number' LIMIT 1
       ) AS alternate_power
       FROM registry r
     ), register_cabinets AS (
@@ -53,9 +61,9 @@ export const circleKCabinetProofSQL = `s.provider_id='ionity_ecomovement' AND s.
             AND count(DISTINCT r.native_identity)=1)) AS valid
       FROM register_points r GROUP BY r.location_id
     )
-    SELECT FROM (SELECT array_agg(jsonb_build_array(powers,alternate_power) ORDER BY powers,alternate_power) AS profiles
+    SELECT FROM (SELECT array_agg(jsonb_build_array(powers,${alternateProfile}) ORDER BY powers,${alternateProfile}) AS profiles
       FROM source_cabinets HAVING bool_and(valid)) source
-    JOIN (SELECT array_agg(jsonb_build_array(powers,alternate_power) ORDER BY powers,alternate_power) AS profiles
+    JOIN (SELECT array_agg(jsonb_build_array(powers,${alternateProfile}) ORDER BY powers,${alternateProfile}) AS profiles
       FROM register_cabinets HAVING bool_and(valid) AND count(serial)=count(DISTINCT serial)) registered USING (profiles)
   )`;
 
