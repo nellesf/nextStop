@@ -1,4 +1,5 @@
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
+import { registerCCS } from "../providers/viafrei/reviewed-site-addresses.js";
 
 const register = bundesnetzagenturDescriptor.id;
 export const viaFreiOperatorSQL = (name: string) => `CASE lower(trim(${name}))
@@ -33,8 +34,24 @@ const anchorValid = `a.active AND a.source_reference->>'providerId'='${register}
   AND length(trim(a.address->>'street')) > 0 AND length(trim(a.address->>'houseNumber')) > 0
   AND a.address->>'houseNumber' <> '0'`;
 
-// Fits the existing candidate query. The entire signed operator selection must
-// match this single site before a count can replace genuinely unreported EVSEs.
+const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::int AS qualified_total,
+    bool_or(p.maximum_power_kw = $3) AS has_threshold,
+    count(DISTINCT p.maximum_power_kw) BETWEEN 2 AND 3 AND bool_and(
+      jsonb_array_length(p.connectors)=1 AND p.connectors->0->>'sourceValue' = '${registerCCS}'
+      AND (p.connectors->0->>'maximumPowerKW')::numeric=p.maximum_power_kw) AS single_outlet_groups`;
+
+// An existing whole-site observation can be upgraded on first demand. An unsuccessful group
+// check keeps its cooldown even when another caller refreshes the usable whole-site reading.
+export const viaFreiRefreshDueSQL = (group: string, now: string) => `(CASE WHEN ${group} AND cache.observation IS NOT NULL
+  AND cache.lease_token IS NULL AND cache.conflict_at IS NULL AND NOT cache.last_attempt_failed THEN
+    CASE WHEN cache.observation->>'powerGroupsCheckedAt' IS NULL THEN true
+      WHEN coalesce(jsonb_array_length(cache.observation->'powerGroups'),0)=0 THEN
+        (cache.observation->>'powerGroupsCheckedAt')::timestamptz <= ${now} - interval '5 minutes'
+      ELSE cache.next_attempt_at <= ${now} END
+  ELSE cache.next_attempt_at IS NULL OR cache.next_attempt_at <= ${now} END)`;
+
+// The signed selection must cover this operator's entire site or an independently
+// reported group at the exact public power threshold. Individual readings take precedence.
 export const viaFreiTargetsSQL = `viafrei_operators AS MATERIALIZED (
   SELECT id, operator_name, count(*)::int AS total FROM selected_evses
   WHERE $9 AND ${viaFreiOperatorSQL("operator_name")} IS NOT NULL
@@ -51,19 +68,29 @@ export const viaFreiTargetsSQL = `viafrei_operators AS MATERIALIZED (
     coalesce((report.value->>'knownAvailable')::int,0) AS known_available,
     coalesce((report.value->>'knownUnavailable')::int,0) AS known_unavailable,
     (report.value->>'observedAt')::timestamptz AS observed_at,
-    (report.value IS NOT NULL AND ((report.value->>'stale')::boolean OR cache.last_attempt_failed)) AS reported_stale,
+    (report.value IS NOT NULL AND ((report.value->>'stale')::boolean OR
+      (cache.observation->>'stale')::boolean OR cache.last_attempt_failed)) AS reported_stale,
     (cache.lease_token IS NOT NULL AND cache.next_attempt_at > $7) AS refresh_pending,
-    (cache.next_attempt_at IS NULL OR cache.next_attempt_at <= $7) AS needs_refresh
+    inv.total > scope.total AS requires_group,
+    ${viaFreiRefreshDueSQL("inv.total > scope.total", "$7::timestamptz")} AS needs_refresh
   FROM viafrei_anchors scope JOIN nextstop.normalized_charging_locations a
     ON a.projection_id=$1 AND a.location_id=scope.member_ids[1]
-  CROSS JOIN LATERAL (${registerSite()}) inv
+  CROSS JOIN LATERAL (${registerSite(selectionInventory)}) inv
   LEFT JOIN nextstop.viafrei_site_cache cache ON cache.projection_id=a.projection_id AND cache.anchor_id=a.location_id
+  LEFT JOIN LATERAL (
+    SELECT (array_agg(g))[1] AS value FROM jsonb_array_elements(cache.observation->'powerGroups') g
+    WHERE (g->>'minimumPowerKW')::numeric=$3 AND (g->>'total')::integer=scope.total
+      AND g->>'observedAt'=cache.observation->>'observedAt'
+    HAVING count(*)=1
+  ) subgroup ON inv.total>scope.total
   CROSS JOIN LATERAL (SELECT CASE WHEN (cache.observation->>'total')::integer=inv.total
     AND cache.observation->>'operator'=${viaFreiOperatorSQL("a.operator_name")}
-    AND cache.conflict_at IS NULL AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
+    AND cache.conflict_at IS NULL
     AND (cache.observation->>'fetchedAt')::timestamptz <= $7
-    THEN cache.observation END AS value) report
-  WHERE ${anchorValid} AND inv.total=scope.total AND inv.min_power >= $3 AND inv.location_ids=scope.member_ids
+    THEN CASE WHEN inv.total=scope.total AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
+      THEN cache.observation ELSE subgroup.value END END AS value) report
+  WHERE ${anchorValid} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
+    AND (inv.total=scope.total OR (inv.has_threshold AND inv.single_outlet_groups))
 )`;
 
 export const viaFreiWorkerSiteSQL = `SELECT ${viaFreiOperatorSQL("a.operator_name")} AS operator,

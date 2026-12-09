@@ -1,16 +1,21 @@
 import { germanGeographicMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
-import { quarantinedRegisterKeySQL } from "./register-quarantine-claims.js";
 
-// A small number of BNetzA records explicitly delimit the CPI issuer, seven-digit
-// cabinet and outlet but omit the E token. Keep their static identity unresolved.
-export const chargePointOutletCandidateSQL = `(point.provider_id='${bundesnetzagenturDescriptor.id}'
-  AND point.identity_decision='unresolved' AND point.canonical_evse_identity IS NULL
+// Both register spellings delimit a seven-digit ChargePoint cabinet and one
+// outlet. Check the registry's stored decision before looking up the physical site.
+const legacyRegisterOutlet = `point.identity_decision='unresolved' AND point.canonical_evse_identity IS NULL
   AND point.native_identity ~ '^DE[*]CPI[*][0-9]{7}[*][12]$'
-  AND point.provider_evse_key=replace(point.native_identity,'*',''))`;
-const outletKey = `overlay(point.provider_evse_key placing 'E' from 6 for 0)`;
-const cabinet = `split_part(point.native_identity,'*',3)`;
+  AND point.provider_evse_key=replace(point.native_identity,'*','')`;
+const hyphenatedRegisterOutlet = `point.identity_decision='exact' AND point.canonical_evse_identity=point.provider_evse_key
+  AND point.native_identity ~ '^DE[*]CPI[*]E[0-9]{7}-[12]$'
+  AND point.provider_evse_key=translate(point.native_identity,'*-','')`;
+export const chargePointOutletCandidateSQL = `(point.provider_id='${bundesnetzagenturDescriptor.id}'
+  AND ((${legacyRegisterOutlet}) OR (${hyphenatedRegisterOutlet})))`;
+const cabinet = `substring(point.native_identity from '[0-9]{7}')`;
+const outletSuffix = `${cabinet} || right(point.native_identity,1)`;
+const outletKey = `('DECPIE' || ${outletSuffix})`;
+const legacyKey = `('DECPI' || ${outletSuffix})`;
 export const germanReadingKeySQL = `CASE WHEN ${chargePointOutletCandidateSQL} THEN ${outletKey} ELSE point.provider_evse_key END`;
 
 /** Confirm a strictly delimited cabinet/slot against ChargePoint's native site
@@ -39,10 +44,10 @@ export function verifiedChargePointOutletSQL(asOf: string, snapshotScope: string
         'connector',point.connectors->0->>'sourceValue'))
       AND s.observed_at BETWEEN ${asOf}::timestamptz-interval '48 hours' AND s.fetched_at
       AND s.fetched_at<=${asOf} AND snap.german_site_catalog_at BETWEEN s.fetched_at AND ${asOf}
-      AND NOT ${quarantinedRegisterKeySQL("point.projection_id", key => `${key} IN (point.provider_evse_key,${outletKey})`)}
+      AND NOT nextstop.register_quarantine_key_conflict(point.projection_id,ARRAY[${legacyKey},${outletKey}])
       AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points other WHERE other.projection_id=point.projection_id
-        AND other.canonical_evse_identity=${outletKey})
+        AND other.canonical_evse_identity=${outletKey} AND other.charging_point_id<>point.charging_point_id)
       AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points other WHERE other.projection_id=point.projection_id
-        AND other.provider_id=point.provider_id AND other.provider_evse_key IN (point.provider_evse_key,${outletKey})
+        AND other.provider_id=point.provider_id AND other.provider_evse_key IN (${legacyKey},${outletKey})
         AND other.charging_point_id<>point.charging_point_id))`;
 }

@@ -11,7 +11,7 @@ import { readBundesnetzagenturCSV } from "../../src/providers/bundesnetzagentur/
 import { GermanSiteCatalogue } from "../../src/providers/mobilithek/site-inventories.js";
 import { providers } from "../../src/providers/mobilithek/sources.js";
 
-export async function verifyPlenitudeCables(pool: Pool): Promise<void> {
+export async function verifyPlenitudeCables(pool: Pool, api: Pool = pool): Promise<void> {
   const projectionId = randomUUID(), snapshotId = randomUUID();
   const time = "2026-12-09T14:00:00.000Z", now = new Date(time), hash = "7".repeat(64);
   const records: NormalizedLocationObservation[] = [];
@@ -27,7 +27,7 @@ export async function verifyPlenitudeCables(pool: Pool): Promise<void> {
   const parks = buildChargingParkProjection(locations), campuses = buildChargingCampusProjection(locations,parks);
   const register = site.sourceReference.providerId, eco = "ionity_ecomovement";
   const parkId = parks.find(p => p.memberLocationIds.includes(site.id))!.id;
-  const writer = new ProjectionWriter(pool), repository = new PostgresCandidateAvailability(pool);
+  const writer = new ProjectionWriter(pool), repository = new PostgresCandidateAvailability(api);
   const keys = ["001637","001303","001304"].flatMap(cabinet => [1,2,3].map(plug => ({
     evse_id: "DE*PLN*EH" + cabinet + "*" + plug, status: "AVAILABLE", presence: "PRESENT",
     connectors: [{ standard: plug===2 ? "CHADEMO" : "IEC_62196_T2_COMBO", format: "CABLE", power_type: "DC",

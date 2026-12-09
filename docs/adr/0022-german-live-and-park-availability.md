@@ -35,8 +35,8 @@ published operator, site namespace and every EVSE issuer must corroborate the
 registered operator. For Allego's nonstandard register IDs such as
 `DEALLEGO002996_1`, confirm the compact spelling against a unique Allego
 location, power and source-native status identifier before using the reading.
-For ChargePoint register identifiers that omit the E token between the CPI
-issuer and a seven-digit cabinet number, require a unique register claim, the
+For ChargePoint register identifiers that omit the E token before a seven-digit
+cabinet number or use an explicit E and a hyphen before outlet 1 or 2, require a unique register claim, the
 same cabinet in ChargePoint's native site ID, the matching outlet, address,
 coordinates, connector and power, and a reading from the identified site.
 The register retains its original spelling.
@@ -117,16 +117,27 @@ block the EVSE and both must report available to count it as free. E.ON Drive
 Germany continues to use exact EVSE matches where available.
 
 JET Tankstellen Deutschland and E.ON Drive Infrastructure (EDRI) can also use
-site totals supplied by ViaFrei. Use this fallback only for a complete operator
-site with no individual observation for any selected EVSE. The signed selection,
-register inventory and reported EVSE total must agree. Require a unique site
+site totals supplied by ViaFrei. Establish the complete operator site before
+using an aggregate. Every selected EVSE must lack an individual observation.
+The signed selection, register inventory and reported EVSE total for that
+selection must agree. Require a unique site
 within 100 m, the same address including house number, the expected operator
 and source publications, and connector counts that reconcile with the total.
 For EDRI, the dedicated Ampeco publication can establish the operator when its
-brand field is empty. Every EVSE on both sides must meet the selected power
-minimum. A partial selection or ambiguous site remains unknown. Preserve the
+brand field is empty. Every counted EVSE on both sides must meet the selected
+power minimum. A partial selection of a reported aggregate remains unknown. Preserve the
 site report as an aggregate with its own provenance. Use its free, unavailable
 and unknown counts only for that operator.
+
+At mixed-power sites ViaFrei can publish a separate live count at a public
+equipment threshold. The existing verified power-group rule applies when the
+register has two or three distinct ratings and each physical EVSE has a single
+CCS outlet. Request the higher equipment thresholds only when a search needs a
+group, independently of the driver's chosen value. Verify the source site ID,
+publisher, source time, physical outlet counts and maximum power against the
+whole site and register. Use a group only at the exact threshold it reports.
+Retain the source hash for each group. When a group cannot be verified, the
+independently verified whole-site reading still serves whole-site selections.
 
 The dedicated EWE and EnBW publications identify their operators as
 `DE*EWE` and `ENBW`. Geographic matching accepts these labels for the
@@ -144,8 +155,8 @@ all coordinates and the entire reported site still agree. [JET station](https://
 At EDRI Fürstenwalde the register repeats house number 2 in the street field.
 Use Rebstockstraße 2 for Ampeco site 2251 only with the four reviewed register
 installations and their complete equipment. Its eight-point aggregate covers
-a 150 kW selection. A selection of the four 300 kW points still needs
-individual readings or a qualified group.
+a 150 kW selection. A separate verified Ampeco response at 300 kW can cover
+the four qualifying points.
 
 ### Operator-confirmed site capacity in Germany
 

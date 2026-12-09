@@ -9,11 +9,26 @@ export interface ViaFreiSite extends GeographicCoordinate {
   readonly address: string;
   /** EVSE count of the complete public operator inventory, independent of the requested power filter. */
   readonly total: number;
-  /** Full register inventory for a reviewed alternative address. Ordinary address matches do not need it. */
+  /** Complete physical register inventory for reviewed addresses and equipment-specific status reports. */
   readonly registerPoints?: readonly RegisterSitePoint[];
+  /** A subset was requested locally. Its threshold is never passed through from the driver. */
+  readonly includePowerGroups?: boolean;
+}
+
+export interface ViaFreiPowerGroup {
+  readonly minimumPowerKW: number;
+  readonly total: number;
+  readonly knownAvailable: number;
+  readonly knownUnavailable: number;
+  readonly unknown: number;
+  readonly observedAt: string;
+  readonly stale: boolean;
+  readonly contentHash: string;
 }
 
 export interface ViaFreiObservation {
+  /** Directly observed cumulative public hardware groups, keyed by their exact minimum. */
+  readonly powerGroups?: readonly ViaFreiPowerGroup[];
   readonly providerId: "viafrei";
   readonly operator: ViaFreiSite["operator"];
   readonly knownAvailable: number;
@@ -50,7 +65,7 @@ function streetKey(value: string): string | undefined {
   return normalized(street) + ":" + match[2].toLowerCase().replace(/\s/gu, "").replaceAll("–", "-");
 }
 
-type SiteRow = Readonly<Record<string, unknown>>;
+export type SiteRow = Readonly<Record<string, unknown>>;
 const maxIdentityDistanceM = 100;
 const maxEVSEs = 256;
 export const candidateLimit = 10;
@@ -88,6 +103,14 @@ function candidateStreetKey(row: SiteRow, site: ViaFreiSite): string | undefined
   if (address.postcode !== site.postalCode ||
       normalized(text(address.city).replace(/\s+\([^()]+\)$/u, "")) !== normalized(site.city.replace(/\s+\([^()]+\)$/u, ""))) return undefined;
   return streetKey((street + " " + house).trim());
+}
+
+/** Link a filtered response to the already verified full site, including a reviewed alternative address. */
+export function sameIsolatedSite(row: SiteRow, full: SiteRow & { readonly siteId: string }, site: ViaFreiSite): boolean {
+  const ids = list(row.siteIds);
+  const street = candidateStreetKey(row, site);
+  return street !== undefined && street === candidateStreetKey(full, site) && row.operator === full.operator &&
+    ids.length === 1 && ids[0] === full.siteId && identifiesTarget(row, { ...coordinate(full), siteId: full.siteId });
 }
 
 export function singleCandidate(rows: readonly SiteRow[], site: ViaFreiSite): (SiteRow & { readonly siteId: string }) | null {
@@ -197,8 +220,8 @@ export function readObservation(site: ViaFreiSite, row: SiteRow, result: SiteRow
   const unknown = total - knownAvailable - knownUnavailable;
   if (unknown < 0 || typeof status.stale !== "boolean") throw new Error("Inconsistent ViaFrei availability.");
   if (total === 0 || total !== site.total) return null;
-  // The feed groups connectors by type and power. Only use it when the group counts
-  // reconcile with the source EVSE total and every reported point satisfies the later local power gate.
+  // The feed groups connectors by standard and reports the maximum power in each group.
+  // Reconcile the connector counts with the EVSE total. The register supplies the per-EVSE power gate.
   let connectorCount = 0;
   let minimumReportedPowerKW = Infinity;
   for (const raw of list(row.connectors)) {

@@ -8,6 +8,7 @@ import { verifyChargePointOutletIdentity } from "./chargepoint-identity.js";
 import { verifyAllegoOutletIdentity } from "./allego-identity.js";
 import { verifyPowerGroupAvailability } from "./power-group-availability.js";
 import { verifyPlenitudeCables } from "./plenitude-cable-availability.js";
+import { verifyRegisterSiteNames } from "./register-site-names.js";
 import { verifyGeographicSiteAvailability } from "./geographic-site-availability.js";
 import { verifyMultiConnectorAvailability } from "./multi-connector-availability.js";
 import { verifyCircleKCabinetAvailability } from "./circle-k-cabinet-availability.js";
@@ -130,6 +131,7 @@ void test(
     });
     await context.test("geographic site matching requires complete equipment and unique neighbourhoods in both catalogues", async () => {
       await verifyGeographicSiteAvailability(pool);
+      await verifyRegisterSiteNames(pool);
     });
     await context.test("multiple cables qualify and count once per physical EVSE at Friedberg", async () => {
       await verifyMultiConnectorAvailability(pool);

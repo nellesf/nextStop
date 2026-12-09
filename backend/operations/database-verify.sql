@@ -68,6 +68,19 @@ BEGIN
     RAISE EXCEPTION 'nextstop_api grants do not match the read-only contract';
   END IF;
 
+  IF has_any_column_privilege('nextstop_api','nextstop.provider_quarantine','SELECT,INSERT,UPDATE,REFERENCES')
+     OR has_table_privilege('nextstop_api','nextstop.provider_quarantine','DELETE,TRUNCATE')
+     OR EXISTS (
+       SELECT FROM pg_proc p CROSS JOIN pg_roles r
+       WHERE p.oid IN ('nextstop.register_quarantine_locations(uuid)'::regprocedure,
+                       'nextstop.register_quarantine_key_conflict(uuid,text[])'::regprocedure,
+                       'nextstop.register_site_name_matches(uuid,uuid,uuid)'::regprocedure)
+         AND r.rolname IN ('nextstop_api','nextstop_worker','nextstop_auth','nextstop_support','nextstop_backup')
+         AND has_function_privilege(r.oid,p.oid,'EXECUTE')<>(r.rolname IN ('nextstop_api','nextstop_worker'))
+     ) THEN
+    RAISE EXCEPTION 'Register quarantine evidence grants do not match the restricted reader contract';
+  END IF;
+
   IF NOT has_table_privilege(
     'nextstop_support', 'nextstop.user_error_reports', 'SELECT,INSERT,UPDATE,DELETE'
   ) OR has_table_privilege(

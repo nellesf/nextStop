@@ -107,6 +107,10 @@ TO nextstop_worker;
 GRANT EXECUTE ON FUNCTION nextstop.required_migrations_applied(text[])
 TO nextstop_api, nextstop_auth;
 
+GRANT EXECUTE ON FUNCTION nextstop.register_quarantine_locations(uuid),
+  nextstop.register_quarantine_key_conflict(uuid,text[]),
+  nextstop.register_site_name_matches(uuid,uuid,uuid) TO nextstop_api, nextstop_worker;
+
 
 REVOKE ALL ON ALL TABLES IN SCHEMA nextstop FROM nextstop_backup;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA nextstop FROM nextstop_backup;

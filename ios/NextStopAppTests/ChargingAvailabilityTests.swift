@@ -353,13 +353,14 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(overlay.totalCount, 4)
   }
 
-  func testPendingRefreshGetsThreeBoundedTenSecondFollowupsAndCanFinishLate() async throws {
+  func testDisplayPicksUpAQueuedSiteReadAfterSeventySecondsWithinThreeFollowups() async throws {
     let fixture = try Fixture()
     var requests = 0
     var delays: [TimeInterval] = []
     let fetcher = Fetcher { _, _ in
       requests += 1
-      return try fixture.batch(available: requests == 4 ? 3 : 0, pending: requests < 4)
+      let completed = delays.reduce(0, +) >= 70
+      return try fixture.batch(available: completed ? 3 : 0, pending: !completed)
     }
     let controller = RideAvailabilityController(
       fetcher: fetcher, now: { fixture.now },
@@ -373,7 +374,7 @@ final class ChargingAvailabilityTests: XCTestCase {
     defer { controller.cancel() }
     await controller.refresh(fixture.outcome())
     XCTAssertEqual(requests, 4)
-    XCTAssertEqual(delays, [10, 10, 10])
+    XCTAssertEqual(delays, [10, 30, 60])
     XCTAssertEqual(
       controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
         .knownAvailableCount, 3)

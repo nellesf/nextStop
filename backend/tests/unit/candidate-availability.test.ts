@@ -55,11 +55,12 @@ void test("each availability read signals at most five distinct public sites", a
   const signals: LiveRefreshTarget[] = [];
   const ids = Array.from({ length: 8 }, (_, i) => `50000000-0000-4000-8000-00000000000${i}`);
   const service = new CandidateAvailability(codec, { read: () => Promise.resolve({ candidates: response.candidates,
-    refreshProviders: [], refreshSiteIds: [ids[0]!, ...ids] }) },
+    refreshProviders: [], refreshSiteIds: [ids[0]!, ...ids], powerGroupSiteIds: [ids[1]!, ids[7]!] }) },
   { signal: (target) => { signals.push(target); return Promise.resolve(true); } }, () => now);
   assert.equal((await service.read(request)).refreshPending, true);
   assert.deepEqual(signals, ids.slice(0, 5).map((anchorLocationId) => ({
     providerId: "viafrei", projectionId: context.projectionId, anchorLocationId,
+    ...(anchorLocationId === ids[1] ? { includePowerGroups: true } : {}),
   })));
 });
 

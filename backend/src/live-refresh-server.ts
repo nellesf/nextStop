@@ -29,7 +29,7 @@ const controller = new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPo
 const viaFrei = new ViaFreiClient();
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), () => {
   process.stderr.write('{"event":"live_task_refresh_failed"}\n');
-}, (site) => refreshViaFreiSite(pool, site.projectionId, site.anchorLocationId, viaFrei));
+}, (site) => refreshViaFreiSite(pool, site, viaFrei));
 app.addHook("onClose", async () => { await controlPool.end(); await pool.end(); });
 installHTTPShutdown(app, { graceMilliseconds: httpShutdownGraceMilliseconds(runtime) });
 await app.listen({ host: "0.0.0.0", port });

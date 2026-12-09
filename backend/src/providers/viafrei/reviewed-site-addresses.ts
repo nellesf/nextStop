@@ -2,6 +2,8 @@ import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/
 import type { NormalizedChargingConnector } from "../../domain/normalized-charging.js";
 import type { ViaFreiSite } from "./observation.js";
 
+export const registerCCS = "DC Fahrzeugkupplung Typ Combo 2 (CCS)";
+
 export interface RegisterSitePoint extends GeographicCoordinate {
   readonly installationId: string;
   readonly powerKW: number;
@@ -42,7 +44,7 @@ export function reviewedRegisterAddress(site: ViaFreiSite) {
   const complete = review.installations.every(installation => points.filter(point =>
     point.installationId === installation.id && geodesicDistanceMeters(point, installation) <= 1 &&
     point.powerKW === installation.powerKW && point.connectors.length === 1 &&
-    point.connectors[0]?.sourceValue === "DC Fahrzeugkupplung Typ Combo 2 (CCS)" &&
+    point.connectors[0]?.sourceValue === registerCCS &&
     point.connectors[0].maximumPowerKW === installation.powerKW).length === 2);
   return complete ? review : undefined;
 }

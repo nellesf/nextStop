@@ -55,8 +55,17 @@ async function responseResult(response: Response, id: number): Promise<unknown> 
   }
 }
 
+// Node fetch reports a prematurely closed HTTP body as TypeError("terminated") with
+// an Undici/socket cause. Invalid JSON, UTF-8, MIME types and source responses are not transport retries.
+function interruptedSocket(error: unknown): boolean {
+  if (!(error instanceof TypeError) || !error.cause || typeof error.cause !== "object" || !("code" in error.cause)) return false;
+  return ["UND_ERR_SOCKET", "UND_ERR_RES_CONTENT_LENGTH_MISMATCH", "ECONNRESET", "EPIPE"].includes(String(error.cause.code));
+}
+
 export class ViaFreiTransport {
   private session: Promise<string> | undefined;
+  // ViaFreiClient uses one deadline for all searches belonging to a single public site.
+  private readonly retriedDeadlines = new WeakSet<AbortSignal>();
   private nextId = 0;
   private retryAt = 0;
   constructor(private readonly fetcher: typeof fetch, private readonly now: () => Date) {}
@@ -95,13 +104,25 @@ export class ViaFreiTransport {
     return session;
   }
 
-  async search(site: GeographicCoordinate, limit: number, signal: AbortSignal, operator?: "JET"): Promise<Readonly<Record<string, unknown>>> {
+  async search(site: GeographicCoordinate, limit: number, signal: AbortSignal, operator?: "JET", minimumPowerKW?: number): Promise<Readonly<Record<string, unknown>>> {
     this.session ??= this.initialize(signal).catch((error: unknown) => { this.session = undefined; throw error; });
     const session = await this.session;
+    try {
+      return await this.searchOnce(site, limit, signal, session, operator, minimumPowerKW);
+    } catch (error) {
+      if (!interruptedSocket(error) || signal.aborted || this.retriedDeadlines.has(signal)) throw error;
+      this.retriedDeadlines.add(signal);
+      return this.searchOnce(site, limit, signal, session, operator, minimumPowerKW);
+    }
+  }
+
+  private async searchOnce(site: GeographicCoordinate, limit: number, signal: AbortSignal, session: string, operator?: "JET", minimumPowerKW?: number):
+    Promise<Readonly<Record<string, unknown>>> {
     const id = ++this.nextId;
     // Only public infrastructure coordinates leave nextStop. Use the documented minimum radius.
     const response = await this.post({ id, method: "tools/call", params: { name: "find_charging_station",
-      arguments: { lat: site.latitude, lon: site.longitude, radius_km: 1, limit, language: "de", ...(operator && {operator}) } } }, signal, session);
+      arguments: { lat: site.latitude, lon: site.longitude, radius_km: 1, limit, language: "de", ...(operator && {operator}),
+        ...(minimumPowerKW !== undefined && { min_power_kw: minimumPowerKW }) } } }, signal, session);
     const call = record(await responseResult(response, id));
     if (call.isError === true) throw new Error("ViaFrei could not complete its search.");
     return { ...record(call.structuredContent), metadata: call._meta };

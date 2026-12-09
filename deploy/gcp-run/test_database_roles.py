@@ -184,6 +184,73 @@ class RestrictedBootstrapTests(unittest.TestCase):
         self.assertNotEqual(self.sql("nextstop_worker", "SELECT * FROM nextstop.schema_migrations", check=False).returncode, 0)
         self.assertEqual(self.sql("nextstop_api", "SELECT nextstop.required_migrations_applied(ARRAY['0017_monthly_ingestion_schedule.sql'])").stdout.strip(), "t")
 
+    def test_register_quarantine_exposes_only_fixed_evidence_to_the_api(self):
+        names = ("nextstop.register_quarantine_locations(uuid)", "nextstop.register_quarantine_key_conflict(uuid,text[])",
+                 "nextstop.register_site_name_matches(uuid,uuid,uuid)")
+        for signature in names:
+            attributes = self.sql("nextstop_app", f"""SELECT prosecdef, provolatile, proconfig,
+              EXISTS (SELECT FROM aclexplode(proacl) WHERE grantee=0 AND privilege_type='EXECUTE')
+              FROM pg_proc WHERE oid='{signature}'::regprocedure""").stdout.strip()
+            self.assertEqual(attributes, 't|s|{"search_path=pg_catalog, pg_temp"}|f')
+            for role in ("nextstop_api", "nextstop_worker", "nextstop_support", "nextstop_auth", "nextstop_backup"):
+                allowed = self.sql(role, f"SELECT has_function_privilege(current_user,'{signature}','EXECUTE')").stdout.strip()
+                self.assertEqual(allowed, "t" if role in ("nextstop_api", "nextstop_worker") else "f")
+        for table in ("provider_records", "provider_quarantine"):
+            result = self.sql("nextstop_api", "SELECT raw_payload FROM nextstop." + table + " LIMIT 0", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("permission denied", result.stderr)
+        projection = "'8390927f-ef11-416d-97b8-30ea5203f829'::uuid"
+        def conflict(keys):
+            return self.sql("nextstop_api", f"SELECT nextstop.register_quarantine_key_conflict({projection},{keys})").stdout.strip()
+        self.assertEqual(conflict("ARRAY['DECPIE12345671','DECPI12345671']"), "f")
+        for invalid in ("NULL", "'{}'::text[]", "ARRAY[NULL::text]", "ARRAY['other field']",
+                        "array_fill('DECPI12345671'::text,ARRAY[513])"):
+            self.assertEqual(conflict(invalid), "t")
+        self.sql("nextstop_app", f"""INSERT INTO nextstop.projection_versions
+          (id,source_dataset_hash,source_observed_at,built_at,status,coverage_status,active_sources,unavailable_sources)
+          VALUES ({projection},repeat('a',64),now(),now(),'building','degraded','{{}}','{{}}')""")
+        self.addCleanup(self.sql, "nextstop_app", f"DELETE FROM nextstop.projection_versions WHERE id={projection}")
+        self.sql("nextstop_app", f"""INSERT INTO nextstop.provider_quarantine
+          (projection_id,provider_id,row_number,issue_codes,raw_payload) VALUES
+          ({projection},'bundesnetzagentur_ladesaeulenregister',1,ARRAY['fixture'],
+           jsonb_build_object('Betreiber','Public operator','Breitengrad','48,1','Längengrad','11,2',
+             'EVSE-ID6','DE*CPI*1234567*1; DE*ABC*E223','other_field','synthetic internal marker')),
+          ({projection},'other_provider',2,ARRAY['fixture'],
+           jsonb_build_object('Betreiber','Other provider','EVSE-ID1','DE*ABC*E333'))""")
+        rows = self.sql("nextstop_api", f"SELECT to_json(q) FROM nextstop.register_quarantine_locations({projection}) q").stdout
+        self.assertEqual(json.loads(rows), {"operator_name": "Public operator", "latitude": 48.1, "longitude": 11.2})
+        self.assertEqual(conflict("ARRAY['DECPI12345671']"), "t")
+        self.assertEqual(conflict("ARRAY['DEABCE223']"), "t")
+        self.assertEqual(conflict("ARRAY['DEABCE333']"), "f")
+        other = "'00000000-0000-0000-0000-000000000001'::uuid"
+        self.assertEqual(self.sql("nextstop_api", f"SELECT count(*) FROM nextstop.register_quarantine_locations({other})").stdout.strip(), "0")
+        self.assertEqual(self.sql("nextstop_api", f"SELECT nextstop.register_quarantine_key_conflict({other},ARRAY['DECPI12345671'])").stdout.strip(), "f")
+
+    @unittest.skipUnless(os.environ.get("NEXTSTOP_TEST_NODE"), "Set NEXTSTOP_TEST_NODE for the backend runtime-role proof")
+    def test_availability_repository_uses_the_deployed_api_login(self):
+        # Production grants, separate connections: the fixture writer owns its
+        # synthetic rows, while every availability read authenticates as the API.
+        program = """
+          import assert from 'node:assert/strict';
+          import {Pool} from 'pg';
+          import {verifyChargePointOutletIdentity} from './tests/integration/chargepoint-identity.ts';
+          import {verifyGeographicSiteAvailability} from './tests/integration/geographic-site-availability.ts';
+          import {verifyRegisterSiteNames} from './tests/integration/register-site-names.ts';
+          import {verifyPlenitudeCables} from './tests/integration/plenitude-cable-availability.ts';
+          const owner=new Pool({user:'nextstop_app'}),api=new Pool({user:'nextstop_api'});
+          try {
+            const login=await api.query("SELECT session_user, current_user, current_setting('transaction_read_only') AS readonly");
+            assert.deepEqual(login.rows,[{session_user:'nextstop_api',current_user:'nextstop_api',readonly:'on'}]);
+            await verifyChargePointOutletIdentity(owner,api);
+            await verifyGeographicSiteAvailability(owner,api);
+            await verifyPlenitudeCables(owner,api);
+            await verifyRegisterSiteNames(owner,api);
+          } finally { await Promise.all([owner.end(),api.end()]); }
+        """
+        result = subprocess.run([os.environ["NEXTSTOP_TEST_NODE"], "--import", "tsx", "--input-type=module", "-e", program],
+                                cwd=ROOT / "backend", env=self.environment, capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_backup_dump_excludes_report_object_without_reading_its_rows(self):
         self.sql("nextstop_app", "INSERT INTO nextstop.app_attest_challenges VALUES ('11111111-1111-1111-1111-111111111111', decode(repeat('11',32),'hex'),'attestation',decode(repeat('22',32),'hex'),now(),now()+interval '1 minute'); INSERT INTO nextstop.user_error_reports VALUES ('22222222-2222-2222-2222-222222222222',decode(repeat('33',32),'hex'),decode(repeat('44',32),'hex'),'{\"synthetic\":true}',1,now(),now()+interval '1 day')")
         archive = self.base / "backup.dump"

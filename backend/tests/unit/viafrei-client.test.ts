@@ -223,6 +223,13 @@ void test("Fürstenwalde's repeated house number requires the exact EDRI site an
     connectors: [{ type: "CCS2", powerKw: 300, count: 8 }], status: { ...jet.status, free: 8, occupied: 0 } };
   const success = mock([result([edri, { fromRegister: true }], edriAttribution), result([edri], edriAttribution)]);
   assert.equal((await success.client.read(register))?.knownAvailable, 8);
+  const full = { ...edri, maxPowerKw: 300 };
+  const upper = { ...full, connectors: [{ type: "CCS2", powerKw: 300, count: 4 }],
+    status: { ...full.status, total: 4, free: 4 } };
+  const grouped = mock([result([full, { fromRegister: true }], edriAttribution),
+    result([full], edriAttribution), result([upper], edriAttribution)]);
+  const observation = await grouped.client.read({ ...register, includePowerGroups: true });
+  assert.deepEqual(observation?.powerGroups?.map(group => [group.minimumPowerKW, group.total, group.knownAvailable]), [[300, 4, 4]]);
   const first = registerPoints[0]!;
   for (const change of [
     { total: 4 }, { address: "Rebstockstraße 3 3" }, { registerPoints: [] }, { city: "Other town" },
@@ -236,4 +243,81 @@ void test("Fürstenwalde's repeated house number requires the exact EDRI site an
     assert.equal(await mock([result(rows, edriAttribution)]).client.read(register), null);
   }
   assert.equal(await mock([result([edri])]).client.read(register), null);
+});
+
+void test("one interrupted MCP search transfer may retry within the original site deadline", async () => {
+  function interrupted(code: string = "UND_ERR_SOCKET"): Response {
+    let chunks = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(controller) {
+      if (chunks++ === 0) controller.enqueue(new TextEncoder().encode('event: message\ndata: {"jsonrpc":"2.0",'));
+      else controller.error(new TypeError("terminated", { cause: Object.assign(new Error("other side closed"), {code}) }));
+    }});
+    return new Response(body, {headers: {"content-type": "text/event-stream"}});
+  }
+  const crowded = result([jet, ...Array.from({ length: 9 }, () => ({ fromRegister: true }))]);
+  const directory = result([{ siteId: "afir_monta_stat:" + jet.siteId, operator: "JET Strom", lat: jet.lat, lon: jet.lon }]);
+  const success = mock([crowded, directory, interrupted(), result([jet])]);
+  assert.equal((await success.client.read(site))?.knownAvailable, 7);
+  const transfers = success.requests.filter(request => request.method === "tools/call");
+  assert.deepEqual(transfers.map(req => [req.params.arguments.limit, req.params.arguments.operator]), [
+    [10,undefined],[10,"JET"],[1,undefined],[1,undefined],
+  ]);
+  assert.notEqual(transfers[2]?.id,transfers[3]?.id);
+  const exhausted = mock([interrupted("ECONNRESET"), crowded, directory, interrupted("EPIPE")]);
+  await assert.rejects(exhausted.client.read(site), /terminated/u);
+  assert.equal(exhausted.requests.filter(r => r.method === "tools/call").length, 4);
+  const invalid = mock([interrupted("ERR_ENCODING_INVALID_ENCODED_DATA")]);
+  await assert.rejects(invalid.client.read(site));
+  assert.equal(invalid.requests.filter(r => r.method === "tools/call").length, 1);
+});
+
+void test("JET and EDRI use only directly observed cumulative public CCS groups at actual register thresholds", async () => {
+  const hardware = [100,100,150,150,150,300,300,300].map((powerKW,i) => ({ installationId: String(i+10),
+    latitude: site.latitude,longitude:site.longitude,powerKW,
+    connectors: [{sourceValue:"DC Fahrzeugkupplung Typ Combo 2 (CCS)",maximumPowerKW:powerKW}] }));
+  const counts = (n: number,free: number,occupied: number,outOfOrder=0) => ({ ...jet.status,total:n,free,occupied,outOfOrder });
+  for (const [operator,credit] of [["jet",jetAttribution],["edri",edriAttribution]] as const) {
+    const target = { ...site,operator,registerPoints:hardware,includePowerGroups:true };
+    const station = { ...jet,operator:operator==="jet"?"JET Strom":null,maxPowerKw:300 };
+    const sample = (n: number,free: number,occupied: number,outOfOrder=0) => ({
+      ...station,connectors:[{type:"CCS2",powerKw:300,count:n}],status:counts(n,free,occupied,outOfOrder) });
+    const full = sample(8,4,2,1), middle = sample(6,3,1,1), upper = sample(3,1,1,0);
+    const valid = mock([result([full],credit), result([middle],credit), result([upper],credit)]);
+    const read = await valid.client.read(target);
+    assert.deepEqual(read?.powerGroups?.map(g=>[g.minimumPowerKW,g.total,g.knownAvailable,g.knownUnavailable,g.unknown,g.observedAt,g.stale]),
+      [[150,6,3,2,1,lastReport,true],[300,3,1,1,1,lastReport,true]]);
+    assert.ok(read?.powerGroups?.every(g=>/^[a-f0-9]{64}$/u.test(g.contentHash)));
+    const calls = valid.requests.filter(r=>r.method==="tools/call").map(r=>r.params.arguments);
+    assert.deepEqual(calls.map(r=>[r.limit,r.min_power_kw,r.max_power_kw]), [[10,undefined,undefined],[1,150,undefined],[1,300,undefined]]);
+    assert.deepEqual(calls.slice(1).map(r=>[r.lat,r.lon]),[[jet.lat,jet.lon],[jet.lat,jet.lon]]);
+
+    for (const testSite of [{...target,includePowerGroups:false},{...target,registerPoints:hardware.slice(1)},
+      {...target,registerPoints:hardware.map(p=>({...p,connectors:[...p.connectors,...p.connectors]}))},
+      {...target,registerPoints:hardware.map(p=>({...p,powerKW:300}))}]) {
+      const probe = mock([result([full],credit)]);
+      assert.equal((await probe.client.read(testSite))?.powerGroups,undefined);
+      assert.equal(probe.requests.filter(r=>r.method==="tools/call").length,1);
+    }
+    const invalidGroup = [
+      { ...upper,siteId:"wrong",siteIds:["wrong"] },{ ...upper,fromRegister:true },{ ...upper,siteIds:[jet.siteId,"other"] },
+      { ...upper,operator:"Other" },{ ...upper,lat:upper.lat+0.001 },{ ...upper,address:{...upper.address,street:"Hauptstraße 9"} },
+      { ...upper,status:{...upper.status,observedAt:"2026-12-08T17:01:47.457Z"} },{...upper,status:{...upper.status,stale:false}},
+      { ...upper,status:counts(3,0,2,0) },{...upper,status:counts(3,0,0,2)}, // occupied / out-of-order must each shrink.
+      { ...upper,status:counts(3,0,1,0) }, // unknowns cannot grow from one to two.
+      { ...upper,status:counts(4,1,1,1) },{ ...upper,connectors:[{type:"CCS2",powerKw:200,count:3}] },
+      { ...upper,connectors:[{type:"MCS",powerKw:300,count:3}] },{ ...upper,maxPowerKw:400 },
+    ];
+    for (const bad of [...invalidGroup.map(x=>result([x],credit)),result([upper],operator==="jet"?edriAttribution:jetAttribution),
+      result([upper,upper],credit),new Response(null,{status:429,headers:{"retry-after":"90"}})]) {
+      const probe = mock([result([full],credit),result([middle],credit),bad]);
+      const retained = await probe.client.read(target);
+      assert.equal(retained?.powerGroups,undefined);
+      assert.deepEqual([retained?.knownAvailable,retained?.knownUnavailable,retained?.unknown],[4,3,1]);
+    }
+    for (const contradictsHardware of [{...full,maxPowerKw:350},{...full,connectors:[{type:"MCS",powerKw:300,count:8}]}]) {
+      const probe=mock([result([contradictsHardware],credit)]);
+      assert.equal((await probe.client.read(target))?.powerGroups,undefined);
+      assert.equal(probe.requests.filter(r=>r.method==="tools/call").length,1);
+    }
+  }
 });

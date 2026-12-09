@@ -44,9 +44,12 @@ void test("Cloud Tasks coalesces duplicate site requests per minute and distingu
   assert.ok(await first.signal(otherProjection));
   assert.ok(await first.signal(otherAnchor));
   assert.ok(await newWindow.signal(job));
-  assert.deepEqual(payloads, [job, job, otherProjection, otherAnchor, job]);
+  const grouped = { ...job, includePowerGroups: true as const };
+  assert.ok(await first.signal(grouped));
+  assert.ok(await laterReplica.signal(grouped));
+  assert.deepEqual(payloads, [job, job, otherProjection, otherAnchor, job, grouped, grouped]);
   assert.equal(taskNames[0], taskNames[1]);
-  assert.equal(new Set(taskNames).size, 4);
+  assert.equal(new Set(taskNames).size, 5);
 });
 
 void test("the Docker signal reaches the authenticated site handler once for simultaneous requests to the same projection and anchor", async (t) => {
@@ -91,6 +94,7 @@ void test("Cloud Run and Docker ingress reject malformed, extra, or unauthentica
     assert.equal((await send(job, false)).statusCode, 401);
     for (const invalid of [{ providerId: "viafrei" }, { ...job, anchorLocationId: "not-an-id" },
       { ...job, projectionId: [] }, { ...job, providerId: "enbw" }, { ...job, latitude: 48.12 },
+      { ...job, minimumPowerKW: 300 }, { ...job, includePowerGroups: false },
       { ...job, target: "https://another.example" }]) assert.equal((await send(invalid)).statusCode, 400);
     assert.equal((await send(job)).statusCode, app === cloud ? 204 : 202);
   }

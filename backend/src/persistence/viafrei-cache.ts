@@ -1,16 +1,24 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { availabilityLimits } from "../application/candidate-availability.js";
-import type { ViaFreiClient, ViaFreiObservation, ViaFreiSite } from "../providers/viafrei/client.js";
-import { viaFreiWorkerSiteSQL } from "./viafrei-targets.js";
+import type { ViaFreiRefresh } from "../application/live-refresh-request.js";
+import type { ViaFreiClient, ViaFreiObservation, ViaFreiPowerGroup, ViaFreiSite } from "../providers/viafrei/client.js";
+import { viaFreiRefreshDueSQL, viaFreiWorkerSiteSQL } from "./viafrei-targets.js";
 
 // A lease outlives the provider timeout; delayed responses are fenced by token.
 const leaseSeconds = 45;
 const backoffSeconds = 300;
 const keepInactiveCacheDays = 7;
 
+type StoredObservation = ViaFreiObservation & {
+  readonly powerGroupsCheckedAt?: string;
+  readonly powerGroupsConflictAt?: string;
+  /** Same-instant evidence retained for conflict detection only. The signed query never reads it. */
+  readonly withheldPowerGroups?: readonly ViaFreiPowerGroup[];
+};
+
 interface CachedSite {
-  observation: ViaFreiObservation | null;
+  observation: StoredObservation | null;
   conflict_at: Date | null;
 }
 
@@ -19,17 +27,37 @@ function equalReportedCounts(a: ViaFreiObservation, b: ViaFreiObservation): bool
     a.knownAvailable === b.knownAvailable && a.knownUnavailable === b.knownUnavailable && a.unknown === b.unknown;
 }
 
+function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFreiObservation, checkedAt: string | undefined): StoredObservation {
+  const evidence = [...(previous.powerGroups ?? []), ...(previous.withheldPowerGroups ?? [])];
+  const contradiction = received.powerGroups?.some(group => evidence.some(other =>
+    other.minimumPowerKW === group.minimumPowerKW && (other.total !== group.total ||
+    other.knownAvailable !== group.knownAvailable || other.knownUnavailable !== group.knownUnavailable || other.unknown !== group.unknown)));
+  const lastCheckedAt = checkedAt ?? previous.powerGroupsCheckedAt;
+  if (previous.powerGroupsConflictAt || contradiction) {
+    return { ...received, powerGroups: [], powerGroupsConflictAt: received.observedAt,
+      ...(lastCheckedAt ? { powerGroupsCheckedAt: lastCheckedAt } : {}) };
+  }
+  // Only an unchecked, byte-equivalent source report can carry an earlier visible group.
+  const visible = received.powerGroups ?? (checkedAt === undefined && received.contentHash === previous.contentHash
+    ? previous.powerGroups : undefined);
+  const withheld = evidence.filter(prior => !visible?.some(group => group.minimumPowerKW === prior.minimumPowerKW));
+  return { ...received, ...(visible?.length ? { powerGroups: visible } : {}),
+    ...(lastCheckedAt ? { powerGroupsCheckedAt: lastCheckedAt } : {}),
+    ...(withheld.length ? { withheldPowerGroups: withheld } : {}) };
+}
+
 /** Private worker invocation. No cloud task request contains a route, coordinate or provider payload. */
-export async function refreshViaFreiSite(pool: Pool, projectionId: string, anchorLocationId: string,
+export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh, "projectionId" | "anchorLocationId" | "includePowerGroups">,
   client: Pick<ViaFreiClient, "read">, now: () => Date = () => new Date()): Promise<void> {
+  const { projectionId, anchorLocationId, includePowerGroups } = target;
   const site = (await pool.query<ViaFreiSite>(viaFreiWorkerSiteSQL, [projectionId, anchorLocationId])).rows[0];
   if (!site) return;
   const token = randomUUID(), start = now();
   const lease = await pool.query<CachedSite>(`INSERT INTO nextstop.viafrei_site_cache AS cache
       (projection_id,anchor_id,next_attempt_at,lease_token) VALUES ($1,$2,$3,$4)
     ON CONFLICT (projection_id,anchor_id) DO UPDATE SET lease_token=excluded.lease_token,
-      next_attempt_at=excluded.next_attempt_at WHERE cache.next_attempt_at <= $5
-    RETURNING observation,conflict_at`, [projectionId,anchorLocationId,new Date(+start+leaseSeconds*1000),token,start]);
+      next_attempt_at=excluded.next_attempt_at WHERE ${viaFreiRefreshDueSQL("$6::boolean", "$5::timestamptz")}
+    RETURNING observation,conflict_at`, [projectionId,anchorLocationId,new Date(+start+leaseSeconds*1000),token,start,includePowerGroups ?? false]);
   const previous = lease.rows[0];
   if (!previous) return;
 
@@ -41,21 +69,33 @@ export async function refreshViaFreiSite(pool: Pool, projectionId: string, ancho
     ORDER BY cache.next_attempt_at LIMIT 64 FOR UPDATE OF cache SKIP LOCKED)`,
   [new Date(+start-keepInactiveCacheDays*86_400_000)]);
   let received: ViaFreiObservation | null;
-  try { received = await client.read(site); }
+  try { received = await client.read(includePowerGroups ? { ...site, includePowerGroups } : site); }
   catch {
     await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4,lease_token=NULL,last_attempt_failed=true
       WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`,
     [projectionId,anchorLocationId,token,new Date(+now()+backoffSeconds*1000)]);
     return;
   }
-  let observation = received, conflict = previous.conflict_at;
+  const checkedAt = includePowerGroups ? now().toISOString() : undefined;
+  let observation: StoredObservation | null = received && checkedAt ? { ...received, powerGroupsCheckedAt: checkedAt } : received;
+  let conflict = previous.conflict_at;
   // An older response cannot resurrect a conflicting report or undo a newer state.
   if (!received) conflict = null;
   else if (previous.observation) {
-    const previousAt = Date.parse(previous.observation.observedAt), incomingAt = Date.parse(received.observedAt);
-    if (incomingAt < previousAt) observation = previous.observation;
-    else if (incomingAt > previousAt) conflict = null;
-    else if (!equalReportedCounts(received,previous.observation)) conflict = new Date(incomingAt);
+    const prior = previous.observation;
+    const previousAt = Date.parse(prior.observedAt), incomingAt = Date.parse(received.observedAt);
+    if (incomingAt < previousAt) {
+      observation = checkedAt ? { ...prior, powerGroupsCheckedAt: checkedAt } : prior;
+    } else if (incomingAt > previousAt) {
+      conflict = null;
+      if (!checkedAt && prior.powerGroupsCheckedAt && !prior.powerGroups?.length) {
+        observation = { ...received, powerGroupsCheckedAt: prior.powerGroupsCheckedAt };
+      }
+    } else if (!equalReportedCounts(received, prior)) {
+      conflict = new Date(incomingAt);
+    } else {
+      observation = mergeGroupsAtSameInstant(prior, received, checkedAt);
+    }
   }
   const cooldown = received ? availabilityLimits.refreshAfterSeconds : backoffSeconds;
   await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=$4::jsonb,conflict_at=$5,

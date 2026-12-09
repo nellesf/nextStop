@@ -141,7 +141,7 @@ the discrepancy, verify the operator's current count again. At the same park
 and power threshold, verify that available, unavailable and unknown EVSEs
 add up to the displayed operator total.
 
-Apply migrations through 0026 and the matching role grants before rolling out the
+Apply migrations through 0027 and the matching role grants before rolling out the
 candidate API and worker. The worker writes `nextstop.german_site_inventories`;
 the candidate API and filtered backup role read this table. The active German snapshot records its register projection,
 last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in
@@ -185,7 +185,9 @@ and the response language. When several records are returned, a second query
 at the matched public station isolates the attribution. If the first response reaches its ten-site limit for JET,
 verify the same Monta site in the complete operator directory before isolating
 it. EDRI permits unnamed sites, which this directory would omit. All calls share a
-12-second deadline. Each worker allows two concurrent site reads and up to
+12-second deadline. If the socket closes during a search transfer, the worker can
+repeat that search step once within the same deadline for the entire site lookup.
+Each worker allows two concurrent site reads and up to
 twelve site reads per minute. It honors HTTP 429 backoff. Idle sites produce
 no polling traffic.
 
@@ -206,6 +208,14 @@ fetch time, source stale flag, hash and credits. A 45-second fenced lease
 coalesces site reads. A successful count has a 60-second cooldown. On a
 transport or validation error the worker retains the previous observation,
 marks the failed attempt and waits five minutes before retrying on demand.
+A request for a mixed-power selection can also ask the worker to check the site's
+public equipment groups. The private task carries a boolean. The worker derives
+the thresholds from the complete register inventory. Look for `powerGroups` and
+`powerGroupsCheckedAt` in the same site record. Each directly reported group
+has its own count, source time and hash. A missing group on a positive whole-site
+record can be checked immediately on first demand. After an unsuccessful group
+check the worker waits five minutes before checking that group again.
+
 A completed check with no verified site clears its previous count and has the
 same five-minute cooldown. Conflicting counts at the same source time are
 suppressed until a newer observation resolves them. The app marks retained

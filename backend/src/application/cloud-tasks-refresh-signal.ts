@@ -53,7 +53,7 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
     const window = Math.floor(this.now() / cloudLiveRefreshLimits.taskWindowMilliseconds);
     const body = refreshRequest(target);
     const key = body.providerId === "viafrei"
-      ? `viafrei:${body.projectionId}:${body.anchorLocationId}` : body.providerId;
+      ? `viafrei:${body.projectionId}:${body.anchorLocationId}${body.includePowerGroups ? ":groups" : ""}` : body.providerId;
     const id = createHash("sha256").update(`${key}\0${this.configuration.queue}\0${window}`).digest("hex");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {

@@ -8,7 +8,7 @@ import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
 import { insertRejectedRegisterRows } from "./register-quarantine-claims.js";
 
-export async function verifyGeographicSiteAvailability(pool: Pool): Promise<void> {
+export async function verifyGeographicSiteAvailability(pool: Pool, api: Pool = pool): Promise<void> {
   const projectionId = randomUUID(), now = new Date("2026-12-09T14:00:00Z");
   const timestamp = now.toISOString(), hash = "b".repeat(64), register = bundesnetzagenturDescriptor.id;
   const eco = "ionity_ecomovement", relay = "chargecloud";
@@ -34,7 +34,7 @@ export async function verifyGeographicSiteAvailability(pool: Pool): Promise<void
   const parks = buildChargingParkProjection([record.location]);
   const park = parks[0]; assert.ok(park);
   const parkId = park.id, campuses = buildChargingCampusProjection([record.location],parks);
-  const writer = new ProjectionWriter(pool), repository = new PostgresCandidateAvailability(pool);
+  const writer = new ProjectionWriter(pool), repository = new PostgresCandidateAvailability(api);
   // Use PostGIS geodesics for the fixture as well as the implementation. A longitude
   // offset expressed in degrees would make the boundary assertion latitude-dependent.
   async function coordinates(metersNorth: number) {

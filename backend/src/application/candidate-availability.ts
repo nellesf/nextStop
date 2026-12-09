@@ -34,6 +34,7 @@ export interface AvailabilityReading {
     readonly candidates: AvailabilityResponse["candidates"];
     readonly refreshProviders: readonly LiveProviderId[];
     readonly refreshSiteIds?: readonly string[];
+    readonly powerGroupSiteIds?: readonly string[];
     readonly siteRefreshPending?: boolean;
   }>;
 }
@@ -94,7 +95,8 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
     const targets: LiveRefreshTarget[] = [...result.refreshProviders];
     const sites = [...new Set(result.refreshSiteIds)].slice(0, availabilityLimits.maximumSiteRefreshesPerRead);
     for (const anchorLocationId of sites) {
-      targets.push({ providerId: "viafrei", projectionId: context.projectionId, anchorLocationId });
+      targets.push({ providerId: "viafrei", projectionId: context.projectionId, anchorLocationId,
+        ...(result.powerGroupSiteIds?.includes(anchorLocationId) ? { includePowerGroups: true } : {}) });
     }
     const acknowledgements = await Promise.all(targets.map((target) => this.refresh.signal(target).catch(() => false)));
     const refreshPending = result.siteRefreshPending === true || acknowledgements.includes(true);

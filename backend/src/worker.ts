@@ -28,7 +28,7 @@ const demandRefresh = refreshControlPool === undefined ? undefined : new DemandL
   new PostgresLiveRefreshControl(refreshControlPool),
   (lease) => refreshLiveProvider(pool, lease.providerId, { liveRefreshLease: lease }),
   () => writeOperationalLog("warn", { event: "live-provider-refresh-failed" }, "On-demand availability refresh failed; existing data retained."),
-  (site) => refreshViaFreiSite(pool, site.projectionId, site.anchorLocationId, viaFrei),
+  (site) => refreshViaFreiSite(pool, site, viaFrei),
 );
 const refreshApp = demandRefresh === undefined ? undefined : createLiveRefreshApp(demandRefresh, process.env.LIVE_REFRESH_TOKEN ?? "");
 const coordinator = new ProviderIngestionCoordinator(

@@ -8,7 +8,7 @@ import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
 import { insertRejectedRegisterRows } from "./register-quarantine-claims.js";
 
-export async function verifyChargePointOutletIdentity(pool: Pool): Promise<void> {
+export async function verifyChargePointOutletIdentity(pool: Pool, api: Pool = pool): Promise<void> {
   const projection = randomUUID(), snapshot = randomUUID(), locationId = randomUUID(), pointId = randomUUID();
   const now = new Date("2026-12-09T14:00:00Z"), time = now.toISOString(), hash = "b".repeat(64);
   const operator = "Autohaus Ebersberg GmbH & Co. KG", providerId = bundesnetzagenturDescriptor.id, eco = "ionity_ecomovement";
@@ -20,7 +20,7 @@ export async function verifyChargePointOutletIdentity(pool: Pool): Promise<void>
     address: {postalCode: "85560", city: "Ebersberg", street: "Gewerbepark Nord-Ost", houseNumber: "3"}, sourceReference: reference,
     chargingPoints: [{ id: pointId, identityDecision: "unresolved", nativeIdentity: native, providerEVSEKey: "DECPI69206151", maximumPowerKW: 300, connectors: [{sourceValue: "CCS",maximumPowerKW: 300}],
       availability: {state: "unknown",isLive: false}, sourceReference: reference }] } };
-  const writer = new ProjectionWriter(pool), repo = new PostgresCandidateAvailability(pool);
+  const writer = new ProjectionWriter(pool), repo = new PostgresCandidateAvailability(api);
   const parks = buildChargingParkProjection([location.location]);
   const known = async () => (await repo.read({ projectionId: projection, candidateKind: "park", minimumPowerKW: 300,
     expiresAt: +now+3_600_000, germanStatusPolicy: "lastReported" }, [{ id: parks[0]!.id, operatorNames: [operator] }],now))
@@ -87,6 +87,14 @@ export async function verifyChargePointOutletIdentity(pool: Pool): Promise<void>
     assert.equal(await known(),1);
     await pool.query("UPDATE nextstop.normalized_charging_points SET native_identity='DE*CPI*6920615-1' WHERE charging_point_id=$1",[pointId]);
     assert.equal(await known(),0);
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET native_identity='DE*CPI*E6920615-1',
+      identity_decision='exact',provider_evse_key=$2,canonical_evse_identity=$2 WHERE charging_point_id=$1`,[pointId,key]);
+    assert.equal(await known(),1,"a delimited outlet with its E token and the same verified cabinet, address and plug");
+    await changeClaim("DE*CPI*6920615*1");
+    assert.equal(await known(),0,"a competing authority row in the old spelling still disqualifies this outlet");
+    await changeClaim("DE*CPI*E6920615*2");
+    await pool.query("UPDATE nextstop.german_site_inventories SET native_site_id='ChargePoint-DECPIL6920614'"+site);
+    assert.equal(await known(),0,"the hyphenated register spelling alone cannot establish the outlet");
   } finally {
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id IN ('chargepoint-proof-1','chargepoint-proof-2')");
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[snapshot]);

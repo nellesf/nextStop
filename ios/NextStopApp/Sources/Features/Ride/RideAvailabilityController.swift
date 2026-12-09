@@ -19,6 +19,8 @@ struct RideAvailabilityRefreshIdentity: Hashable {
 final class RideAvailabilityController: ObservableObject {
   typealias Sleep = @MainActor (TimeInterval) async throws -> Void
   private typealias Reading = (value: ParkAvailability, expiresAt: Date)
+  // Keep the first update quick. A site read queued behind another provider may take over a minute.
+  static let displayRetryDelays: [TimeInterval] = [10, 30, 60]
   @Published private var readings: [ChargingAvailabilitySelection: Reading] = [:]
   private let fetcher: (any ChargingAvailabilityFetching)?
   private let now: @MainActor () -> Date
@@ -144,9 +146,9 @@ final class RideAvailabilityController: ObservableObject {
     {
       do { try await sleep(min(30, retryAt.timeIntervalSince(displayTime))) } catch { return }
     }
-    for attempt in 0...3 {
+    for attempt in 0...Self.displayRetryDelays.count {
       var pending: [[ChargingAvailabilitySelection]] = []
-      var retryAfter: TimeInterval = 10
+      var serverDelay: TimeInterval = 0
       for batch in batches {
         guard !Task.isCancelled, generation == currentGeneration else { return }
         let task = Task {
@@ -175,7 +177,7 @@ final class RideAvailabilityController: ObservableObject {
           scheduleExpiration(generation: currentGeneration, onChange: onChange)
           if response.refreshPending {
             pending.append(batch)
-            retryAfter = max(retryAfter, min(response.retryAfterSeconds ?? 10, 30))
+            serverDelay = max(serverDelay, min(response.retryAfterSeconds ?? 0, 60))
           }
         } catch {
           guard !Task.isCancelled, generation == currentGeneration else { return }
@@ -183,9 +185,9 @@ final class RideAvailabilityController: ObservableObject {
           // Other operators and parks may still have usable readings.
         }
       }
-      guard !pending.isEmpty, attempt < 3 else { return }
+      guard !pending.isEmpty, attempt < Self.displayRetryDelays.count else { return }
       batches = pending
-      do { try await sleep(retryAfter) } catch { return }
+      do { try await sleep(max(serverDelay, Self.displayRetryDelays[attempt])) } catch { return }
     }
   }
 

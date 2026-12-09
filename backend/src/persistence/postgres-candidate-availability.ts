@@ -14,6 +14,7 @@ interface Row {
   readonly swissObservedAt: Date | null;
   readonly staleReportAt: Date | null;
   readonly refreshSiteIds: string[];
+  readonly powerGroupSiteIds: string[];
   readonly siteRefreshPending: boolean;
   readonly refreshProviders: LiveProviderId[];
 }
@@ -51,8 +52,10 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
         ...(row.observedAt === null ? {} : { observedAt: row.observedAt.toISOString() }) } };
     });
     const refreshSiteIds = [...new Set(result.rows.flatMap((row) => row.refreshSiteIds))];
+    const powerGroupSiteIds = [...new Set(result.rows.flatMap((row) => row.powerGroupSiteIds))];
     return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort(),
       ...(refreshSiteIds.length ? { refreshSiteIds } : {}),
+      ...(powerGroupSiteIds.length ? { powerGroupSiteIds } : {}),
       ...(result.rows.some((row) => row.siteRefreshPending) ? { siteRefreshPending: true } : {}) };
   }
 }
@@ -157,6 +160,7 @@ WITH requested AS (
     min(observed_at) AS observed_at,
     min(observed_at) FILTER (WHERE reported_stale AND known_available + known_unavailable > 0) AS stale_report_at,
     array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh) AS refresh_sites,
+    array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh AND requires_group) AS group_sites,
     bool_or(refresh_pending) AS refresh_pending
   FROM viafrei_targets GROUP BY id
 ), candidate_totals AS (
@@ -176,5 +180,6 @@ SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swis
   candidate.available + coalesce(site.available,0) + coalesce(cabinet.available,0) AS "knownAvailable",
   candidate.unavailable + coalesce(site.unavailable,0) + coalesce(cabinet.unavailable,0) AS "knownUnavailable",
   least(candidate.observed_at, site.observed_at, cabinet.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",
-  coalesce(site.refresh_sites, '{}'::uuid[]) AS "refreshSiteIds", coalesce(site.refresh_pending,false) AS "siteRefreshPending"
+  coalesce(site.refresh_sites, '{}'::uuid[]) AS "refreshSiteIds", coalesce(site.group_sites, '{}'::uuid[]) AS "powerGroupSiteIds",
+  coalesce(site.refresh_pending,false) AS "siteRefreshPending"
 FROM candidate_totals candidate LEFT JOIN site_totals site USING (id) LEFT JOIN possible_shared_totals cabinet USING (id)`;

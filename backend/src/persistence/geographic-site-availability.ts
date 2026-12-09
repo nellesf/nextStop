@@ -1,7 +1,7 @@
+import { exactGermanPointSQL } from "./point-live-providers.js";
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { normalizedSiteAddress, normalizedSiteOperator as operator, normalizedSiteText, sameSiteOperator } from "./german-site-matching.js";
-import { quarantinedRegisterKeySQL, quarantinedRegisterLocationsSQL } from "./register-quarantine-claims.js";
 
 const point = (site: string) => `ST_SetSRID(ST_MakePoint(${site}.longitude,${site}.latitude),4326)::geography`;
 const close = (left: string, right: string, meters: number) => `ST_DWithin(${left},${right},${meters})`;
@@ -27,10 +27,42 @@ const dedicatedParty = `EXISTS (SELECT FROM (VALUES
     s.operator_name=party.label AND a.operator_name=party.registered AND NOT EXISTS
     (SELECT FROM jsonb_array_elements(s.points) outlet WHERE left(outlet->>'evseKey',6) IS DISTINCT FROM party.issuer))`;
 
+// Only a candidate with two distinct, globally unique authority EVSEs inside
+// this exact source inventory can bridge the two official address spellings.
+const linkedRegisterAddress = (campus: string, a: string, b: string) => `(
+  ${sameRegisterAddress(`${a}.address`,`${b}.address`)} OR EXISTS (
+    SELECT FROM register_name_bridges bridge
+    WHERE bridge.id=${campus} AND (bridge.provider_id,bridge.location_id)=(s.provider_id,s.location_id)
+      AND ST_Equals(${a}.coordinate::geometry,${b}.coordinate::geometry)
+      AND ((bridge.alias_id=${a}.location_id AND ${sameRegisterAddress(`${b}.address`,"bridge.anchor_address")})
+        OR (bridge.alias_id=${b}.location_id AND ${sameRegisterAddress(`${a}.address`,"bridge.anchor_address")}))
+  ))`;
+
 // Bind the proof to both map pins. A neighbouring operator site can have a different
 // address, municipality or postal code. Rejected raw locations also count as competitors.
-export const geographicSiteAnchorsSQL = `${quarantinedRegisterLocationsSQL}, geographic_anchors AS MATERIALIZED (
-  SELECT a.id,a.location_id AS anchor,a.address AS register_address,s.provider_id,s.location_id
+export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATERIALIZED (
+  SELECT q.operator_name,${point("q")} AS coordinate FROM nextstop.register_quarantine_locations($1) q
+), register_name_bridges AS MATERIALIZED (
+  SELECT pending.id,pending.location_id AS alias_id,s.provider_id,s.location_id,l.address AS anchor_address
+  FROM pending_site_locations pending JOIN locations member ON member.id=pending.id
+  JOIN nextstop.normalized_charging_locations l ON l.projection_id=$1 AND l.location_id=member.location_id
+    AND l.active AND l.operator_name=pending.operator_name
+  JOIN nextstop.normalized_charging_points point ON point.projection_id=l.projection_id AND point.location_id=l.location_id
+  JOIN nextstop.german_site_inventories s ON s.points @> jsonb_build_array(jsonb_build_object('evseKey',point.canonical_evse_identity))
+    AND s.geographic_unique AND s.postal_code=pending.address->>'postalCode'
+    AND ${normalizedSiteText("s.city")}=${normalizedSiteText("pending.address->>'city'")}
+    AND ${close("pending.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
+  WHERE pending.address->>'houseNumber'='0' AND point.provider_id='${register}' AND ${exactGermanPointSQL}
+    AND point.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'
+    AND l.source_reference->>'providerId'='${register}'
+    AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points duplicate
+      WHERE duplicate.projection_id=$1 AND duplicate.canonical_evse_identity=point.canonical_evse_identity
+        AND duplicate.charging_point_id<>point.charging_point_id)
+    AND nextstop.register_site_name_matches($1,pending.location_id,l.location_id)
+  GROUP BY pending.id,pending.location_id,s.provider_id,s.location_id,l.address
+  HAVING count(DISTINCT point.canonical_evse_identity)>=2
+), geographic_anchors AS MATERIALIZED (
+  SELECT a.id,a.location_id AS anchor,a.address AS register_address,a.coordinate AS register_coordinate,s.provider_id,s.location_id
   FROM pending_site_locations a JOIN nextstop.german_site_inventories s
     ON s.geographic_unique AND s.postal_code=a.address->>'postalCode'
     AND ${close("a.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
@@ -52,7 +84,7 @@ export const geographicSiteAnchorsSQL = `${quarantinedRegisterLocationsSQL}, geo
     SELECT FROM nextstop.normalized_charging_locations other
     WHERE other.projection_id=$1 AND other.active AND other.source_reference->>'providerId'='${register}'
       AND ${nearEither("other.coordinate")} AND ${sameSiteOperator(operator("a.operator_name"),operator("other.operator_name"))}
-      AND (other.operator_name<>a.operator_name OR NOT (${sameRegisterAddress("a.address","other.address")})
+      AND (other.operator_name<>a.operator_name OR NOT (${linkedRegisterAddress("a.id","a","other")})
         OR NOT ${close("other.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
         OR NOT EXISTS (SELECT FROM locations member WHERE member.id=a.id AND member.location_id=other.location_id))
   ) AND NOT EXISTS (
@@ -61,8 +93,10 @@ export const geographicSiteAnchorsSQL = `${quarantinedRegisterLocationsSQL}, geo
       AND (coalesce(${operator("claim.operator_name")},'') IN ('','unknown','unbekannt')
         OR ${sameSiteOperator(operator("a.operator_name"),operator("claim.operator_name"))}
         OR ${sameSiteOperator(operator("s.operator_name"),operator("claim.operator_name"))})
-  ) AND NOT ${quarantinedRegisterKeySQL("$1", key => `(s.points @> jsonb_build_array(jsonb_build_object('evseKey',${key}))
-    OR s.points @> jsonb_build_array(jsonb_build_object('circleKCabinet',jsonb_build_object('alternate',jsonb_build_object('evseKey',${key})))))`)}
+  ) AND NOT nextstop.register_quarantine_key_conflict($1,ARRAY(
+    SELECT DISTINCT k.key FROM jsonb_array_elements(s.points) outlet
+    CROSS JOIN LATERAL (VALUES (outlet->>'evseKey'),(outlet#>>'{circleKCabinet,alternate,evseKey}')) k(key)
+    WHERE k.key IS NOT NULL))
   AND NOT EXISTS (
     SELECT FROM nextstop.german_site_inventories other WHERE (other.provider_id,other.location_id)<>(s.provider_id,s.location_id)
       AND ${nearEither(point("other"))} AND ${sameSiteOperator(operator("s.operator_name"),operator("other.operator_name"))}
@@ -81,4 +115,5 @@ export const geographicSiteAnchorsSQL = `${quarantinedRegisterLocationsSQL}, geo
 export const matchesGeographicRegisterSQL = `EXISTS (SELECT FROM geographic_anchors a
   WHERE a.id=scope.id AND (a.provider_id,a.location_id)=(s.provider_id,s.location_id)
     AND ${close("l.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
-    AND ${sameRegisterAddress("a.register_address","l.address")})`;
+    AND EXISTS (SELECT FROM (SELECT a.anchor AS location_id,a.register_address AS address,
+      a.register_coordinate AS coordinate) anchor WHERE ${linkedRegisterAddress("a.id","anchor","l")}))`;

@@ -1,0 +1,262 @@
+[
+  {
+    "providerId": "ionity_ecomovement",
+    "locationId": "320741",
+    "nativeSiteId": "IONITY-168",
+    "operatorName": "IONITY",
+    "postalCode": "16909",
+    "city": "Heiligengrabe",
+    "address": "Liebenthaler Dorfstraße 65",
+    "latitude": 53.147243,
+    "longitude": 12.398704,
+    "points": [
+      {
+        "evseKey": "DEIOYE218101",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218102",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218103",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218104",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218105",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218106",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218107",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218108",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218109",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218110",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218111",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE218112",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      }
+    ],
+    "observedAt": "2026-12-08T01:00:00Z",
+    "fetchedAt": "2026-12-08T12:00:00Z",
+    "sourceUrl": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/320741",
+    "contentHash": "86e853c6a22553760a23d06986d798e6506851471833d6b17dc092398f50ac64",
+    "geographicUnique": true,
+    "statuses": {
+      "DEIOYE218102": "AVAILABLE",
+      "DEIOYE218112": "AVAILABLE",
+      "DEIOYE218106": "AVAILABLE",
+      "DEIOYE218108": "AVAILABLE",
+      "DEIOYE218109": "AVAILABLE",
+      "DEIOYE218103": "AVAILABLE",
+      "DEIOYE218110": "CHARGING",
+      "DEIOYE218111": "AVAILABLE",
+      "DEIOYE218105": "AVAILABLE",
+      "DEIOYE218101": "AVAILABLE",
+      "DEIOYE218107": "AVAILABLE",
+      "DEIOYE218104": "CHARGING"
+    }
+  },
+  {
+    "providerId": "ionity_ecomovement",
+    "locationId": "321825",
+    "nativeSiteId": "IONITY-107",
+    "operatorName": "IONITY",
+    "postalCode": "73770",
+    "city": "Denkendorf",
+    "address": "Hoher Rain 1",
+    "latitude": 48.693667,
+    "longitude": 9.303297,
+    "points": [
+      {
+        "evseKey": "DEIOYE200101",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE200102",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE200103",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE200104",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE200105",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE200106",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      }
+    ],
+    "observedAt": "2026-12-08T01:00:00Z",
+    "fetchedAt": "2026-12-08T12:00:00Z",
+    "sourceUrl": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/321825",
+    "contentHash": "58b54226cf74e4fed5ab8f934726b6a653ce7fc80257719a378e3dbb6470e6c7",
+    "geographicUnique": true,
+    "statuses": {
+      "DEIOYE200106": "CHARGING",
+      "DEIOYE200103": "CHARGING",
+      "DEIOYE200102": "CHARGING",
+      "DEIOYE200105": "CHARGING",
+      "DEIOYE200101": "CHARGING",
+      "DEIOYE200104": "CHARGING"
+    }
+  },
+  {
+    "providerId": "ionity_ecomovement",
+    "locationId": "325169",
+    "nativeSiteId": "IONITY-115",
+    "operatorName": "IONITY",
+    "postalCode": "01723",
+    "city": "Wilsdruff",
+    "address": "Raststätte Dresdner Tor Süd A4 Richtung Ost",
+    "latitude": 51.060227,
+    "longitude": 13.571959,
+    "points": [
+      {
+        "evseKey": "DEIOYE208101",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208102",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208103",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208104",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208105",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208106",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      }
+    ],
+    "observedAt": "2026-12-08T01:00:00Z",
+    "fetchedAt": "2026-12-08T12:00:00Z",
+    "sourceUrl": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/325169",
+    "contentHash": "e19defcb487d64c00d138cc77068507af17e93d8df4ce7760b29794527c13f59",
+    "geographicUnique": true,
+    "statuses": {
+      "DEIOYE208106": "AVAILABLE",
+      "DEIOYE208105": "AVAILABLE",
+      "DEIOYE208103": "AVAILABLE",
+      "DEIOYE208102": "CHARGING",
+      "DEIOYE208101": "AVAILABLE",
+      "DEIOYE208104": "AVAILABLE"
+    }
+  },
+  {
+    "providerId": "ionity_ecomovement",
+    "locationId": "325790",
+    "nativeSiteId": "IONITY-114",
+    "operatorName": "IONITY",
+    "postalCode": "01723",
+    "city": "Wilsdruff",
+    "address": "Autobahnraststätte",
+    "latitude": 51.063214,
+    "longitude": 13.571071,
+    "points": [
+      {
+        "evseKey": "DEIOYE208001",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208002",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208003",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208004",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208005",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      },
+      {
+        "evseKey": "DEIOYE208006",
+        "powerKW": 350,
+        "connector": "DC Fahrzeugkupplung Typ Combo 2 (CCS)"
+      }
+    ],
+    "observedAt": "2026-12-08T01:00:00Z",
+    "fetchedAt": "2026-12-08T12:00:00Z",
+    "sourceUrl": "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/325790",
+    "contentHash": "b241d0a056f36728650cf899f511aa2514eaaa2a302792ee696a8aa41f8350cb",
+    "geographicUnique": true,
+    "statuses": {
+      "DEIOYE208003": "BLOCKED",
+      "DEIOYE208006": "CHARGING",
+      "DEIOYE208005": "AVAILABLE",
+      "DEIOYE208002": "CHARGING",
+      "DEIOYE208004": "OUTOFORDER",
+      "DEIOYE208001": "CHARGING"
+    }
+  }
+]
