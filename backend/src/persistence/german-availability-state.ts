@@ -22,8 +22,13 @@ export function eligibleGermanInputsSQL(projection: string, reviewed: string, us
     LEFT JOIN matches point ON point.canonical_evse_identity = i.provider_evse_key AND point.copies = 1
     LEFT JOIN active_locations l ON l.location_id = point.location_id
     WHERE i.provider_evse_key = ANY(${reviewed}::text[]) ${usePublishedInventory ? `OR EXISTS (
-      SELECT FROM nextstop.german_site_inventories s WHERE s.provider_id = i.provider_id
-        AND s.points @> jsonb_build_array(jsonb_build_object('evseKey', i.provider_evse_key)))` : ""} OR (l.location_id IS NOT NULL AND ${exactGermanPointSQL}
+      -- Keep the selective GIN lookup inside the subquery. OFFSET 0 prevents the
+      -- planner from pulling the provider filter into a per-EVSE catalogue scan.
+      SELECT FROM (
+        SELECT s.provider_id FROM nextstop.german_site_inventories s
+        WHERE s.points @> jsonb_build_array(jsonb_build_object('evseKey', i.provider_evse_key))
+        OFFSET 0
+      ) hit WHERE hit.provider_id = i.provider_id)` : ""} OR (l.location_id IS NOT NULL AND ${exactGermanPointSQL}
       AND i.provider_id = ANY(${germanPointProvidersSQL}))
   )`;
 }

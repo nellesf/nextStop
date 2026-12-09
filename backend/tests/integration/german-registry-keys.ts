@@ -11,6 +11,7 @@ export async function verifyGermanRegistryKeys(pool: Pool): Promise<void> {
   const prior = randomUUID(), current = randomUUID(), writer = new AvailabilitySnapshotWriter(pool);
   const snapshots = [randomUUID(), randomUUID()];
   const location = randomUUID(), inactive = randomUUID(), now = new Date().toISOString();
+  const catalogLocation = randomUUID(), sharedKey = "DECATE991", ecoOnlyKey = "DECATE992";
   const registry = bundesnetzagenturDescriptor.id;
   const keys = ["DEEWEE1", "DEEWEE2", "DEEWEE3", "DEEWEE4", reviewedGermanKeys[0]!];
   try {
@@ -38,10 +39,18 @@ export async function verifyGermanRegistryKeys(pool: Pool): Promise<void> {
     // A DEU location can carry an EVSE ID issued by a CPO outside Germany.
     const additional = ["DEFASE4900301", "DEBPEE0FB170101", "DETNMEGLELLI01191", "NLEXAE123", "DEEDRE320001461"];
     for (const key of additional) await add(current, key, 1);
+    // Both catalogues publish the same EVSE. Only Eco-Movement publishes the second one.
+    // Neither key has register or reviewed-site evidence to admit it independently.
+    await pool.query(`INSERT INTO nextstop.german_site_inventories
+      (provider_id,location_id,native_site_id,operator_name,postal_code,city,address,latitude,longitude,
+       points,observed_at,fetched_at,source_url,content_hash)
+      SELECT id,$1,$1,id,'00000','Test','Test 1',48,11,points,now(),now(),'https://example.test',repeat('c',64)
+      FROM (VALUES ('ewe_go',$2::jsonb),('ionity_ecomovement',$3::jsonb)) sites(id,points)`,
+    [catalogLocation, JSON.stringify([{ evseKey: sharedKey }]), JSON.stringify([{ evseKey: sharedKey }, { evseKey: ecoOnlyKey }])]);
     for (const [index, providerId] of (["ewe_go", "ionity_ecomovement"] as const).entries()) {
       const snapshotId = snapshots[index]!;
       await writer.create({ id: snapshotId, providerId, observedAt: now, fetchedAt: now, sourceHash: "a".repeat(64) });
-      const inputs = index === 0 ? [...keys, ...additional] : [...keys.slice(0, 4), ...additional];
+      const inputs = [...(index === 0 ? keys : keys.slice(0, 4)), ...additional, sharedKey, ecoOnlyKey];
       const observations = inputs.map((providerEVSEKey): NormalizedAvailabilityObservation => ({
         providerEVSEKey, nativeIdentity: providerEVSEKey, state: "available", observedAt: now,
         sourceReference: { providerId, sourceRecordId: providerEVSEKey, qualityTier: "operator",
@@ -49,7 +58,8 @@ export async function verifyGermanRegistryKeys(pool: Pool): Promise<void> {
       }));
       await writer.write(snapshotId, observations, { projectionId: current });
       const { rows } = await pool.query<{ key: string }>("SELECT provider_evse_key AS key FROM nextstop.availability_observations WHERE snapshot_id=$1", [snapshotId]);
-      assert.deepEqual(rows.map(row => row.key).sort(), (index === 0 ? [keys[0]!, keys[4]!] : [keys[0]!, ...additional]).sort());
+      assert.deepEqual(rows.map(row => row.key).sort(),
+        (index === 0 ? [keys[0]!, keys[4]!, sharedKey] : [keys[0]!, ...additional, sharedKey, ecoOnlyKey]).sort());
     }
     // At national scale even an index bitmap can cover the entire projection. Enforce one
     // registry access per batch, independently of the observed test-machine runtime.
@@ -61,6 +71,7 @@ export async function verifyGermanRegistryKeys(pool: Pool): Promise<void> {
     assert.ok(scans.some(node => node["Actual Loops"] === 1));
     assert.ok(scans.every(node => node["Actual Loops"] <= 1));
   } finally {
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=$1", [catalogLocation]);
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=ANY($1::uuid[])", [snapshots]);
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=ANY($1::uuid[])", [[prior, current]]);
   }
