@@ -256,6 +256,8 @@ The standard CI and production release gates continue to apply to their releases
 
 On 2026-12-09 Staging candidate `1975b9690930` tested the Eco-Movement delta lookup from `cd6794a0c361`. The isolated writer published all 1,000 public sample records correctly. Three attempts on the candidate received HTTP 503. A source probe returned HTTP 429. The candidate stayed at zero traffic and `a15db60d8bba` continued serving the iPhone app. The release-specific controller `8a40f0ee3936` has been retired.
 
+The manual Staging window for `a40471fd457c` covers the German operator site matching changes from `6f6ea5fbe75f`. The release-specific receipt records the actual database refresh and the previously approved test conditions.
+
 On 2026-12-09 Staging release `a15db60d8bba` deployed `bbbf1fcecaad` for the Circle K, E.ON and JET iPhone test. The operator recorded the skipped throttling test and verified the historical isolation result against the deployed gateway. The schema 25 restore passed in an isolated database. The release-specific controller `181976228031` has been retired.
 
 On 2026-12-09 staging release `a59a09d4a3b7` used the single-release controller `51802f6fcb685c3b709db0696f390b181492b75d`. The owner accepted the original client-isolation test after its independent verification against the deployed gateway configuration and recorded the forwarded-prefix test as skipped. The corrected national inventory and original observation timestamps were verified in Staging before its traffic change. The temporary controller has been retired.
