@@ -104,7 +104,7 @@ export class ViaFreiTransport {
     return session;
   }
 
-  async search(site: GeographicCoordinate, limit: number, signal: AbortSignal, operator?: "JET", minimumPowerKW?: number): Promise<Readonly<Record<string, unknown>>> {
+  async search(site: GeographicCoordinate, limit: number, signal: AbortSignal, operator?: "JET" | "LEW", minimumPowerKW?: number): Promise<Readonly<Record<string, unknown>>> {
     this.session ??= this.initialize(signal).catch((error: unknown) => { this.session = undefined; throw error; });
     const session = await this.session;
     try {
@@ -116,7 +116,7 @@ export class ViaFreiTransport {
     }
   }
 
-  private async searchOnce(site: GeographicCoordinate, limit: number, signal: AbortSignal, session: string, operator?: "JET", minimumPowerKW?: number):
+  private async searchOnce(site: GeographicCoordinate, limit: number, signal: AbortSignal, session: string, operator?: "JET" | "LEW", minimumPowerKW?: number):
     Promise<Readonly<Record<string, unknown>>> {
     const id = ++this.nextId;
     // Only public infrastructure coordinates leave nextStop. Use the documented minimum radius.

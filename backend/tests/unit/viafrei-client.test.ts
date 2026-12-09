@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ViaFreiClient, type ViaFreiSite } from "../../src/providers/viafrei/client.js";
+import { eroundInventoryHash } from "../../src/providers/viafrei/eround-directory.js";
+import { registerCCS } from "../../src/providers/viafrei/reviewed-site-addresses.js";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const lastReport = "2026-12-08T18:01:47.457Z";
@@ -22,7 +25,7 @@ function result(sites: unknown[], attribution = jetAttribution) {
   return { radiusKm: 1, sites, attribution, license: "CC0 1.0, LICENSE_FREE_USE_OPEN_DATA" };
 }
 type Message = { id: number; method: string; params: { arguments: Record<string, unknown> } };
-function mock(results: readonly unknown[]) {
+function mock(results: readonly unknown[], fetchedAt = now) {
   const requests: Message[] = [];
   let reads = 0;
   const fetcher: typeof fetch = (url, options) => {
@@ -46,8 +49,37 @@ function mock(results: readonly unknown[]) {
     return Promise.resolve(new Response("event: message\r\ndata: " + JSON.stringify({ jsonrpc: "2.0", id: message.id,
       result: { _meta: metadata, structuredContent } }) + "\r\n\r\n", { headers: { "content-type": "text/event-stream; charset=utf-8" } }));
   };
-  return { client: new ViaFreiClient(fetcher, () => now), requests };
+  return { client: new ViaFreiClient(fetcher, () => fetchedAt), requests };
 }
+
+void test("the original eRound report for Ingolstadt includes the source time, both licences and the verified catalogue", async () => {
+  const { metadata, ...report } = JSON.parse(readFileSync(new URL("../fixtures/viafrei/eround-ingolstadt.json", import.meta.url), "utf8")) as {
+    metadata: Record<string, unknown>; sites: { siteId: string; siteIds: string[] }[];
+  };
+  const site: ViaFreiSite = { operator: "eround", registerOperator: "Pfalzwerke AG", city: "Ingolstadt", postalCode: "85051",
+    address: "Am Hochfeldweg 4", latitude: 48.704131, longitude: 11.421758, total: 8,
+    registerPoints: ([
+      [1129447,48.704131,11.421758,400], [1129448,48.704128,11.421689,400],
+      [1129449,48.704125,11.421611,400], [1129450,48.704128,11.421831,50],
+    ] as const).flatMap(([id, latitude, longitude, powerKW]) => Array.from({length: 2}, () => ({
+      installationId: String(id), latitude, longitude, powerKW,
+      connectors: [{sourceValue: registerCCS, maximumPowerKW: powerKW}],
+    }))) };
+  const observed = { ...report, metadataOverride: metadata };
+  const checkedAt = new Date("2026-12-09T17:08:52Z");
+  const {client,requests} = mock([observed], checkedAt);
+  const reading = await client.read(site);
+  assert.ok(reading);
+  assert.deepEqual([reading.knownAvailable,reading.knownUnavailable,reading.unknown,reading.stale], [8,0,0,true]);
+  assert.equal(reading.observedAt, "2026-12-09T13:01:52.577Z");
+  assert.equal(reading.inventoryHash, eroundInventoryHash);
+  assert.equal(reading.sourceRecordId, "135a9e9ab5f52644b95535832cab16ee");
+  assert.equal(requests.filter(request => request.method === "tools/call").length, 1);
+  for (const other of [
+    { ...observed, sites: report.sites.map(row => ({...row, siteId: "other", siteIds: ["other"]})) },
+    { ...observed, metadataOverride: {...metadata, sources:["afir_eround_stat","hh_emobility_dyn"]} },
+  ]) assert.equal(await mock([other], checkedAt).client.read(site), null);
+});
 
 void test("JET last report keeps its actual age and power, scopes licensing to the single site, and sends only public coordinates", async () => {
   const { client, requests } = mock([{ ...result([jet, { fromRegister: true }]), shareAlike: true },
@@ -319,5 +351,78 @@ void test("JET and EDRI use only directly observed cumulative public CCS groups 
       assert.equal((await probe.client.read(target))?.powerGroups,undefined);
       assert.equal(probe.requests.filter(r=>r.method==="tools/call").length,1);
     }
+  }
+});
+
+void test("vaylens resolves a public LEW directory ID before using the isolated CC0 status", async () => {
+  const fixture = JSON.parse(readFileSync(new URL("../fixtures/viafrei/vaylens-friedberg.json", import.meta.url), "utf8")) as {
+    directory: {siteId: string; operator: string; lat: number; lon: number}[];
+    row: typeof jet & { maxPowerKw: number }; attribution: string; license: string; metadata: Record<string, unknown>;
+  };
+  const registerPoint = { installationId: "1063212", latitude: 48.407396, longitude: 10.952592,
+    powerKW: 150, connectors: [{sourceValue:"DC Fahrzeugkupplung Typ Combo 2 (CCS)",maximumPowerKW:150}] };
+  const request: ViaFreiSite = { ...registerPoint, operator:"vaylens", registerOperator:"LEW Natur GmbH", city:"Friedberg",
+    postalCode:"86316", address:"Winterbruckenweg 55", total:2,registerPoints:[registerPoint,registerPoint] };
+  const row = {...fixture.row, status:{...fixture.row.status,observedAt:lastReport}};
+  const directory = result(fixture.directory);
+  const isolated = {radiusKm:1, sites:[row], attribution:fixture.attribution, license:fixture.license, metadataOverride: fixture.metadata};
+  const {client,requests} = mock([directory,isolated]);
+  const got = await client.read(request); assert.ok(got);
+  assert.deepEqual([got.knownAvailable,got.knownUnavailable,got.unknown,got.minimumReportedPowerKW], [1,1,0,150]);
+  assert.equal(got.observedAt,lastReport);assert.equal(got.stale,true);
+  assert.equal(got.sourceUrl,"https://mobilithek.info/offers/979364650281549824");
+  assert.deepEqual(requests.filter(x=>x.method==="tools/call").map(x=>[x.params.arguments.operator,x.params.arguments.limit]), [["LEW",10],[undefined,1]]);
+  for (const invalid of [
+    {...isolated,sites:[{...row,operator:"Another CPO"}]}, {...isolated,sites:[{...row,maxPowerKw:200}]},
+    {...isolated,metadataOverride:{...fixture.metadata,sources:["afir_eround_stat","afir_vaylens_dyn"]}},
+    {...isolated,sites:[{...row,siteId:"different",siteIds:["different"]}]},
+    {...isolated,sites:[{...row,connectors:[{type:"CHADEMO",powerKw:150,count:2}]}]},
+  ]) assert.equal(await mock([directory,invalid]).client.read(request),null);
+  const atCapacity = [...fixture.directory, ...Array.from({length:6}, (_, i) => ({
+    siteId:"bnetza_lsr:far"+i, operator:"LEW Natur GmbH", lat:48.411, lon:10.952484,
+  }))];
+  assert.ok(await mock([result(atCapacity),isolated]).client.read(request),"a complete nearby area in a nearest-first directory");
+  const crowded = atCapacity.map(entry=>({...entry,lat:request.latitude,lon:request.longitude}));
+  assert.equal(await mock([result(crowded)]).client.read(request),null,"the truncated list might hide a competitor");
+  const competing = {...fixture.directory[1]!,siteId:"afir_vaylens_stat:aaafc25a-e662-4c22-baba-bed7160d78c1"};
+  const ambiguous = mock([result([...fixture.directory,competing])]);
+  assert.equal(await ambiguous.client.read(request),null);
+  assert.equal(ambiguous.requests.filter(x=>x.method==="tools/call").length,1);
+});
+
+void test("the LEW directory distinguishes adjacent 150 and 22 kW installations only with two independent matching register pins", async () => {
+  const { directory, row } = JSON.parse(readFileSync(new URL("../fixtures/viafrei/vaylens-augsburg.json", import.meta.url), "utf8")) as {
+    directory: { metadata: Record<string,unknown>; sites: {siteId:string;lat:number;lon:number;maxPowerKw:number}[] };
+    row: typeof jet;
+  };
+  const { metadata,...publicDirectory } = directory;
+  const staticReport = { ...publicDirectory, metadataOverride:metadata };
+  const source = JSON.parse(readFileSync(new URL("../fixtures/viafrei/vaylens-friedberg.json", import.meta.url), "utf8")) as {
+    metadata: Record<string,unknown>; license:string; attribution:string
+  };
+  const live = {radiusKm:1, sites:[row],metadataOverride:source.metadata,license:source.license,attribution:source.attribution};
+  const checkedAt = new Date("2026-12-09T17:08:52Z");
+  const point = {installationId:"1063313",latitude:48.32759,longitude:10.90159,powerKW:150,
+    connectors:[{sourceValue:registerCCS,maximumPowerKW:150}]};
+  const site: ViaFreiSite = {...point,operator:"vaylens",registerOperator:"LEW Natur GmbH",city:"Augsburg",postalCode:"86179",
+    address:"Bgm.-Ulrich-Straße 160",total:2,registerPoints:[point,point]};
+  const positive = mock([staticReport,live],checkedAt);
+  const got = await positive.client.read(site);
+  assert.equal(positive.requests.filter(r => r.method === "tools/call").length,2);
+  assert.ok(got);
+  assert.deepEqual([got.knownAvailable,got.knownUnavailable,got.unknown],[2,0,0]);
+  for (const changed of [
+    { ...staticReport,sites:directory.sites.filter(r => !(r.maxPowerKw===22 && r.siteId.startsWith("bnetza_lsr:"))) },
+    { ...staticReport,sites:directory.sites.map(r => ({...r,maxPowerKw:r.maxPowerKw===22 ? 150 : r.maxPowerKw})) },
+    { ...staticReport,sites:directory.sites.map(r => r.maxPowerKw===22 ? {...r,lat:site.latitude,lon:site.longitude}:r) },
+    { ...staticReport,sites:directory.sites.map((r,i) => i===0 ? {...r,siteIds:[r.siteId,directory.sites[2]!.siteId]} : r) },
+    { ...staticReport,sites:directory.sites.map((r,i) => i===0 ? {...r,siteId:"bnetza_lsr:48.350000,10.900000:19eb4aaa4869"} : r) },
+    { ...staticReport,attribution:undefined,metadataOverride:{...metadata,attribution:undefined} },
+    { ...staticReport,attribution:"CC0",metadataOverride:{...metadata,attribution:"CC0"} },
+    { ...staticReport,metadataOverride:{...metadata,sources:["afir_vaylens_stat","other_register"]} },
+  ]) {
+    const {client,requests} = mock([changed],checkedAt);
+    assert.equal(await client.read(site),null);
+    assert.equal(requests.filter(r=>r.method==="tools/call").length,1);
   }
 });

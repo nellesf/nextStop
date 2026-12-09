@@ -65,6 +65,11 @@ a competing site of this operator within 200 m of either pin, across the
 register and the available operator publications. The full import retains
 locations with insufficient equipment as negative evidence. A city name, map
 code or missing house number by itself neither proves nor refutes a match.
+Different spellings in the register may represent the same site when both pins
+are identical, the original register site designation matches the placeholder
+street and two exact EVSE IDs independently identify that same source site.
+Check the register records against the content hash of the signed projection.
+Keep all equipment and nearby-competitor checks in force.
 Distinct motorway directions stay separate. A second publisher corroborating
 the same fully identified inventory does not add capacity or occupancy.
 
@@ -208,3 +213,13 @@ under Mobilithek's “Open Data (freie Nutzung)” designation. For Ampeco's EDR
 publication the status carries the open-data designation and the site inventory
 uses CC0 1.0. Validate both credits and the licence metadata on each result.
 The app credits the original publisher, Mobilithek and ViaFrei. [ViaFrei source directory](https://viafrei.de/de/connect).
+
+On 2026-12-09 the owner accepted the vaylens and eRound CC0 status and inventory
+feeds through ViaFrei for targeted demand reads. A LEW Natur directory entry
+must identify a single vaylens site. For each eligible eRound operator, link the site's independently published
+static operator identity to its complete register installations before accepting
+an anonymous dynamic report.
+Use isolated single-publisher status, the matching address and coordinates,
+complete EVSE counts and compatible equipment. Preserve the source timestamp
+and the publisher’s stale flag. Disjoint, individually proven site totals at
+different addresses may contribute to the same campus and operator.

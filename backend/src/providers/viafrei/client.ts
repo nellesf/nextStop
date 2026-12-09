@@ -1,4 +1,5 @@
-import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, jetDirectoryTarget, readObservation, searchRows, singleCandidate,
+import { eroundDirectoryTarget, eroundInventoryHash } from "./eround-directory.js";
+import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, namedDirectoryTarget, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { readPowerGroups } from "./power-groups.js";
 import { ViaFreiTransport } from "./transport.js";
@@ -29,6 +30,30 @@ export class ViaFreiClient {
     this.started.push(now);
     try {
       const deadline = AbortSignal.timeout(12_000);
+      if (site.operator === "eround") {
+        const target = await eroundDirectoryTarget(site, deadline);
+        if (!target) return null;
+        const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode };
+        const result = await this.transport.search(target, 1, deadline);
+        const rows = searchRows(result);
+        const row = rows.length === 1 ? singleCandidate(rows, verifiedSite, target.siteId) : null;
+        if (!row || !identifiesTarget(row, target) || !target.matchesEquipment(row)) return null;
+        const observation = readObservation(verifiedSite, row, result, this.now().toISOString());
+        if (!observation) return null;
+        const full = { ...observation, inventoryHash: eroundInventoryHash };
+        if (!site.includePowerGroups) return full;
+        return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now);
+      }
+      if (site.operator === "vaylens") {
+        const directory = await this.transport.search(site, candidateLimit, deadline, "LEW");
+        const target = namedDirectoryTarget(directory, site);
+        if (!target) return null;
+        const result = await this.transport.search(target, 1, deadline);
+        const rows = searchRows(result);
+        const row = rows.length === 1 ? singleCandidate(rows, site) : null;
+        if (!row || !identifiesTarget(row, target)) return null;
+        return readObservation(site, row, result, this.now().toISOString());
+      }
       let result = await this.transport.search(site, candidateLimit, deadline);
       const rows = searchRows(result);
       const saturated = rows.length >= candidateLimit;
@@ -40,9 +65,9 @@ export class ViaFreiClient {
         if (saturated) {
           if (!row && rows.some(other => couldBelongToOperator(other, site))) throw new Error("ViaFrei neighbourhood is incomplete.");
           const directory = await this.transport.search(site, candidateLimit, deadline, "JET");
-          const verified = jetDirectoryTarget(searchRows(directory), site);
+          const verified = namedDirectoryTarget(directory, site);
           if (!verified || (row ? !identifiesTarget(row, verified) : !/^site-\d{1,32}$/u.test(verified.siteId))) {
-            throw new Error("ViaFrei JET directory is inconclusive.");
+            throw new Error("ViaFrei operator directory is inconclusive.");
           }
           target = verified;
         }

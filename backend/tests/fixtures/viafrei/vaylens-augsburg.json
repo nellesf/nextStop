@@ -1,0 +1,104 @@
+{
+  "directory": {
+    "place": "48.328, 10.902",
+    "radiusKm": 1,
+    "sites": [
+      {
+        "name": "LEW Natur GmbH",
+        "operator": "LEW Natur GmbH",
+        "distanceM": 0,
+        "lat": 48.32759,
+        "lon": 10.90159,
+        "maxPowerKw": 150,
+        "siteId": "bnetza_lsr:48.327590,10.901590:19eb4aaa4869"
+      },
+      {
+        "name": "LEW Natur GmbH",
+        "operator": "LEW Natur GmbH",
+        "distanceM": 15,
+        "lat": 48.327682,
+        "lon": 10.901445,
+        "maxPowerKw": 150,
+        "siteId": "afir_vaylens_stat:7aeec1f4-b88c-4758-a48e-ad0cd9b00168"
+      },
+      {
+        "name": "LEW Natur GmbH",
+        "operator": "LEW Natur GmbH",
+        "distanceM": 46,
+        "lat": 48.32764,
+        "lon": 10.900973,
+        "maxPowerKw": 22,
+        "siteId": "afir_vaylens_stat:d2a3b5b4-30f8-404e-8b10-8bfd8867819e"
+      },
+      {
+        "name": "LEW Natur GmbH",
+        "operator": "LEW Natur GmbH",
+        "distanceM": 46,
+        "lat": 48.32765,
+        "lon": 10.90097,
+        "maxPowerKw": 22,
+        "siteId": "bnetza_lsr:48.327650,10.900970:19eb4aaa4869"
+      }
+    ],
+    "asOf": "2026-11-13T00:16:20.926Z",
+    "attribution": "Ladepunkte: vaylens GmbH via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/979363267193040896; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladesäulenregister: Bundesnetzagentur.de, CC BY 4.0, bearbeitet (https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenkarte/start.htm; Lizenz: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)",
+    "license": "CC0 1.0, CC BY 4.0",
+    "metadata": {
+      "attribution": "Ladepunkte: vaylens GmbH via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/979363267193040896; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladesäulenregister: Bundesnetzagentur.de, CC BY 4.0, bearbeitet (https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenkarte/start.htm; Lizenz: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)",
+      "license": "CC0 1.0, CC BY 4.0",
+      "licenses": {
+        "afir_vaylens_stat": "CC0 1.0",
+        "bnetza_lsr": "CC BY 4.0"
+      },
+      "asOf": "2026-11-13T00:16:20.926Z",
+      "asOfLocal": "13.11.2026, 01:16",
+      "sources": [
+        "afir_vaylens_stat",
+        "bnetza_lsr"
+      ],
+      "registerSources": [
+        "afir_vaylens_stat",
+        "bnetza_lsr"
+      ]
+    }
+  },
+  "row": {
+    "name": "Bürgermeister-Ulrich-Straße 160, 86179 Augsburg",
+    "operator": "LEW Natur GmbH",
+    "distanceM": 0,
+    "lat": 48.327682,
+    "lon": 10.901445,
+    "maxPowerKw": 150,
+    "siteId": "7aeec1f4-b88c-4758-a48e-ad0cd9b00168",
+    "siteIds": [
+      "7aeec1f4-b88c-4758-a48e-ad0cd9b00168"
+    ],
+    "address": {
+      "street": "Bürgermeister-Ulrich-Straße 160",
+      "number": null,
+      "postcode": "86179",
+      "city": "Augsburg"
+    },
+    "connectors": [
+      {
+        "type": "CCS2",
+        "powerKw": 150,
+        "count": 2
+      }
+    ],
+    "price": {
+      "amount": 0.74,
+      "basis": "gross",
+      "currency": "EUR"
+    },
+    "status": {
+      "free": 2,
+      "occupied": 0,
+      "outOfOrder": 0,
+      "total": 2,
+      "observedAt": "2026-12-09T13:07:41.966Z",
+      "stale": true
+    },
+    "fromRegister": false
+  }
+}

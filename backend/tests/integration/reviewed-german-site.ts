@@ -1,3 +1,4 @@
+import { eroundDirectoryParameter } from "../../src/persistence/viafrei-targets.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -144,7 +145,7 @@ async function verifyAvailabilityPlan(pool: Pool, projection: string, park: stri
     const plan = await client.query<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
       `EXPLAIN (ANALYZE, FORMAT JSON) ${availabilityQuery}`,
       [projection, "park", 11, JSON.stringify([{ id: park, operatorNames: [operator] }]),
-        new Date(+now - 300_000), new Date(+now - 60_000), now, reviewedSiteParameter, true]);
+        new Date(+now - 300_000), new Date(+now - 60_000), now, reviewedSiteParameter, true, eroundDirectoryParameter]);
     const nodes = planNodes(plan.rows[0]!["QUERY PLAN"][0]!.Plan);
     assert.equal(nodes.find(node => node["Subplan Name"] === "CTE requested")?.["Plan Rows"], 1);
     const readings = nodes.filter(node => node["Relation Name"] === "availability_observations" && node["Actual Loops"] > 0);

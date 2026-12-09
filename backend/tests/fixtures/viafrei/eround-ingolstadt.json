@@ -1,0 +1,65 @@
+{
+  "radiusKm": 1,
+  "sites": [
+    {
+      "name": "Pfalzwerke Ladestation (GLOBUS Baumarkt), Am Hochfeldweg 4, 85051 Ingolstadt",
+      "operator": null,
+      "distanceM": 0,
+      "lat": 48.704128,
+      "lon": 11.421831,
+      "maxPowerKw": 400,
+      "siteId": "135a9e9ab5f52644b95535832cab16ee",
+      "siteIds": [
+        "135a9e9ab5f52644b95535832cab16ee"
+      ],
+      "address": {
+        "street": "Am Hochfeldweg",
+        "number": "4",
+        "postcode": "85051",
+        "city": "Ingolstadt"
+      },
+      "connectors": [
+        {
+          "type": "CCS2",
+          "powerKw": 400,
+          "count": 8
+        }
+      ],
+      "price": {
+        "amount": 0.79,
+        "basis": "gross",
+        "currency": "EUR"
+      },
+      "status": {
+        "free": 8,
+        "occupied": 0,
+        "outOfOrder": 0,
+        "total": 8,
+        "observedAt": "2026-12-09T13:01:52.577Z",
+        "stale": true
+      },
+      "fromRegister": false
+    }
+  ],
+  "asOf": "2026-12-09T15:03:21.077Z",
+  "attribution": "Ladepunkt-Verfügbarkeit: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961629419076456448; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladepunkte: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961625658278940672; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)",
+  "license": "CC0 1.0",
+  "metadata": {
+    "attribution": "Ladepunkt-Verfügbarkeit: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961629419076456448; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladepunkte: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961625658278940672; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)",
+    "license": "CC0 1.0",
+    "licenses": {
+      "afir_eround_dyn": "CC0 1.0",
+      "afir_eround_stat": "CC0 1.0"
+    },
+    "asOf": "2026-12-09T15:03:21.077Z",
+    "asOfLocal": "09.12.2026, 16:03",
+    "sources": [
+      "afir_eround_dyn",
+      "afir_eround_stat"
+    ],
+    "registerSources": [
+      "afir_eround_dyn",
+      "afir_eround_stat"
+    ]
+  }
+}

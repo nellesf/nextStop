@@ -1,9 +1,12 @@
+import { viaFreiSources as sources, type ViaFreiOperator } from "./sources.js";
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
+import { germanGeographicMatchRadiusMeters } from "../../domain/live-provider.js";
 import { digest, list, record, sourceInstant } from "../mobilithek/observations.js";
-import { reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
+import { registerCCS, reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
 
 export interface ViaFreiSite extends GeographicCoordinate {
-  readonly operator: "jet" | "edri";
+  readonly operator: ViaFreiOperator;
+  readonly registerOperator?: string;
   readonly postalCode: string;
   readonly city: string;
   readonly address: string;
@@ -27,6 +30,8 @@ export interface ViaFreiPowerGroup {
 }
 
 export interface ViaFreiObservation {
+  /** Digest of the independent catalogue used to identify an anonymous source site. */
+  readonly inventoryHash?: string;
   /** Directly observed cumulative public hardware groups, keyed by their exact minimum. */
   readonly powerGroups?: readonly ViaFreiPowerGroup[];
   readonly providerId: "viafrei";
@@ -45,13 +50,6 @@ export interface ViaFreiObservation {
   readonly contentHash: string;
 }
 
-const sources = {
-  jet: { dynamic: "963870983660167168", inventory: "963836072152719360", publisher: "Monta ApS",
-    labels: ["jet", "jetstrom", "jettankstellendeutschlandgmbh"] },
-  edri: { dynamic: "972842599324557312", inventory: "972837891969273856", publisher: "Ampeco Ltd. (EDRI)",
-    labels: ["edri", "eondriveinfrastructure", "eondriveinfrastructuregmbh", "eondrivepublic"] },
-};
-
 function normalized(value: string): string {
   return value.toLowerCase().normalize("NFKC").replaceAll("ß", "ss").replaceAll("ä", "ae").replaceAll("ö", "oe")
     .replaceAll("ü", "ue").replace(/[^\p{L}\p{N}]+/gu, "");
@@ -61,7 +59,7 @@ function normalized(value: string): string {
 function streetKey(value: string): string | undefined {
   const match = /^(.*?[^0-9\s])\s*(\d+\s*[a-z]?(?:\s*[-–/]\s*\d+\s*[a-z]?)?)\s*$/iu.exec(value);
   if (!match?.[1] || !match[2]) return undefined;
-  const street = match[1].trim().replace(/str(?:asse|aße|\.)?$/iu, "strasse");
+  const street = match[1].trim().replace(/^bgm\.(?=[ -])/iu, "Bürgermeister").replace(/str(?:asse|aße|\.)?$/iu, "strasse");
   return normalized(street) + ":" + match[2].toLowerCase().replace(/\s/gu, "").replaceAll("–", "-");
 }
 
@@ -90,11 +88,15 @@ export function searchRows(result: SiteRow): readonly SiteRow[] {
   return rows.map(record);
 }
 
-function candidateStreetKey(row: SiteRow, site: ViaFreiSite): string | undefined {
+function candidateStreetKey(row: SiteRow, site: ViaFreiSite, verifiedAnonymousId?: string): string | undefined {
   if (row.fromRegister === true) return undefined;
   if (row.fromRegister !== false) throw new Error("ViaFrei did not identify the site's origin.");
   if (geodesicDistanceMeters(site, coordinate(row)) > maxIdentityDistanceM) return undefined;
-  if (row.operator === null ? site.operator !== "edri" : !sources[site.operator].labels.includes(normalized(text(row.operator)))) {
+  const anonymous = site.operator === "edri" || (site.operator === "eround" &&
+    verifiedAnonymousId !== undefined && row.siteId === verifiedAnonymousId);
+  const named = (label: unknown) => site.operator === "eround" ? text(label) === site.registerOperator :
+    sources[site.operator].labels.includes(normalized(text(label)));
+  if (row.operator === null ? !anonymous : !named(row.operator)) {
     return undefined;
   }
   const address = record(row.address);
@@ -108,19 +110,19 @@ function candidateStreetKey(row: SiteRow, site: ViaFreiSite): string | undefined
 /** Link a filtered response to the already verified full site, including a reviewed alternative address. */
 export function sameIsolatedSite(row: SiteRow, full: SiteRow & { readonly siteId: string }, site: ViaFreiSite): boolean {
   const ids = list(row.siteIds);
-  const street = candidateStreetKey(row, site);
-  return street !== undefined && street === candidateStreetKey(full, site) && row.operator === full.operator &&
+  const street = candidateStreetKey(row, site, full.siteId);
+  return street !== undefined && street === candidateStreetKey(full, site, full.siteId) && row.operator === full.operator &&
     ids.length === 1 && ids[0] === full.siteId && identifiesTarget(row, { ...coordinate(full), siteId: full.siteId });
 }
 
-export function singleCandidate(rows: readonly SiteRow[], site: ViaFreiSite): (SiteRow & { readonly siteId: string }) | null {
+export function singleCandidate(rows: readonly SiteRow[], site: ViaFreiSite, verifiedAnonymousId?: string): (SiteRow & { readonly siteId: string }) | null {
   const registerKey = streetKey(site.address);
   const review = reviewedRegisterAddress(site);
   const reviewedSpelling = review && (registerKey ? registerKey === streetKey(review.registerAddress) :
     site.address.trim().replace(/\s+/gu, " ") === review.registerAddress);
   const alternateKey = reviewedSpelling ? streetKey(review.sourceAddress) : undefined;
   if (!registerKey && !alternateKey) return null;
-  const matches = rows.map(row => ({ row, key: candidateStreetKey(row, site) }))
+  const matches = rows.map(row => ({ row, key: candidateStreetKey(row, site, verifiedAnonymousId) }))
     .filter(({ key }) => key !== undefined && (key === registerKey || key === alternateKey));
   if (matches.length !== 1) return null;
   const { row, key } = matches[0]!;
@@ -153,22 +155,94 @@ export function identifiesTarget(row: SiteRow, target: DirectoryTarget): boolean
   return row.siteId === target.siteId && geodesicDistanceMeters(coordinate(row), target) <= 1;
 }
 
+function validDirectoryId(operator: ViaFreiOperator, id: string): boolean {
+  if (operator === "vaylens") return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id);
+  return operator === "jet" && /^[\w.:-]{1,128}$/u.test(id);
+}
+
+function matchesRegisterPin(row: SiteRow): boolean {
+  const match = typeof row.siteId === "string" && /^bnetza_lsr:(-?\d{1,2}\.\d{6}),(-?\d{1,3}\.\d{6}):[a-f0-9]{12}$/u.exec(row.siteId);
+  if (!match) return false;
+  const pin = coordinate(row);
+  return match[1] === pin.latitude.toFixed(6) && match[2] === pin.longitude.toFixed(6);
+}
+
+// Two separate official pins can distinguish an adjacent lower-rated site in the
+// named public directory. The isolated status still has to verify the whole site.
+function distinguishAdjacentSites(site: ViaFreiSite, sourcesAtPins: readonly SiteRow[], authority: readonly SiteRow[]): SiteRow | undefined {
+  const rating = site.registerPoints?.[0]?.powerKW;
+  if (site.operator !== "vaylens" || !rating || sourcesAtPins.length !== 2 || authority.length !== 2 ||
+      site.registerPoints?.length !== site.total || !site.registerPoints.every(p => p.powerKW === rating)) return undefined;
+  if (![...sourcesAtPins,...authority].every(row => row.operator === site.registerOperator &&
+    typeof row.maxPowerKw === "number" && Number.isSafeInteger(row.maxPowerKw) && row.maxPowerKw > 0 &&
+    (row.siteIds === undefined || (Array.isArray(row.siteIds) && row.siteIds.length === 1 && row.siteIds[0] === row.siteId))) ||
+    !authority.every(matchesRegisterPin) || !sourcesAtPins.every(row => typeof row.siteId === "string" &&
+      row.siteId.startsWith("afir_vaylens_stat:") && validDirectoryId("vaylens", row.siteId.slice("afir_vaylens_stat:".length)))) return undefined;
+  const own = authority.find(row => row.maxPowerKw === rating && geodesicDistanceMeters(site,coordinate(row)) <= 1);
+  const source = sourcesAtPins.find(row => row.maxPowerKw === rating);
+  if (!own || !source) return undefined;
+  const neighbour = authority.find(row => row !== own);
+  const other = sourcesAtPins.find(row => row !== source);
+  if (!neighbour || !other || other.siteId === source.siteId || own.siteId === neighbour.siteId ||
+      typeof other.maxPowerKw !== "number" || other.maxPowerKw >= rating || other.maxPowerKw !== neighbour.maxPowerKw) return undefined;
+  const distance = (a: SiteRow,b: SiteRow) => geodesicDistanceMeters(coordinate(a),coordinate(b));
+  const first = distance(own,source), second = distance(neighbour,other);
+  const closestCrossPair = Math.min(distance(own,other),distance(neighbour,source));
+  return Math.max(first,second) <= germanGeographicMatchRadiusMeters &&
+    Math.max(first,second) < closestCrossPair ? source : undefined;
+}
+
+const vaylensDirectoryCredits = [
+  `Ladepunkte: ${sources.vaylens.publisher} via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/${sources.vaylens.inventory}; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)`,
+  "Ladesäulenregister: Bundesnetzagentur.de, CC BY 4.0, bearbeitet " +
+    "(https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenkarte/start.htm; Lizenz: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)",
+] as const;
+
+function hasVaylensAndRegister(result: SiteRow): boolean {
+  if (!result.metadata || (result.shareAlike !== undefined && result.shareAlike !== false) ||
+      typeof result.attribution !== "string" || result.attribution.length > 2048) return false;
+  const credits = result.attribution.split(" · ");
+  if (credits.length !== vaylensDirectoryCredits.length || !vaylensDirectoryCredits.every(credit => credits.includes(credit))) return false;
+  const meta = record(result.metadata);
+  if (!meta.licenses || meta.license !== result.license || meta.attribution !== result.attribution) return false;
+  const licenses = record(meta.licenses);
+  return result.license === "CC0 1.0, CC BY 4.0" && Object.keys(licenses).length === 2 &&
+    licenses.afir_vaylens_stat === "CC0 1.0" && licenses.bnetza_lsr === "CC BY 4.0" &&
+    [meta.sources,meta.registerSources].every(value => Array.isArray(value) && value.length === 2 &&
+      value.includes("afir_vaylens_stat") && value.includes("bnetza_lsr"));
+}
+
 // The filtered directory contains static source IDs. Only the neutral isolated result can supply availability.
-export function jetDirectoryTarget(rows: readonly SiteRow[], site: ViaFreiSite): DirectoryTarget | null {
-  if (site.operator !== "jet" || rows.length >= candidateLimit) return null;
+export function namedDirectoryTarget(result: SiteRow, site: ViaFreiSite): DirectoryTarget | null {
+  if (site.operator !== "jet" && site.operator !== "vaylens") return null;
+  const rows = searchRows(result);
+  if (rows.length >= candidateLimit) {
+    // The operator directory lists nearest groups first and folds places within 50 m.
+    // Even the closest possible edge of this returned group must be outside our radius.
+    const foldedGroupDiameterM = 100;
+    if (site.operator !== "vaylens" || !rows.some(row =>
+      geodesicDistanceMeters(site, coordinate(row)) > maxIdentityDistanceM + foldedGroupDiameterM)) return null;
+  }
+  const isRegister = (row: SiteRow) => typeof row.siteId === "string" && row.siteId.startsWith("bnetza_lsr:");
+  const close = (row: SiteRow) => geodesicDistanceMeters(site,coordinate(row)) <= maxIdentityDistanceM;
   const nearby = rows.filter(row => {
     if (typeof row.siteId !== "string") throw new Error("Invalid ViaFrei directory ID.");
-    if (row.siteId.startsWith("bnetza_lsr:")) return false;
-    return geodesicDistanceMeters(site, coordinate(row)) <= maxIdentityDistanceM;
+    return !isRegister(row) && close(row);
   });
-  const only = nearby[0];
-  if (nearby.length !== 1 || !only || !sources.jet.labels.includes(normalized(text(only.operator)))) return null;
+  let only = nearby.length === 1 ? nearby[0] : undefined;
+  if (!only && site.operator === "vaylens" && hasVaylensAndRegister(result)) {
+    only = distinguishAdjacentSites(site, nearby, rows.filter(row => isRegister(row) && close(row)));
+  }
+  if (!only || !sources[site.operator].labels.includes(normalized(text(only.operator)))) return null;
   if (only.siteIds !== undefined) {
     const ids = list(only.siteIds);
     if (ids.length !== 1 || ids[0] !== only.siteId) return null;
   }
-  const id = /^afir_monta_stat:([\w.:-]{1,128})$/u.exec(text(only.siteId))?.[1];
-  return id ? { ...coordinate(only), siteId: id } : null;
+  const prefix = sources[site.operator].prefix + "_stat:";
+  const id = text(only.siteId);
+  if (!id.startsWith(prefix)) return null;
+  const native = id.slice(prefix.length);
+  return validDirectoryId(site.operator, native) ? { ...coordinate(only), siteId: native } : null;
 }
 
 function hasExpectedSources(result: SiteRow, site: ViaFreiSite): result is SiteRow & { attribution: string } {
@@ -177,7 +251,7 @@ function hasExpectedSources(result: SiteRow, site: ViaFreiSite): result is SiteR
   }
   const source = sources[site.operator];
   // The MCP's source-specific terms and notices live in _meta. Accept only the
-  // exact metadata contract seen for these two single-source public offers.
+  // exact metadata contract seen for these single-source public offers.
   if (!result.metadata) return false;
   const metadata = record(result.metadata);
   const allowedFields = ["attribution", "license", "licenses", "asOf", "asOfLocal", "sources", "registerSources"];
@@ -185,14 +259,14 @@ function hasExpectedSources(result: SiteRow, site: ViaFreiSite): result is SiteR
   if (Object.keys(result).some((key) => !allowedResultFields.includes(key)) ||
       Object.keys(metadata).some((key) => !allowedFields.includes(key)) ||
       metadata.attribution !== result.attribution || metadata.license !== result.license) return false;
-  const prefix = site.operator === "jet" ? "afir_monta" : "afir_edri";
+  const prefix = source.prefix;
   const dynamic = prefix + "_dyn", inventory = prefix + "_stat";
   const expectedSources = (value: unknown) =>
     Array.isArray(value) && value.length === 2 && value.includes(dynamic) && value.includes(inventory);
   if (!expectedSources(metadata.sources) || !expectedSources(metadata.registerSources) || !metadata.licenses) return false;
   const terms = record(metadata.licenses);
-  if (Object.keys(terms).length !== 2 || terms[dynamic] !== (site.operator === "jet" ? "CC0 1.0" : "LICENSE_FREE_USE_OPEN_DATA") ||
-      terms[inventory] !== (site.operator === "edri" ? "CC0 1.0" : "LICENSE_FREE_USE_OPEN_DATA")) return false;
+  if (Object.keys(terms).length !== 2 || terms[dynamic] !== source.dynamicTerms ||
+      terms[inventory] !== source.inventoryTerms) return false;
   const licenses = result.license.split(",").map((part) => part.trim()).sort();
   const parts = result.attribution.split(" · ");
   const credit = (kind: string, id: string, cc0: boolean) => {
@@ -201,9 +275,9 @@ function hasExpectedSources(result: SiteRow, site: ViaFreiSite): result is SiteR
     return kind + ": " + source.publisher + " via Mobilithek, " + label + " (https://mobilithek.info/offers/" + id + "; Lizenz: " + terms + ")";
   };
   return (result.shareAlike === undefined || result.shareAlike === false) &&
-    licenses.join(",") === "CC0 1.0,LICENSE_FREE_USE_OPEN_DATA" && parts.length === 2 &&
-    parts.includes(credit("Ladepunkt-Verfügbarkeit", source.dynamic, site.operator === "jet")) &&
-    parts.includes(credit("Ladepunkte", source.inventory, site.operator === "edri"));
+    licenses.join(",") === [...new Set([source.dynamicTerms, source.inventoryTerms])].sort().join(",") && parts.length === 2 &&
+    parts.includes(credit("Ladepunkt-Verfügbarkeit", source.dynamic, source.dynamicTerms === "CC0 1.0")) &&
+    parts.includes(credit("Ladepunkte", source.inventory, source.inventoryTerms === "CC0 1.0"));
 }
 
 function count(value: unknown): number {
@@ -233,6 +307,16 @@ export function readObservation(site: ViaFreiSite, row: SiteRow, result: SiteRow
     minimumReportedPowerKW = Math.min(minimumReportedPowerKW, Math.floor(power));
   }
   if (connectorCount !== total) return null;
+  if (site.operator === "vaylens") {
+    // These location reports give one maximum per connector standard. For a homogeneous
+    // register site we can prove every selected outlet has exactly that power and standard.
+    const plugs = list(row.connectors);
+    const points = site.registerPoints;
+    if (!points || points.length !== total || plugs.length !== 1 || record(plugs[0]).type !== "CCS2" ||
+        row.maxPowerKw !== minimumReportedPowerKW || !points.every(p => p.powerKW === minimumReportedPowerKW &&
+          p.connectors.length === 1 && p.connectors[0]?.sourceValue === registerCCS &&
+          p.connectors[0].maximumPowerKW === p.powerKW)) return null;
+  }
   const observedAt = sourceInstant(status.observedAt, fetchedAt);
   const sourceRecordId = text(row.siteId);
   return { providerId: "viafrei", operator: site.operator, knownAvailable, knownUnavailable, unknown, total,

@@ -4,6 +4,7 @@ import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
 import { verifyAugsburgNamedSite } from "./augsburg-named-site.js";
 import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
+import { verifyERoundSiteAvailability } from "./eround-site-availability.js";
 import { verifyChargePointOutletIdentity } from "./chargepoint-identity.js";
 import { verifyAllegoOutletIdentity } from "./allego-identity.js";
 import { verifyPowerGroupAvailability } from "./power-group-availability.js";
@@ -115,6 +116,9 @@ void test(
     });
     await context.test("ViaFrei site requests coalesce and cannot double-count or misapply power groups", async () => {
       await verifyViaFreiSiteAvailability(pool);
+    });
+    await context.test("Ingolstadt eRound status requires a current inventory proof for the complete register site", async () => {
+      await verifyERoundSiteAvailability(pool);
     });
     await context.test("a ChargePoint outlet with an omitted type token requires exact cabinet and outlet evidence", async () => {
       await verifyChargePointOutletIdentity(pool);

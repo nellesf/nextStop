@@ -4,7 +4,7 @@ import { germanReadingKeySQL } from "./chargepoint-outlet-identity.js";
 import { pointLiveProvidersSQL } from "./point-live-providers.js";
 import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-site-availability.js";
 import { siteInventoryMembershipsSQL } from "./site-inventory-availability.js";
-import { viaFreiTargetsSQL, viaFreiOperatorSQL } from "./viafrei-targets.js";
+import { eroundDirectoryParameter, viaFreiTargetsSQL, viaFreiOperatorSQL } from "./viafrei-targets.js";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext,
   type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection } from "../application/candidate-availability.js";
 
@@ -29,7 +29,7 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     const result = await this.pool.query<Row>(availabilityQuery, [context.projectionId, context.candidateKind,
       context.minimumPowerKW, JSON.stringify(candidates), new Date(now.getTime() - availabilityLimits.maximumAgeSeconds * 1_000),
       new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now, reviewedSiteParameter,
-      context.germanStatusPolicy === "lastReported"]);
+      context.germanStatusPolicy === "lastReported",eroundDirectoryParameter]);
     if (result.rows.length !== candidates.length || result.rows.some((row) => {
       const requested = candidates.find(({ id }) => id === row.id);
       return requested === undefined || row.operatorNames.length !== requested.operatorNames.length ||
@@ -170,10 +170,14 @@ SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS 
   min(observed_at) FILTER (WHERE possible_shared_site IS NULL AND state <> 'unknown') AS observed_at,
   min(swiss_observed_at) FILTER (WHERE state <> 'unknown') AS "swissObservedAt",
   ARRAY(SELECT unnest(evse.refresh_providers) FROM selected_evses evse WHERE evse.id = selected.id
-      AND (NOT $9 OR evse.has_observation OR ${viaFreiOperatorSQL("evse.operator_name")} IS NULL)
+      AND (NOT $9 OR evse.has_observation OR (coalesce(${viaFreiOperatorSQL("evse.operator_name")},'') NOT IN ('jet','edri')
+        AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=evse.id AND t.operator_name=evse.operator_name
+          AND evse.evse_key=ANY(t.evse_keys))))
     UNION SELECT provider FROM catalog_refresh WHERE EXISTS (
       SELECT FROM unresolved_locations location WHERE location.id=selected.id
-        AND ${viaFreiOperatorSQL("location.operator_name")} IS NULL) ORDER BY 1) AS "refreshProviders"
+        AND coalesce(${viaFreiOperatorSQL("location.operator_name")},'') NOT IN ('jet','edri')
+        AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=location.id AND t.operator_name=location.operator_name
+          AND location.location_id=ANY(t.member_ids))) ORDER BY 1) AS "refreshProviders"
 FROM selected_evses selected GROUP BY selected.id
 )
 SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swissObservedAt", candidate."refreshProviders",

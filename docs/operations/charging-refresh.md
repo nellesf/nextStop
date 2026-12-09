@@ -25,7 +25,7 @@ expire after five minutes, including during an outage.
 | `ewe_go` | [EWE, Mobilithek](https://mobilithek.info/offers/1006184570533171200) | MobiData BW source `datex2_ewe`, German EWE EVSEs |
 | `enbw` | [EnBW AG, Mobilithek](https://mobilithek.info/offers/907575401287241728) | MobiData BW source `datex2_enbw`, German EBW EVSEs |
 | `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, all operators at published German locations. The original task and database ID is retained across upgrades. |
-| `viafrei` | [Monta (JET)](https://mobilithek.info/offers/963870983660167168) and [Ampeco (EDRI)](https://mobilithek.info/offers/972842599324557312) | One public operator site on demand through the [ViaFrei MCP](https://viafrei.de/de/connect). |
+| `viafrei` | [Monta (JET)](https://mobilithek.info/offers/963870983660167168), [Ampeco (EDRI)](https://mobilithek.info/offers/972842599324557312), [vaylens (LEW)](https://mobilithek.info/offers/979364650281549824) and [eRound](https://mobilithek.info/offers/961629419076456448) | One public operator site on demand through the [ViaFrei MCP](https://viafrei.de/de/connect). |
 | `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Existing national static and real-time feeds |
 
 The worker checks the source identifier, license, real-time import health and
@@ -174,7 +174,7 @@ the November 2026 register reports H001304 in both Ingolstadt and Freisen.
 Repetition of any cable key leaves that physical point unresolved. Status
 deltas reuse the published catalogue and require no extra provider requests.
 
-### Targeted site reads for JET and E.ON Drive Infrastructure
+### Targeted site reads through ViaFrei
 
 The authenticated availability request can enqueue `viafrei` with the signed
 projection's ID and a public register location ID. Each availability request
@@ -195,12 +195,28 @@ To diagnose an unknown result, check the operator's complete register site
 and the expected publisher, address, distance (at most 100 m), station ID,
 total and minimum power in the returned site record. Ambiguous neighbourhoods,
 an incomplete selection or an existing per-EVSE observation prevent an
-aggregate from filling the row. JET and EDRI each require the two publication
+aggregate from filling the row. Each publisher requires its own two publication
 credits in the [source matrix](../research/charging-data-sources.md). An
 additional or changed licence or a share-alike result cannot supply a count.
 For JET Ingolstadt, verify register installations 1139318 and 1139319 at
 Am Hochfeldweg 2a against Monta's `site-894279` at 2b before using this
 reviewed pair. Both installations must still have two 300 kW CCS points.
+
+For LEW, check the vaylens directory and the isolated status at the same native
+site ID. In Augsburg, the 150 kW and neighbouring 22 kW directory stations
+each have their own register pin. Match both ratings and both positions before
+isolating the 150 kW site at Bürgermeister-Ulrich-Straße 160.
+In Friedberg, Winterbruckenweg 55 has two 150 kW points. At number 66
+the register and the source disagree on power. A campus can span both addresses.
+Evaluate each separately against its own source report. For eRound, require the
+same published operator and complete physical inventory,
+matching point ratings, and all available register and outlet identifiers.
+The reviewed static directory derives its eligible operators from the source.
+To update it, run `python3 backend/src/providers/viafrei/build-eround-directory.py`
+from the repository root and verify the source timestamp, hash and scope in the
+result. The worker reads live status only for the selected public site. Each
+cached eRound observation carries the static publication's SHA-256 digest in
+`inventoryHash`. The API accepts it while that publication is in use.
 
 Migration 0025 creates `nextstop.viafrei_site_cache`, keyed by projection and
 register location. Check `observation` for the source ID, counts, source time,

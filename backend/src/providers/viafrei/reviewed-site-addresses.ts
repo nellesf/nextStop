@@ -6,6 +6,7 @@ export const registerCCS = "DC Fahrzeugkupplung Typ Combo 2 (CCS)";
 
 export interface RegisterSitePoint extends GeographicCoordinate {
   readonly installationId: string;
+  readonly evseKey?: string | null;
   readonly powerKW: number;
   readonly connectors: readonly NormalizedChargingConnector[];
 }

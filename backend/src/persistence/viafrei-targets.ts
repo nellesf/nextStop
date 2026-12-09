@@ -1,44 +1,63 @@
+import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames } from "../providers/viafrei/eround-directory.js";
+import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { registerCCS } from "../providers/viafrei/reviewed-site-addresses.js";
 
 const register = bundesnetzagenturDescriptor.id;
-export const viaFreiOperatorSQL = (name: string) => `CASE lower(trim(${name}))
-  WHEN 'jet tankstellen deutschland gmbh' THEN 'jet'
-  WHEN 'e.on drive infrastructure gmbh' THEN 'edri' END`;
+// The compact source index is bound as a parameter. Missing register installations cannot enqueue work.
+export const eroundDirectoryParameter = JSON.stringify({operators: eroundOperatorNames, installations: eroundInstallationIds, inventoryHash: eroundInventoryHash});
+const sourceDirectory = (parameter: string) => `eround_directory AS MATERIALIZED (SELECT ${parameter}::jsonb AS evidence)`;
+const inDirectory = (field: string, value: string) => `(SELECT evidence->'${field}' FROM eround_directory) ? (${value})`;
+export const viaFreiOperatorSQL = (name: string) => `CASE
+  WHEN lower(trim(${name}))='jet tankstellen deutschland gmbh' THEN 'jet'
+  WHEN lower(trim(${name}))='e.on drive infrastructure gmbh' THEN 'edri'
+  WHEN lower(trim(${name}))='lew natur gmbh' THEN 'vaylens'
+  WHEN ${inDirectory("operators",name)} THEN 'eround' END`;
 
+const directoryOperator = (alias: string) => `${viaFreiOperatorSQL(`${alias}.operator_name`)} IN ('vaylens','eround')`;
+const siteAddress = (alias: string) => `CASE WHEN ${directoryOperator(alias)} THEN jsonb_build_array(
+  ${alias}.address->>'postalCode',${normalizedSiteText(`${alias}.address->>'city'`)},
+  ${normalizedSiteAddress(`concat_ws(' ',${alias}.address->>'street',${alias}.address->>'houseNumber')`)})
+  ELSE ${alias}.address END`;
 // The anchor is an immutable register installation, never a driver's coordinate.
-// A nearby installation of the same operator with a different address makes the
-// boundary ambiguous. Do not lose lower-power points by filtering them here.
+// Include every power class. A source that proves its physical site independently
+// may separate two complete civic addresses even when both share one campus.
 const workerInventoryColumn = `, jsonb_agg(jsonb_build_object(
     'installationId', l.source_reference->>'sourceRecordId', 'latitude', ST_Y(l.coordinate::geometry),
-    'longitude', ST_X(l.coordinate::geometry), 'powerKW', p.maximum_power_kw, 'connectors', p.connectors
+    'longitude', ST_X(l.coordinate::geometry), 'evseKey', p.canonical_evse_identity, 'powerKW', p.maximum_power_kw, 'connectors', p.connectors
   )) AS register_points`;
+const simpleCCS = `p.maximum_power_kw > 0 AND jsonb_array_length(p.connectors)=1
+  AND p.connectors->0->>'sourceValue'='${registerCCS}'
+  AND (p.connectors->0->>'maximumPowerKW')::numeric=p.maximum_power_kw`;
 const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(p.maximum_power_kw) AS min_power,
     array_agg(DISTINCT l.location_id ORDER BY l.location_id) AS location_ids${extraColumns}
   FROM nextstop.normalized_charging_locations l
   LEFT JOIN nextstop.normalized_charging_points p ON p.projection_id=l.projection_id AND p.location_id=l.location_id
   WHERE l.projection_id=a.projection_id AND l.active AND l.operator_name=a.operator_name
     AND ST_DWithin(l.coordinate,a.coordinate,100)
+    AND (NOT (${directoryOperator("a")}) OR ${siteAddress("l")}=${siteAddress("a")}
+      OR coalesce(l.address->>'houseNumber','') IN ('','0') OR coalesce(l.address->>'street','')='')
   HAVING count(*) BETWEEN 1 AND 256 AND bool_and((
-    l.source_reference->>'providerId'='${register}' AND p.provider_id='${register}' AND l.address=a.address
+    l.source_reference->>'providerId'='${register}' AND p.provider_id='${register}' AND ${siteAddress("l")}=${siteAddress("a")}
     AND p.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'
+    AND (${viaFreiOperatorSQL("a.operator_name")} <> 'eround' OR ${inDirectory("installations","l.source_reference->>'sourceRecordId'")})
     AND ((p.identity_decision='unresolved' AND p.native_identity IS NULL AND p.provider_evse_key IS NULL
         AND p.canonical_evse_identity IS NULL) OR
       (p.identity_decision='exact' AND p.canonical_evse_identity=p.provider_evse_key
         AND p.provider_evse_key=upper(replace(p.native_identity,'*',''))
         AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points duplicate WHERE duplicate.projection_id=l.projection_id
           AND duplicate.canonical_evse_identity=p.canonical_evse_identity AND duplicate.charging_point_id<>p.charging_point_id)))
-  ) IS TRUE)`;
+  ) IS TRUE)
+    AND (${viaFreiOperatorSQL("a.operator_name")} <> 'vaylens' OR
+      (count(DISTINCT p.maximum_power_kw)=1 AND bool_and((${simpleCCS}) IS TRUE)))`;
 const anchorValid = `a.active AND a.source_reference->>'providerId'='${register}'
   AND a.address->>'postalCode' ~ '^[0-9]{5}$' AND length(trim(a.address->>'city')) > 0
   AND length(trim(a.address->>'street')) > 0 AND length(trim(a.address->>'houseNumber')) > 0
-  AND a.address->>'houseNumber' <> '0'`;
+  AND (a.address->>'houseNumber' <> '0' OR ${viaFreiOperatorSQL("a.operator_name")}='eround')`;
 
 const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::int AS qualified_total,
     bool_or(p.maximum_power_kw = $3) AS has_threshold,
-    count(DISTINCT p.maximum_power_kw) BETWEEN 2 AND 3 AND bool_and(
-      jsonb_array_length(p.connectors)=1 AND p.connectors->0->>'sourceValue' = '${registerCCS}'
-      AND (p.connectors->0->>'maximumPowerKW')::numeric=p.maximum_power_kw) AS single_outlet_groups`;
+    count(DISTINCT p.maximum_power_kw) BETWEEN 2 AND 3 AND bool_and((${simpleCCS}) IS TRUE) AS single_outlet_groups`;
 
 // An existing whole-site observation can be upgraded on first demand. An unsuccessful group
 // check keeps its cooldown even when another caller refreshes the usable whole-site reading.
@@ -52,19 +71,29 @@ export const viaFreiRefreshDueSQL = (group: string, now: string) => `(CASE WHEN 
 
 // The signed selection must cover this operator's entire site or an independently
 // reported group at the exact public power threshold. Individual readings take precedence.
-export const viaFreiTargetsSQL = `viafrei_operators AS MATERIALIZED (
-  SELECT id, operator_name, count(*)::int AS total FROM selected_evses
+export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators AS MATERIALIZED (
+  SELECT DISTINCT id, operator_name FROM selected_evses
   WHERE $9 AND ${viaFreiOperatorSQL("operator_name")} IS NOT NULL
-  GROUP BY id, operator_name HAVING bool_and(state='unknown' AND NOT has_observation)
-), viafrei_anchors AS (
-  SELECT scope.id, scope.operator_name, scope.total,
+), viafrei_addresses AS MATERIALIZED (
+  SELECT scope.id,scope.operator_name,${siteAddress("l")} AS address,
     array_agg(DISTINCT l.location_id ORDER BY l.location_id) AS member_ids
   FROM viafrei_operators scope JOIN locations loc ON loc.id=scope.id
   JOIN nextstop.normalized_charging_locations l ON l.projection_id=$1 AND l.location_id=loc.location_id
     AND l.operator_name=scope.operator_name AND l.active
-  GROUP BY scope.id,scope.operator_name,scope.total
+  GROUP BY scope.id,scope.operator_name,${siteAddress("l")}
+), viafrei_anchors AS (
+  -- Each source aggregate must cover independently selected register EVSEs at this exact address.
+  -- A campus can contain two sites of one operator. Keep their source reports disjoint.
+  SELECT a.id,a.operator_name,a.member_ids,array_agg(reg.evse_key) AS evse_keys,count(*)::int AS total
+  FROM viafrei_addresses a JOIN nextstop.normalized_charging_points p ON p.projection_id=$1
+    AND p.location_id=ANY(a.member_ids) AND p.maximum_power_kw >= $3
+  JOIN register_memberships reg ON reg.id=a.id AND reg.charging_point_id=p.charging_point_id
+  LEFT JOIN selected_evses selected ON selected.id=reg.id AND selected.operator_name=a.operator_name
+    AND selected.evse_key=reg.evse_key
+  GROUP BY a.id,a.operator_name,a.member_ids
+  HAVING count(*)=count(DISTINCT reg.evse_key) AND bool_and((selected.state='unknown' AND NOT selected.has_observation) IS TRUE)
 ), viafrei_targets AS MATERIALIZED (
-  SELECT scope.id,scope.operator_name,a.location_id AS anchor_id,
+  SELECT scope.id,scope.operator_name,scope.evse_keys,scope.member_ids,a.location_id AS anchor_id,
     coalesce((report.value->>'knownAvailable')::int,0) AS known_available,
     coalesce((report.value->>'knownUnavailable')::int,0) AS known_unavailable,
     (report.value->>'observedAt')::timestamptz AS observed_at,
@@ -85,15 +114,22 @@ export const viaFreiTargetsSQL = `viafrei_operators AS MATERIALIZED (
   ) subgroup ON inv.total>scope.total
   CROSS JOIN LATERAL (SELECT CASE WHEN (cache.observation->>'total')::integer=inv.total
     AND cache.observation->>'operator'=${viaFreiOperatorSQL("a.operator_name")}
+    AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory))
     AND cache.conflict_at IS NULL
     AND (cache.observation->>'fetchedAt')::timestamptz <= $7
+    AND NOT EXISTS (SELECT FROM nextstop.viafrei_site_cache rival
+      WHERE rival.projection_id=cache.projection_id AND rival.anchor_id<>cache.anchor_id
+        AND rival.observation->>'operator'=cache.observation->>'operator'
+        AND rival.observation->>'sourceRecordId'=cache.observation->>'sourceRecordId'
+        AND (rival.observation->>'fetchedAt')::timestamptz <= $7
+        AND (rival.observation->>'operator'<>'eround' OR rival.observation->>'inventoryHash'=cache.observation->>'inventoryHash'))
     THEN CASE WHEN inv.total=scope.total AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
       THEN cache.observation ELSE subgroup.value END END AS value) report
   WHERE ${anchorValid} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
     AND (inv.total=scope.total OR (inv.has_threshold AND inv.single_outlet_groups))
 )`;
 
-export const viaFreiWorkerSiteSQL = `SELECT ${viaFreiOperatorSQL("a.operator_name")} AS operator,
+export const viaFreiWorkerSiteSQL = `WITH ${sourceDirectory("$3")} SELECT ${viaFreiOperatorSQL("a.operator_name")} AS operator,a.operator_name AS "registerOperator",
     ST_Y(a.coordinate::geometry) AS latitude, ST_X(a.coordinate::geometry) AS longitude,
     a.address->>'postalCode' AS "postalCode",a.address->>'city' AS city,
     concat_ws(' ',a.address->>'street',a.address->>'houseNumber') AS address,inv.total,inv.register_points AS "registerPoints"

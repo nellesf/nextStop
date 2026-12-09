@@ -1,3 +1,4 @@
+import { eroundDirectoryParameter } from "../../src/persistence/viafrei-targets.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -127,7 +128,7 @@ async function verifyIndexedOwnerLookup(pool: Pool, projection: string, campus: 
     const result = await client.query<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
       `EXPLAIN (ANALYZE, FORMAT JSON) ${availabilityQuery}`,
       [projection,"campus",300,JSON.stringify([{ id: campus,operatorNames:[operator] }]),
-        new Date(+now-300_000),new Date(+now-60_000),now,reviewedSiteParameter,true]);
+        new Date(+now-300_000),new Date(+now-60_000),now,reviewedSiteParameter,true,eroundDirectoryParameter]);
     const ownerLookup = nodes(result.rows[0]!["QUERY PLAN"][0]!.Plan).find(n => n["Subplan Name"]==="CTE owners");
     assert.ok(ownerLookup);
     assert.ok(nodes(ownerLookup).some(n => n["Index Name"]==="german_site_inventories_points" && n["Actual Loops"]>0));

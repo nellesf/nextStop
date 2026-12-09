@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Build operator and installation identity proofs from the complete CC0 eRound static publication.
+
+Run manually alongside a source update. By default this fetches one fixed public
+static offer. --input replays a local copy. No dynamic feed or credentials are used.
+"""
+import argparse
+import collections
+import gzip
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import re
+import urllib.request
+
+OFFER = '961625658278940672'
+URL = f'https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/{OFFER}/file/noauth'
+MAX_WIRE = 32 * 1024 * 1024
+MAX_PAYLOAD = 192 * 1024 * 1024
+
+
+def require(condition):
+    if not condition:
+        raise ValueError('incomplete or conflicting source evidence')
+
+
+def bounded(stream, limit):
+    data = stream.read(limit + 1)
+    require(len(data) <= limit)
+    return data
+
+
+def german(field):
+    values = {row['value'].strip() for row in field['values'] if row.get('lang') == 'de' and row.get('value')}
+    require(len(values) == 1)
+    return values.pop()
+
+
+def ids(record, kind):
+    return [entry['identifier'] for entry in record['externalIdentifier']
+            if entry.get('typeOfIdentifier', {}).get('extendedValueG') == kind]
+
+
+def key(raw):
+    return raw.replace('*', '').upper()
+
+
+def evidence(sites):
+    site_ids = collections.Counter(s['idG'] for s in sites)
+    station_ids, point_ids, native_keys = collections.Counter(), collections.Counter(), collections.Counter()
+    for site in sites:
+        for station in site['energyInfrastructureStation']:
+            station_ids.update(ids(station, 'stationIdBNetzA'))
+            for item in station['refillPoint']:
+                point = item.get('aegiElectricChargingPoint')
+                if point:
+                    point_ids[point['idG']] += 1
+                    native_keys.update(key(value) for value in ids(point, 'evseId'))
+    result = []
+    for site in sites:
+        try:
+            site_id = site['idG']
+            require(re.fullmatch('[a-f0-9]{32}', site_id) and site_ids[site_id] == 1)
+            stations = site['energyInfrastructureStation']
+            require(0 < len(stations) <= 256 and not site.get('energyInfrastructureStationByReference'))
+            equipment = []
+            site_address = None
+            owners = {german(station['operator']['afacAnOrganisation']['name']) for station in stations}
+            require(len(owners) == 1)
+            owner = owners.pop()
+            require(len(owner) <= 256 and not any(ord(ch) < 32 for ch in owner))
+            for station in stations:
+                install, = ids(station, 'stationIdBNetzA')
+                require(re.fullmatch('[1-9][0-9]{0,15}', install) and station_ids[install] == 1)
+                location = station['locationReference']['locAreaLocation']
+                geo = location['coordinatesForDisplay']
+                lat, lon = geo['latitude'], geo['longitude']
+                require(math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180)
+                address = location['locLocationExtensionG']['FacilityLocation']['address']
+                require(address['countryCode'] == 'DE' and re.fullmatch('[0-9]{5}', address['postcode']))
+                def line(kind):
+                    value, = [german(v['text']) for v in address['addressLine'] if v['type']['value'] == kind]
+                    return value
+                current = (address['postcode'], german(address['city']), line('street'), line('houseNumber'))
+                require(site_address is None or current == site_address)
+                site_address = current
+                points = []
+                require(not station['refillPointByReference'] and 0 < station['numberOfRefillPoints'] == len(station['refillPoint']))
+                for item in station['refillPoint']:
+                    point = item['aegiElectricChargingPoint']
+                    native, = ids(point, 'evseId')
+                    evse = key(native)
+                    require(re.fullmatch('DE[A-Z0-9]{3}E[A-Z0-9]{1,48}', evse) and native_keys[evse] == point_ids[point['idG']] == 1)
+                    require(point['currentType']['value'] == 'dc' and point['numberOfConnectors'] == 1)
+                    connector, = point['connector']
+                    watts = connector['maxPowerAtSocket']
+                    require(connector['connectorType']['value'] == 'iec62196T2COMBO' and 0 < watts <= 10_000_000 and watts % 1000 == 0)
+                    points.append({'evse': evse, 'kw': int(watts / 1000)})
+                equipment.append({'id': install, 'latitude': lat, 'longitude': lon, 'points': sorted(points, key=lambda p: p['evse'])})
+            require(sum(len(station['points']) for station in equipment) <= 256)
+            postal, city, street, house = site_address
+            # ViaFrei anchors the site on its first published station. Preserve that order.
+            result.append({'id': site_id, 'operator': owner, 'postalCode': postal, 'city': city, 'street': street, 'houseNumber': house, 'stations': equipment})
+        except (ValueError, KeyError, TypeError):
+            continue
+    return sorted(result, key=lambda s: s['id'])
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--input', type=Path, help='local gzipped or uncompressed copy of the complete public static offer')
+    cli.add_argument('--output', type=Path, default=Path(__file__).with_name('eround-directory.generated.json'))
+    args = cli.parse_args()
+    if args.input:
+        with args.input.open('rb') as stream:
+            data = bounded(stream, MAX_PAYLOAD)
+    else:
+        with urllib.request.urlopen(urllib.request.Request(URL, headers={'Accept-Encoding': 'gzip'}), timeout=30) as stream:
+            require(stream.geturl() == URL)
+            data = bounded(stream, MAX_WIRE)
+    if data.startswith(b'\x1f\x8b'):
+        require(len(data) <= MAX_WIRE)
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+            data = bounded(stream, MAX_PAYLOAD)
+    publication = json.loads(data)['payload']['aegiEnergyInfrastructureTablePublication']
+    require(publication['publicationCreator'] == {'country': 'DE', 'nationalIdentifier': 'DE-NAP-eRound'})
+    require(publication['headerInformation']['informationStatus']['value'] == 'real')
+    require(publication['headerInformation']['confidentiality']['value'] == 'noRestriction')
+    sites = [s for table in publication['energyInfrastructureTable'] for s in table['energyInfrastructureSite']]
+    require(0 < len(sites) <= 100_000)
+    directory = evidence(sites)
+    require(directory)
+    metadata = {'source': URL, 'license': 'CC0-1.0', 'publishedAt': publication['publicationTime'],
+                'sourceSHA256': hashlib.sha256(data).hexdigest()}
+    # One row per site keeps reviews and subsequent source updates small.
+    compact = lambda x: json.dumps(x, separators=(',', ':'), ensure_ascii=False)
+    contents = compact(metadata)[:-1] + ',"sites":[\n' + ',\n'.join(map(compact, directory)) + '\n]}\n'
+    args.output.write_text(contents, encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()

@@ -198,6 +198,68 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     await refresh({ ...fresh, stale: true, contentHash: "e".repeat(64) });
     assert.deepEqual(await counts(400),[0,0,1]);
     assert.equal((await read(150)).candidates[0]!.availability.staleReportAt,newestAt);
+
+    // Two separately identified sites operated by the same CPO can share one signed campus.
+    // Their equipment must be disjoint, and the 400 kW selection cannot use the 300 kW site.
+    const lew = "LEW Natur GmbH";
+    const source55 = "60efc25a-e662-4c22-baba-bed7160d78c1", source66 = "891f8fc4-34a4-4f31-a8d6-52a4f6c58879";
+    await pool.query("DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1",[projectionId]);
+    const firstId = stations[0]!.location.id, secondId = stations[1]!.location.id;
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET operator_name=$2,
+      address=jsonb_set(address,'{houseNumber}',to_jsonb(CASE WHEN location_id=$3 THEN '55'::text ELSE '66' END)),
+      coordinate=ST_SetSRID(ST_MakePoint(9.87474,CASE WHEN location_id=$3 THEN 48.24160 ELSE 48.24265 END),4326)::geography
+      WHERE projection_id=$1 AND location_id=ANY($4)`,[projectionId,lew,firstId,[firstId,secondId]]);
+    const campusResult = async (minimum: MinimumPowerKW) => (await read(minimum,[lew],"campus")).candidates[0]!.availability;
+    assert.deepEqual([...(await read(150,[lew],"campus")).refreshSiteIds ?? []].sort(),[firstId,secondId].sort());
+    await refreshViaFreiSite(pool,{projectionId,anchorLocationId:firstId},{read(site) {
+      assert.equal(site.operator,"vaylens");assert.equal(site.registerOperator,lew);assert.equal(site.total,1);
+      assert.ok(site.address.endsWith("55"));
+      return Promise.resolve({...report,operator:"vaylens",sourceRecordId:source55,total:1,knownAvailable:1,knownUnavailable:0,minimumReportedPowerKW:400});
+    }},clock);
+    assert.equal((await campusResult(150)).knownAvailable,1);assert.equal((await campusResult(150)).unknown,1);
+    assert.equal((await campusResult(400)).unknown,0);
+    await refreshViaFreiSite(pool,{projectionId,anchorLocationId:secondId},{read(site) {
+      assert.equal(site.total,1);assert.ok(site.address.endsWith("66"));
+      return Promise.resolve({...report,operator:"vaylens",sourceRecordId:source66,total:1,knownAvailable:0,knownUnavailable:1,minimumReportedPowerKW:300});
+    }},clock);
+    assert.equal((await campusResult(150)).knownUnavailable,1);assert.equal((await campusResult(150)).unknown,0);
+    assert.equal((await campusResult(400)).knownUnavailable,0);
+
+    // A duplicated native site at two anchors cannot authorize either group, even when a
+    // narrower power filter hides the competing anchor from today's selected rows.
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=jsonb_set(observation,'{sourceRecordId}',to_jsonb($3::text))
+      WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,secondId,source55]);
+    assert.equal((await campusResult(150)).unknown,2);
+    assert.equal((await campusResult(400)).unknown,1);
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=jsonb_set(observation,'{sourceRecordId}',to_jsonb($3::text))
+      WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,secondId,source66]);
+    assert.equal((await campusResult(150)).unknown,0);
+
+    // One independently supported neighbor cannot suppress individual-source work for
+    // the same operator's mixed-power site. The worker must also decline a queued old ID.
+    await pool.query('DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1',[projectionId]);
+    const thirdId = stations[2]!.location.id;
+    await pool.query(`UPDATE nextstop.normalized_charging_locations target SET operator_name=peer.operator_name,
+      address=peer.address,coordinate=peer.coordinate FROM nextstop.normalized_charging_locations peer
+      WHERE target.projection_id=$1 AND peer.projection_id=target.projection_id
+        AND target.location_id=$2 AND peer.location_id=$3`,[projectionId,thirdId,secondId]);
+    const mixedAnchor = [secondId,thirdId].sort()[0]!;
+    const assertOnlyFirstEligible = async () => {
+      const both = await read(400,[lew],"campus");
+      assert.deepEqual(both.refreshSiteIds,[firstId]); assert.equal(both.powerGroupSiteIds,undefined);
+      assert.ok(both.refreshProviders.includes("ionity_ecomovement")); assert.ok(both.refreshProviders.includes("chargecloud"));
+      let sourceCalls = 0;
+      await refreshViaFreiSite(pool,{projectionId,anchorLocationId:mixedAnchor},
+        {read: () => { sourceCalls++; return Promise.resolve(null); }},clock);
+      assert.equal(sourceCalls,0);
+    };
+    await assertOnlyFirstEligible();
+    // Equal nominal power alone is insufficient if one register EVSE carries two outlets.
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET maximum_power_kw=400,
+      connectors=jsonb_build_array(jsonb_build_object('sourceValue',$3::text,'maximumPowerKW',400),
+        jsonb_build_object('sourceValue','CHAdeMO','maximumPowerKW',50))
+      WHERE projection_id=$1 AND location_id=$2`,[projectionId,secondId,registerCCS]);
+    await assertOnlyFirstEligible();
   } finally {
     await pool.query("DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1",[projectionId]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=$1",[eco]);

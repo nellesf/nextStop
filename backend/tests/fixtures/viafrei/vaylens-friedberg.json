@@ -1,0 +1,81 @@
+{
+  "directory": [
+    {
+      "siteId": "bnetza_lsr:48.407396,10.952592:19eb4aaa4869",
+      "operator": "LEW Natur GmbH",
+      "lat": 48.407396,
+      "lon": 10.952592
+    },
+    {
+      "siteId": "afir_vaylens_stat:60efc25a-e662-4c22-baba-bed7160d78c1",
+      "operator": "LEW Natur GmbH",
+      "lat": 48.4075,
+      "lon": 10.952484
+    },
+    {
+      "siteId": "afir_vaylens_stat:891f8fc4-34a4-4f31-a8d6-52a4f6c58879",
+      "operator": "LEW Natur GmbH",
+      "lat": 48.406466,
+      "lon": 10.952034
+    },
+    {
+      "siteId": "bnetza_lsr:48.406466,10.952034:19eb4aaa4869",
+      "operator": "LEW Natur GmbH",
+      "lat": 48.406466,
+      "lon": 10.952034
+    }
+  ],
+  "row": {
+    "operator": "LEW Natur GmbH",
+    "distanceM": 0,
+    "lat": 48.4075,
+    "lon": 10.952484,
+    "maxPowerKw": 150,
+    "siteId": "60efc25a-e662-4c22-baba-bed7160d78c1",
+    "siteIds": [
+      "60efc25a-e662-4c22-baba-bed7160d78c1"
+    ],
+    "address": {
+      "street": "Winterbruckenweg 55",
+      "number": null,
+      "postcode": "86316",
+      "city": "Friedberg"
+    },
+    "connectors": [
+      {
+        "type": "CCS2",
+        "powerKw": 150,
+        "count": 2
+      }
+    ],
+    "status": {
+      "free": 1,
+      "occupied": 1,
+      "outOfOrder": 0,
+      "total": 2,
+      "observedAt": "2026-12-09T13:07:41.966Z",
+      "stale": true
+    },
+    "fromRegister": false
+  },
+  "attribution": "Ladepunkt-Verfügbarkeit: vaylens GmbH via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/979364650281549824; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladepunkte: vaylens GmbH via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/979363267193040896; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)",
+  "license": "CC0 1.0",
+  "metadata": {
+    "attribution": "Ladepunkt-Verfügbarkeit: vaylens GmbH via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/979364650281549824; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladepunkte: vaylens GmbH via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/979363267193040896; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)",
+    "license": "CC0 1.0",
+    "licenses": {
+      "afir_vaylens_dyn": "CC0 1.0",
+      "afir_vaylens_stat": "CC0 1.0"
+    },
+    "asOf": "2026-12-09T15:25:15.257Z",
+    "asOfLocal": "09.12.2026, 16:25",
+    "sources": [
+      "afir_vaylens_dyn",
+      "afir_vaylens_stat"
+    ],
+    "registerSources": [
+      "afir_vaylens_dyn",
+      "afir_vaylens_stat"
+    ]
+  }
+}

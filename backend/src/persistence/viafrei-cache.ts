@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { availabilityLimits } from "../application/candidate-availability.js";
 import type { ViaFreiRefresh } from "../application/live-refresh-request.js";
 import type { ViaFreiClient, ViaFreiObservation, ViaFreiPowerGroup, ViaFreiSite } from "../providers/viafrei/client.js";
-import { viaFreiRefreshDueSQL, viaFreiWorkerSiteSQL } from "./viafrei-targets.js";
+import { eroundDirectoryParameter, viaFreiRefreshDueSQL, viaFreiWorkerSiteSQL } from "./viafrei-targets.js";
 
 // A lease outlives the provider timeout; delayed responses are fenced by token.
 const leaseSeconds = 45;
@@ -38,7 +38,8 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
       ...(lastCheckedAt ? { powerGroupsCheckedAt: lastCheckedAt } : {}) };
   }
   // Only an unchecked, byte-equivalent source report can carry an earlier visible group.
-  const visible = received.powerGroups ?? (checkedAt === undefined && received.contentHash === previous.contentHash
+  const visible = received.powerGroups ?? (checkedAt === undefined && received.inventoryHash === previous.inventoryHash &&
+    received.contentHash === previous.contentHash
     ? previous.powerGroups : undefined);
   const withheld = evidence.filter(prior => !visible?.some(group => group.minimumPowerKW === prior.minimumPowerKW));
   return { ...received, ...(visible?.length ? { powerGroups: visible } : {}),
@@ -50,7 +51,7 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
 export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh, "projectionId" | "anchorLocationId" | "includePowerGroups">,
   client: Pick<ViaFreiClient, "read">, now: () => Date = () => new Date()): Promise<void> {
   const { projectionId, anchorLocationId, includePowerGroups } = target;
-  const site = (await pool.query<ViaFreiSite>(viaFreiWorkerSiteSQL, [projectionId, anchorLocationId])).rows[0];
+  const site = (await pool.query<ViaFreiSite>(viaFreiWorkerSiteSQL, [projectionId, anchorLocationId, eroundDirectoryParameter])).rows[0];
   if (!site) return;
   const token = randomUUID(), start = now();
   const lease = await pool.query<CachedSite>(`INSERT INTO nextstop.viafrei_site_cache AS cache
