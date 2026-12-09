@@ -246,6 +246,8 @@ identifiers out of this evidence file and CI output.
 
 Staging candidate `f769d8eb60f1` used operator commit `4c7d8152626f88e66fcb5db1b2fd006dc6ae4a9a` on 2026-12-08. The owner accepted the original client-isolation test after verification of the deployed gateway configuration and recorded the forwarded-prefix test as skipped. A mixed-version refresh removed German EVSE bindings during acceptance. The candidate was never promoted and its single-release controller has been retired.
 
+For the single manual staging release `a59a09d4a3b7` of `7ca730cfb61be79138fdc8697ebb1e5d8538c790`, the owner authorized recording the forwarded-prefix test as skipped until `2026-12-09T06:26:33Z`. The owner also accepted the previously measured client isolation result for this release after independent verification of its original receipt and the matching deployed gateway configuration. Promotion requires the current, successfully committed German national inventory under its provider lease and an independent database readback. Every other gate requires verified evidence for its source and configuration.
+
 On 2026-12-07 the owner approved staging release `ccdd718fcfbe` for the
 physical iPhone test with the forwarded-prefix test recorded as skipped. The
 operator used commit `5d4519f` and verified API readiness, auth readiness and
