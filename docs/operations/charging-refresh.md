@@ -83,6 +83,16 @@ unsupported or ambiguous site can still use exact EVSE matches. For the
 Ingolstadt device check, examine the four EnBW EVSEs at Eriagstraße 13 and
 compare only its two 300 kW EVSEs to the operator row.
 
+At Augsburg Ost, verify the IONITY site 328996 against the two exact EVSE IDs
+ending in 211005 and 211006 and the four installations with the placeholder
+street “Augsburg Ost”. Their register coordinates must all be within 200 m of
+the source site. At Fastned Friedberg, site 326863, check four physical 300 kW
+EVSEs, each with CCS. Two also have a CHAdeMO cable. Compare the power used
+by the search at EVSE level and retain the individual connector ratings from
+each source. Old single-connector catalogues cannot cover the multi-connector
+site until a full inventory has been published by the updated worker. Check
+the result through a fresh signed search and its operator availability request.
+
 For Circle K, check the Eco-Movement owner (`Circle K`), operator (`Spirii`),
 and `DE*CKE` point identifiers. Automatic inventory matching also needs
 matching single-CCS equipment throughout the site. At the reviewed Alsfeld
@@ -104,6 +114,14 @@ site capacity. A changed or withdrawn catalogue affects new searches after
 the next successful static build. A rollout that needs the new count immediately
 must run that build after the operator catalogue is available. The separate
 demand-driven status lookup continues to supply occupancy between builds.
+
+The static worker stages the pinned catalogue and its eligible sites in
+transaction-local tables and collects planner statistics before matching them
+against the new register projection. For a build that has written the register
+points but has no parks yet, inspect this phase. A national catalogue contains
+tens of thousands of sites. Repeated scans of the whole new projection for each
+site can exceed the five-minute statement budget. Check for indexed lookups by
+geography, location and EVSE identity in the execution plan.
 
 To investigate a count, compare the effective points of the operator within
 that projection with its original register rows in `nextstop.provider_records`.

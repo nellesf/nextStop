@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import type { GermanSiteInventory } from "../../src/domain/live-provider.js";
-import { confirmedSiteCapacitySQL } from "../../src/persistence/confirmed-site-capacity.js";
+import { readConfirmedSiteCapacities } from "../../src/persistence/confirmed-site-capacity.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
 import { confirmedSiteReviewParameter } from "../../src/providers/mobilithek/confirmed-site-reviews.js";
@@ -21,10 +21,16 @@ export async function verifyConfirmedSiteCapacity(pool: Pool): Promise<void> {
     points: [point("DEEBWE1231"),point("DEEBWE1232",150)], sourceUrl: relayBase + "/ocpi/3.0/locations/400001",
   };
 
-  const read = async (sites: readonly GermanSiteInventory[], reviews=confirmedSiteReviewParameter(now)) =>
-    (await pool.query<{ provider_id: string; register_charging_point_ids_to_suppress: string[];
-      additional_points: GermanSiteInventory["points"]; authority_url: string }>(
-      confirmedSiteCapacitySQL,[projection,now,reviews,JSON.stringify(sites)])).rows;
+  const read = async (sites: readonly GermanSiteInventory[], reviews=confirmedSiteReviewParameter(now)) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      return await readConfirmedSiteCapacities(client,projection,now,reviews,sites);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  };
 
   const addStation = async (site: GermanSiteInventory, record: string, key: string|null, street: string,
     houseNumber: string, legalOperator: string, rating=350) => {
@@ -59,6 +65,18 @@ export async function verifyConfirmedSiteCapacity(pool: Pool): Promise<void> {
     assert.deepEqual(ionity.register_charging_point_ids_to_suppress,anonymous.toSorted());
     assert.deepEqual(ionity.additional_points,[]);
     assert.equal(ionity.authority_url,"https://wf-assets.com/ionity/mapdata.json");
+    // Keep every foreign claim in a large catalogue, even if its location
+    // qualifies for no corrections in this projection.
+    const distantSites: GermanSiteInventory[] = Array.from({ length: 4096 },(_,i) => {
+      const locationId = String(500000+i);
+      return { ...direct, locationId, nativeSiteId: locationId, latitude: 50, longitude: 10,
+        address: "Teststraße " + i, postalCode: "99999", points: [point("DEEBWE" + locationId)],
+        sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId };
+    });
+    assert.deepEqual(await read([friedberg,...distantSites]),[ionity]);
+    const last = distantSites.at(-1)!;
+    distantSites[distantSites.length-1] = { ...last, points: [friedberg.points[0]!] };
+    assert.deepEqual(await read([friedberg,...distantSites]),[]);
     assert.deepEqual(await read([{...friedberg, points: friedberg.points.slice(0,5)}]),[]);
     assert.deepEqual(await read([{...friedberg, observedAt:"2026-12-05T00:00:00Z"}]),[]);
     // A later official edition asserting all twelve installations supersedes
@@ -76,6 +94,11 @@ export async function verifyConfirmedSiteCapacity(pool: Pool): Promise<void> {
     assert.ok(increment);
     assert.deepEqual(increment.register_charging_point_ids_to_suppress,[]);
     assert.deepEqual(increment.additional_points,[direct.points[1]]);
+    // Expanded outlets support live occupancy only. They are never used to
+    // add physical capacity, even if a separate legacy point is an exact anchor.
+    const multi = { evseKey:direct.points[1]!.evseKey, powerKW:150, connectors:[
+      {sourceValue:ccs, maximumPowerKW:150}, {sourceValue:"DC CHAdeMO", maximumPowerKW:50}] };
+    assert.deepEqual(await read([{...direct, points:[direct.points[0]!,multi]}]),[]);
     const corroborator = {...direct, providerId:"ionity_ecomovement" as const, operatorName:"EnBW mobility+ AG und Co.KG",
       locationId:"400002",sourceUrl:relayBase+"/ocpi/3.0/locations/400002",latitude:direct.latitude+0.00055};
     assert.deepEqual(await read([direct,corroborator]),[increment]);

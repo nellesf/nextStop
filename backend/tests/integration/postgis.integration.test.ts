@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { verifyGermanLiveAvailability } from "./german-live-regression.js";
 import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
+import { verifyAugsburgNamedSite } from "./augsburg-named-site.js";
 import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
 import { verifyPowerGroupAvailability } from "./power-group-availability.js";
+import { verifyMultiConnectorAvailability } from "./multi-connector-availability.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
 import { verifyAvailabilityRetention } from "./availability-retention-regression.js";
@@ -102,12 +104,18 @@ void test(
     await context.test("reviewed operator inventory counts require a complete matching selection", async () => {
       await verifyReviewedGermanSite(pool);
     });
+    await context.test("named motorway sites require independent EVSE anchors and a complete local inventory", async () => {
+      await verifyAugsburgNamedSite(pool);
+    });
     await context.test("ViaFrei site requests coalesce and cannot double-count or misapply power groups", async () => {
       await verifyViaFreiSiteAvailability(pool);
     });
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);
       await verifyConfirmedSiteCapacity(pool);
+    });
+    await context.test("multiple cables qualify and count once per physical EVSE at Friedberg", async () => {
+      await verifyMultiConnectorAvailability(pool);
     });
     await context.test("German last-reported snapshots retain changes across deltas", async () => {
       await verifyGermanStateWriter(pool);

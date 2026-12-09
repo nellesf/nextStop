@@ -1,27 +1,11 @@
 import type { Pool } from "pg";
-import type { GermanLiveProviderId, GermanSiteInventory } from "../domain/live-provider.js";
+import type { GermanSiteInventory } from "../domain/live-provider.js";
 import type { ConfirmedOperatorInventory, NormalizedChargingLocation, NormalizedChargingPoint } from "../domain/normalized-charging.js";
 import { stableId } from "../domain/stable-id.js";
 import { confirmedSiteReviewParameter } from "../providers/mobilithek/confirmed-site-reviews.js";
 import { germanInventoryDescriptors } from "../providers/mobilithek/sources.js";
-import { confirmedSiteCapacitySQL } from "./confirmed-site-capacity.js";
+import { readConfirmedSiteCapacities } from "./confirmed-site-capacity.js";
 import { insertNormalizedChargingPoints } from "./normalized-charging-points-writer.js";
-
-interface CapacityMatch {
-  readonly register_location_ids: string[];
-  readonly register_charging_point_ids_to_suppress: string[];
-  readonly anchor_location_id: string;
-  readonly provider_id: GermanLiveProviderId;
-  readonly source_location_id: string;
-  readonly source_native_site_id: string;
-  readonly source_url: string;
-  readonly authority_url: string;
-  readonly authority_reviewed_at: Date | null;
-  readonly source_observed_at: Date;
-  readonly source_fetched_at: Date;
-  readonly content_hash: string;
-  readonly additional_points: GermanSiteInventory["points"];
-}
 
 /** Apply complete inventories to one unpublished projection. Original provider records stay available by content hash. */
 export async function applyConfirmedOperatorInventories(pool: Pool, projectionId: string,
@@ -33,8 +17,7 @@ export async function applyConfirmedOperatorInventories(pool: Pool, projectionId
     await client.query("BEGIN");
     const building = await client.query("SELECT id FROM nextstop.projection_versions WHERE id=$1 AND status='building' FOR UPDATE", [projectionId]);
     if (building.rowCount !== 1) throw new Error("Inventory reconciliation requires an unpublished projection.");
-    const { rows } = await client.query<CapacityMatch>(confirmedSiteCapacitySQL,
-      [projectionId, asOf, confirmedSiteReviewParameter(asOf), JSON.stringify(evidence)]);
+    const rows = await readConfirmedSiteCapacities(client,projectionId,asOf,confirmedSiteReviewParameter(asOf),evidence);
     // Two accepted matches must never remove or introduce the same physical capacity twice.
     const claims = new Map<string, number>();
     for (const row of rows) for (const key of [...row.register_location_ids, ...row.additional_points.map(p => p.evseKey)]) {

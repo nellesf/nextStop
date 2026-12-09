@@ -1,22 +1,42 @@
-import { germanLiveProviderIds } from "../domain/live-provider.js";
+import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 
 import { normalizedSiteText as normalized, normalizedSiteOperator as operator, sameSiteOperator as sameOperator } from "./german-site-matching.js";
+import { exactGermanPointSQL } from "./point-live-providers.js";
 
 const register = bundesnetzagenturDescriptor.id;
 const providers = germanLiveProviderIds.map(id => `'${id}'`).join(", ");
 const address = (location: string) => normalized(`${location}.address->>'street' || ' ' || (${location}.address->>'houseNumber')`);
-const addressMatches = (location: string, site: string) => `(${location}.address->>'postalCode' = ${site}.postal_code
-  AND ${normalized(`${location}.address->>'city'`)} = ${normalized(`${site}.city`)}
+const sameTown = (location: string, site: string) => `(${location}.address->>'postalCode' = ${site}.postal_code
+  AND ${normalized(`${location}.address->>'city'`)} = ${normalized(`${site}.city`)})`;
+const addressMatches = (location: string, site: string) => `(${sameTown(location, site)}
+  AND ${location}.address->>'houseNumber' NOT IN ('','0')
   AND ${address(location)} = ${normalized(`${site}.address`)})`;
 const withinSite = (location: string, site: string) => `ST_DWithin(${location}.coordinate,
-  ST_SetSRID(ST_MakePoint(${site}.longitude,${site}.latitude),4326)::geography,100)`;
+  ST_SetSRID(ST_MakePoint(${site}.longitude,${site}.latitude),4326)::geography,${germanLiveSiteMatchRadiusMeters})`;
+const siteWords = (sql: string) => `' ' || trim(regexp_replace(lower(${sql}), '[^[:alnum:]]+', ' ', 'g')) || ' '`;
+const matchesAnchoredName = (location: string) => `EXISTS (SELECT FROM named_site_anchors a
+  WHERE a.id=scope.id AND (a.provider_id,a.location_id)=(s.provider_id,s.location_id)
+    AND (${location}.location_id=ANY(a.anchor_locations) OR (${sameTown(location,"s")}
+      AND ${location}.address->>'houseNumber'='0' AND ${normalized(`${location}.address->>'street'`)}=a.name)))`;
+
+// A power filter qualifies an EVSE when at least one of its connectors reaches the
+// requested power. Keep the whole connector set and the standards reaching its
+// maximum separate so a lower-rated second cable cannot establish that maximum.
+const connectorProfile = (connectors: string, maximumKW: string) => `SELECT
+  array_agg(plug->>'sourceValue' ORDER BY plug->>'sourceValue') AS standards,
+  array_agg(plug->>'sourceValue') FILTER (WHERE plug->'maximumPowerKW'=to_jsonb(${maximumKW})) AS strongest,
+  count(*)>0 AND count(*)=count(DISTINCT plug->>'sourceValue') AND bool_and((
+    jsonb_typeof(plug->'sourceValue')='string' AND plug->>'sourceValue'<>''
+    AND jsonb_typeof(plug->'maximumPowerKW')='number' AND plug->'maximumPowerKW'>'0'::jsonb
+    AND plug->'maximumPowerKW'<=to_jsonb(${maximumKW})) IS TRUE) AS valid
+  FROM jsonb_array_elements(${connectors}) plug`;
 
 // Signed requests identify candidate membership. Use the complete, locally held
 // operator site for proof, including installations below the requested power.
 // The replacement associates sets of points, never individual anonymous slots.
 export const siteInventoryMembershipsSQL = `
-unresolved_locations AS MATERIALIZED (
+pending_site_locations AS MATERIALIZED (
   SELECT DISTINCT m.id, l.location_id, l.operator_name, l.address, l.coordinate
   FROM reviewed_memberships m
   JOIN requested r ON r.id=m.id AND m.operator_name=ANY(r."operatorNames")
@@ -25,11 +45,40 @@ unresolved_locations AS MATERIALIZED (
   WHERE $9 AND p.provider_id='${register}' AND p.identity_decision='unresolved' AND p.native_identity IS NULL
     AND l.active AND l.source_reference->>'providerId'='${register}'
     AND l.address->>'postalCode' ~ '^[0-9]{5}$' AND l.address->>'city'<>'' AND l.address->>'street'<>''
-    AND l.address->>'houseNumber'<>'' AND l.address->>'houseNumber'<>'0'
+    AND l.address->>'houseNumber'<>''
+), named_site_anchors AS MATERIALIZED (
+  -- Motorway sites can list the service area's name as the street and 0 as its house number.
+  -- Bind that name to two independent, exactly identified points in this signed candidate.
+  SELECT pending.id, pending.location_id AS pending_location, s.provider_id, s.location_id,
+    ${normalized("l.name")} AS name, array_agg(DISTINCT l.location_id) AS anchor_locations
+  FROM pending_site_locations pending JOIN locations member ON member.id=pending.id
+  JOIN nextstop.normalized_charging_locations l ON l.projection_id=$1 AND l.location_id=member.location_id
+  JOIN nextstop.normalized_charging_points point ON point.projection_id=$1 AND point.location_id=l.location_id
+  JOIN nextstop.german_site_inventories s ON s.points @> jsonb_build_array(jsonb_build_object('evseKey',point.canonical_evse_identity))
+  WHERE pending.address->>'houseNumber'='0' AND l.active AND l.source_reference->>'providerId'='${register}'
+    AND l.operator_name=pending.operator_name AND ${sameOperator(operator("l.operator_name"),operator("s.operator_name"))}
+    AND l.address->>'houseNumber' NOT IN ('','0') AND point.provider_id='${register}' AND ${exactGermanPointSQL}
+    AND point.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'
+    AND ${normalized("l.name")}=${normalized("pending.address->>'street'")}
+    AND ${normalized("l.name")}<>${normalized("l.operator_name")}
+    AND strpos(${siteWords("s.address")},${siteWords("l.name")})>0
+    AND ${sameTown("l","s")} AND ${sameTown("pending","s")} AND ${withinSite("l","s")} AND ${withinSite("pending","s")}
+    AND NOT EXISTS (SELECT FROM nextstop.german_site_inventories other
+      WHERE (other.provider_id,other.location_id)<>(s.provider_id,s.location_id)
+        AND other.postal_code=s.postal_code AND ${withinSite("pending","other")}
+        AND ${sameOperator(operator("l.operator_name"),operator("other.operator_name"))}
+        AND (other.provider_id=s.provider_id OR NOT (s.points @> other.points AND other.points @> s.points)))
+  GROUP BY pending.id,pending.location_id,s.provider_id,s.location_id,${normalized("l.name")}
+  HAVING count(DISTINCT point.canonical_evse_identity)>=2
+), unresolved_locations AS MATERIALIZED (
+  SELECT p.* FROM pending_site_locations p WHERE p.address->>'houseNumber'<>'0' OR
+    EXISTS (SELECT FROM named_site_anchors a WHERE a.id=p.id AND a.pending_location=p.location_id)
 ), inventory_matches AS MATERIALIZED (
   SELECT a.id, a.location_id AS anchor, a.operator_name, s.provider_id, s.location_id, s.points
   FROM unresolved_locations a JOIN nextstop.german_site_inventories s
-    ON ${addressMatches("a","s")} AND ${withinSite("a","s")}
+    ON s.postal_code=a.address->>'postalCode' AND (${addressMatches("a","s")} OR EXISTS (SELECT FROM named_site_anchors n WHERE n.id=a.id
+      AND n.pending_location=a.location_id AND (n.provider_id,n.location_id)=(s.provider_id,s.location_id)))
+    AND ${withinSite("a","s")}
     AND ${sameOperator(operator("a.operator_name"),operator("s.operator_name"))}
   JOIN nextstop.availability_snapshots active ON active.provider_id=s.provider_id AND active.status='active'
   WHERE s.fetched_at BETWEEN $7::timestamptz - interval '48 hours' AND $7
@@ -45,43 +94,60 @@ unresolved_locations AS MATERIALIZED (
   SELECT scope.id, scope.operator_name, s.provider_id, s.location_id, s.points, registry.point_ids
   FROM unique_sites scope JOIN nextstop.german_site_inventories s USING (provider_id,location_id)
   CROSS JOIN LATERAL (
-    SELECT array_agg(p.charging_point_id) AS point_ids,
-      array_agg(jsonb_build_array(p.maximum_power_kw, p.connectors->0->>'sourceValue')
-        ORDER BY p.maximum_power_kw, p.connectors->0->>'sourceValue') AS inventory
-    FROM nextstop.normalized_charging_locations l JOIN nextstop.normalized_charging_points p
-      ON p.projection_id=l.projection_id AND p.location_id=l.location_id
-    WHERE l.projection_id=$1 AND l.active AND l.source_reference->>'providerId'='${register}'
-      AND ${withinSite("l","s")} AND ${addressMatches("l","s")}
-      AND ${sameOperator(operator("l.operator_name"),operator("s.operator_name"))}
-    HAVING count(p.canonical_evse_identity)=count(DISTINCT p.canonical_evse_identity)
-      AND bool_and(l.operator_name=scope.operator_name AND EXISTS (
-        SELECT FROM locations member WHERE member.id=scope.id AND member.location_id=l.location_id))
-      AND bool_and((p.provider_id='${register}' AND
-        p.connectors=jsonb_build_array(jsonb_build_object('sourceValue',p.connectors->0->>'sourceValue',
-          'maximumPowerKW',p.maximum_power_kw))
-        AND ((p.identity_decision='unresolved' AND p.native_identity IS NULL AND p.provider_evse_key IS NULL AND p.canonical_evse_identity IS NULL)
-          OR (p.identity_decision='exact' AND p.canonical_evse_identity=p.provider_evse_key
-            AND s.points @> jsonb_build_array(jsonb_build_object('evseKey',p.provider_evse_key,
-              'powerKW',p.maximum_power_kw,'connector',p.connectors->0->>'sourceValue'))))) IS TRUE)
+    WITH upstream AS MATERIALIZED (
+      SELECT e."evseKey", e."powerKW", profile.*
+      FROM jsonb_to_recordset(s.points) AS e("evseKey" text,"powerKW" integer,connector text,connectors jsonb)
+      CROSS JOIN LATERAL (${connectorProfile(`coalesce(e.connectors,
+        jsonb_build_array(jsonb_build_object('sourceValue',e.connector,'maximumPowerKW',e."powerKW")))`, 'e."powerKW"')}) profile
+    ), nearby AS MATERIALIZED (
+      -- Probe the 200 m GiST index first. Combining it with a bitmap of every
+      -- installation in the active projection costs more than filtering the few neighbours.
+      SELECT l.projection_id,l.location_id,l.active,l.source_reference,l.address,l.operator_name
+      FROM nextstop.normalized_charging_locations l WHERE ${withinSite("l","s")}
+    ), registry AS (
+      SELECT p.*, profile.*, l.operator_name, EXISTS (
+        SELECT FROM locations member WHERE member.id=scope.id AND member.location_id=l.location_id) AS member
+      FROM nearby l JOIN nextstop.normalized_charging_points p
+        ON p.projection_id=l.projection_id AND p.location_id=l.location_id
+      CROSS JOIN LATERAL (${connectorProfile("p.connectors", "p.maximum_power_kw")}) profile
+      WHERE l.projection_id=$1 AND l.active AND l.source_reference->>'providerId'='${register}'
+        AND (${addressMatches("l","s")} OR ${matchesAnchoredName("l")})
+        AND ${sameOperator(operator("l.operator_name"),operator("s.operator_name"))}
+    )
+    SELECT array_agg(p.charging_point_id) AS point_ids
+    FROM registry p
+    HAVING array_agg(jsonb_build_array(p.maximum_power_kw,p.standards) ORDER BY p.maximum_power_kw,p.standards)
+      = (SELECT array_agg(jsonb_build_array(u."powerKW",u.standards) ORDER BY u."powerKW",u.standards)
+         FROM upstream u HAVING count(*)=count(DISTINCT u."evseKey") AND bool_and(u.valid AND u.strongest IS NOT NULL))
+      AND count(p.canonical_evse_identity)=count(DISTINCT p.canonical_evse_identity)
+      AND bool_and((p.valid AND p.strongest IS NOT NULL AND p.member AND p.operator_name=scope.operator_name
+        AND p.provider_id='${register}' AND (
+          (p.identity_decision='exact' AND p.canonical_evse_identity=p.provider_evse_key AND EXISTS (
+            SELECT FROM upstream u WHERE u."evseKey"=p.provider_evse_key AND u."powerKW"=p.maximum_power_kw
+              AND u.standards=p.standards AND u.strongest && p.strongest))
+          OR (p.identity_decision='unresolved' AND p.native_identity IS NULL AND p.provider_evse_key IS NULL
+            AND p.canonical_evse_identity IS NULL AND NOT EXISTS (
+              SELECT FROM upstream u WHERE u."powerKW"=p.maximum_power_kw AND u.standards=p.standards
+                AND NOT (u.strongest && p.strongest))))) IS TRUE)
   ) registry
-  CROSS JOIN LATERAL (
-    SELECT array_agg(jsonb_build_array(e."powerKW",e.connector) ORDER BY e."powerKW",e.connector) AS inventory
-    FROM jsonb_to_recordset(s.points) AS e("evseKey" text,"powerKW" integer,connector text)
-    HAVING count(*)=count(DISTINCT e."evseKey")
-  ) upstream
-  WHERE registry.inventory=upstream.inventory AND NOT EXISTS (
+  WHERE NOT EXISTS (
     SELECT FROM locations member JOIN nextstop.normalized_charging_locations l
       ON l.projection_id=$1 AND l.location_id=member.location_id
     WHERE member.id=scope.id AND l.active AND l.operator_name=scope.operator_name
-      AND ${addressMatches("l","s")} AND NOT ${withinSite("l","s")})
+      AND (${addressMatches("l","s")} OR ${matchesAnchoredName("l")}) AND NOT ${withinSite("l","s")})
 ), verified_inventories AS MATERIALIZED (
   SELECT s.* FROM matched_inventories s WHERE NOT EXISTS (
     SELECT FROM jsonb_to_recordset(s.points) AS e("evseKey" text)
     WHERE EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
       AND p.canonical_evse_identity=e."evseKey" AND NOT (p.charging_point_id=ANY(s.point_ids)))
-    OR EXISTS (SELECT FROM nextstop.german_site_inventories owner
-      WHERE owner.points @> jsonb_build_array(jsonb_build_object('evseKey',e."evseKey"))
-        AND (owner.provider_id,owner.location_id)<>(s.provider_id,s.location_id)
+    OR EXISTS (
+      -- Fetch *all* claims from the EVSE-key GIN index before excluding this site.
+      -- Otherwise PostgreSQL can scan the national catalogue once per outlet to
+      -- try to find the first conflicting owner, particularly when none exists.
+      WITH owners AS MATERIALIZED (
+        SELECT owner.provider_id,owner.location_id FROM nextstop.german_site_inventories owner
+        WHERE owner.points @> jsonb_build_array(jsonb_build_object('evseKey',e."evseKey"))
+      ) SELECT FROM owners owner WHERE (owner.provider_id,owner.location_id)<>(s.provider_id,s.location_id)
         AND NOT EXISTS (SELECT FROM matched_inventories same_site
           WHERE same_site.id=s.id AND same_site.operator_name=s.operator_name
             AND same_site.provider_id=owner.provider_id AND same_site.location_id=owner.location_id

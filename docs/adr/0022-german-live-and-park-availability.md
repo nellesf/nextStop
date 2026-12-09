@@ -34,6 +34,24 @@ sufficient evidence. For example, two 150 kW and two 300 kW points in Ingolstadt
 allow exactly two live keys at a 300 kW minimum. A purely static location has no
 reported availability.
 
+On 2026-12-09 the owner approved a 200 m inclusive geodesic radius for this
+operator inventory match. A register installation with house number zero can
+also qualify when two distinct exact EVSE IDs in the selected park or campus
+anchor it to the same operator site. The placeholder street must match the
+anchors' register site name, and the published address must contain that name.
+The operator, locality, complete equipment inventory and site uniqueness must
+still agree. At Augsburg Ost this connects four anonymous installations about
+164 m from the two identified IONITY points.
+
+For EVSEs with multiple cables, compare the complete set of connector types
+per physical EVSE, the EVSE maximum power, and a common connector type that
+reaches that maximum in both inventories. This supports the EVSE-wide minimum
+power even if sources disagree on a weaker cable's rating. For anonymous points
+the proof must hold for every possible pairing in the same equipment group.
+One EVSE identifier carries one status regardless of the number of its cables.
+Separate identifiers reported per cable still require evidence that they share
+one physical outlet.
+
 The worker obtains the catalogue from bounded national OCPI downloads. It
 publishes each provider's site evidence atomically with its status snapshot.
 Search checks that evidence locally, using the existing signed availability

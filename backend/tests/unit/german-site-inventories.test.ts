@@ -75,6 +75,28 @@ void test("incomplete or conflicting source evidence cannot certify a partial in
   }
 });
 
+void test("mixed outlets preserve connector ratings and count and hash each physical EVSE once", () => {
+  const sample = location("ionity_ecomovement", "FAS");
+  const mixed = sample.charging_pool[1]!.evses[0]!;
+  const secondary = { ...mixed.connectors[0]!, standard: "CHADEMO", max_electric_power: 50_000 };
+  mixed.connectors.push(secondary);
+  const read = () => {
+    const catalogue = new GermanSiteCatalogue("ionity_ecomovement", staticTime);
+    catalogue.add(sample,fetchedAt);
+    return catalogue.result()[0];
+  };
+  const complete = read();
+  assert.equal(complete?.points.length,4);
+  assert.deepEqual(complete.points[2],{evseKey:"DEFASE9066281", powerKW:300, connectors:[
+    { sourceValue:"DC CHAdeMO", maximumPowerKW:50 },{ sourceValue:ccs, maximumPowerKW:300 },
+  ]});
+  assert.ok(complete.points.every(p => p.connector === undefined));
+  mixed.connectors.reverse();
+  assert.deepEqual(read(),complete);
+  secondary.standard = "unrecognized";
+  assert.equal(read(),undefined);
+});
+
 void test("Circle K needs Eco-Movement owner, platform and homogeneous CCS EVSE identities", () => {
   const source = { ...location("ionity_ecomovement", "CKE"), operator: { name: "Spirii" }, owner: { name: "Circle K" } };
   const read = (sample: typeof source) => {

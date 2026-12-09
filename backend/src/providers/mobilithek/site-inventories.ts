@@ -1,4 +1,4 @@
-import type { GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
+import type { GermanInventoryConnector, GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
 import { digest, relayEVSEKey, record, sourceInstant } from "./observations.js";
 import { readJSON } from "./read-json.js";
 import { readRelayPages } from "./relay-pages.js";
@@ -8,8 +8,6 @@ import { providers, relayBase, relaySourceMetadata } from "./sources.js";
 // lookups still work if the optional static catalogue exceeds the worker's request or byte budget.
 const maximumCatalogueBytes = 64 * 1024 * 1024;
 export const maximumStaticImportAgeMs = 48 * 60 * 60 * 1000;
-
-type Point = GermanSiteInventory["points"][number];
 
 function text(value: unknown, maximum: number): string | undefined {
   if (typeof value !== "string" || value.length > maximum || /\p{Cc}/u.test(value)) return undefined;
@@ -26,20 +24,20 @@ function members(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function readPlug(raw: unknown): Pick<Point, "powerKW" | "connector"> | undefined {
+function readPlug(raw: unknown): GermanInventoryConnector | undefined {
   const plug = fields(raw);
   const watts = plug.max_electric_power;
   // The register projection stores integer kW. Rounding two different ratings could establish a false match.
   if (typeof watts !== "number" || !Number.isSafeInteger(watts) || watts <= 0 || watts % 1000 !== 0 || watts > 10_000_000) return undefined;
-  const powerKW = watts / 1000;
+  const maximumPowerKW = watts / 1000;
   if (plug.power_type === "DC" && plug.format === "CABLE") {
-    if (plug.standard === "IEC_62196_T2_COMBO") return { powerKW, connector: "DC Fahrzeugkupplung Typ Combo 2 (CCS)" };
-    if (plug.standard === "CHADEMO") return { powerKW, connector: "DC CHAdeMO" };
+    if (plug.standard === "IEC_62196_T2_COMBO") return { maximumPowerKW, sourceValue: "DC Fahrzeugkupplung Typ Combo 2 (CCS)" };
+    if (plug.standard === "CHADEMO") return { maximumPowerKW, sourceValue: "DC CHAdeMO" };
   }
   if (plug.power_type === "AC_1_PHASE" || plug.power_type === "AC_2_PHASE" || plug.power_type === "AC_3_PHASE") {
-    if (plug.standard === "IEC_62196_T2" && plug.format === "SOCKET") return { powerKW, connector: "AC Typ 2 Steckdose" };
-    if (plug.standard === "IEC_62196_T2" && plug.format === "CABLE") return { powerKW, connector: "AC Typ 2 Fahrzeugkupplung" };
-    if (plug.standard === "DOMESTIC_F" && plug.format === "SOCKET") return { powerKW, connector: "AC Schuko" };
+    if (plug.standard === "IEC_62196_T2" && plug.format === "SOCKET") return { maximumPowerKW, sourceValue: "AC Typ 2 Steckdose" };
+    if (plug.standard === "IEC_62196_T2" && plug.format === "CABLE") return { maximumPowerKW, sourceValue: "AC Typ 2 Fahrzeugkupplung" };
+    if (plug.standard === "DOMESTIC_F" && plug.format === "SOCKET") return { maximumPowerKW, sourceValue: "AC Schuko" };
   }
   return undefined;
 }
@@ -88,7 +86,7 @@ export class GermanSiteCatalogue {
         part.toLowerCase().replaceAll("ß", "ss").replaceAll(/[^\p{L}\p{N}]+/gu, ""));
       this.claim("address:" + JSON.stringify(signature), locationId);
     }
-    const points: Point[] = [];
+    const inventory: { evseKey: string; powerKW: number; connectors: readonly GermanInventoryConnector[] }[] = [];
     let complete = true;
     for (const rawStation of members(site.charging_pool)) {
       const evses = members(fields(rawStation).evses);
@@ -97,23 +95,29 @@ export class GermanSiteCatalogue {
         const point = fields(rawPoint);
         const evseKey = relayEVSEKey(this.provider, point.evse_id);
         if (evseKey) this.claim("evse:" + evseKey, locationId);
-        const connectors = members(point.connectors);
-        const plug = connectors.length === 1 ? readPlug(connectors[0]) : undefined;
-        // Multi-standard Circle K outlets can have one relay ID per cable; the
-        // general single-connector inventory proof is restricted to CCS-only sites.
-        if (evseKey && (!circleK || (evseKey.startsWith("DECKEE") && plug?.connector === "DC Fahrzeugkupplung Typ Combo 2 (CCS)")) &&
+        const plugs = members(point.connectors);
+        const connectors = plugs.map(readPlug).filter(plug => plug !== undefined);
+        // Multi-standard Circle K outlets can have one relay ID per cable.
+        if (evseKey && (!circleK || (evseKey.startsWith("DECKEE") && connectors.length === 1 &&
+          connectors[0]?.sourceValue === "DC Fahrzeugkupplung Typ Combo 2 (CCS)")) &&
           point.presence === "PRESENT" &&
-          point.status !== "REMOVED" && point.status !== "PLANNED" && plug) {
-          points.push({ evseKey, ...plug });
+          point.status !== "REMOVED" && point.status !== "PLANNED" && connectors.length > 0 &&
+          connectors.length === plugs.length && new Set(connectors.map(c => c.sourceValue)).size === plugs.length) {
+          connectors.sort((a,b) => a.sourceValue.localeCompare(b.sourceValue));
+          inventory.push({ evseKey, powerKW: Math.max(...connectors.map(c => c.maximumPowerKW)), connectors });
         } else {
           complete = false;
         }
       }
     }
-    if (!complete || points.length === 0 || points.length > 256 || !nativeSiteId || !operatorName || !address ||
+    if (!complete || inventory.length === 0 || inventory.length > 256 || !nativeSiteId || !operatorName || !address ||
       !postalCode || !/^\d{5}$/u.test(postalCode) || !city || typeof latitude !== "number" || !Number.isFinite(latitude) ||
       Math.abs(latitude) > 90 || typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180) return;
-    points.sort((a, b) => a.evseKey.localeCompare(b.evseKey));
+    inventory.sort((a, b) => a.evseKey.localeCompare(b.evseKey));
+    // Keep existing single-plug inventories and their fingerprints stable. Older readers
+    // cannot mistake an expanded site's single-plug members for a complete site.
+    const points = inventory.some(p => p.connectors.length > 1) ? inventory :
+      inventory.map(p => ({ evseKey: p.evseKey, powerKW: p.powerKW, connector: p.connectors[0]!.sourceValue }));
     const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address, latitude, longitude, points };
     this.inventories.push({ ...identity, observedAt: this.staticTime, fetchedAt,
       sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId,
