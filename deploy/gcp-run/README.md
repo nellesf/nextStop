@@ -258,7 +258,7 @@ On 2026-12-09 Staging candidate `1975b9690930` tested the Eco-Movement delta loo
 
 On 2026-12-09 Staging candidate `a40471fd457c` was held during release validation. All five services continued to serve `a15db60d8bba` at the traffic check. The temporary controller `81d622314945` was retired.
 
-The manual Staging window for `b080f1ae7c84` covers the German operator availability corrections from `1079c075ac8e`. The release-specific receipt records the actual database refresh and the previously approved test conditions.
+On 2026-12-09 Staging release `b080f1ae7c84` deployed `1079c075ac8e`. Public staging searches verified the operator-specific inventory and availability examples recorded in the attached release evidence. The standing manual iPhone test conditions applied. The release-specific controller `80e2f472f0e1` has been retired.
 
 On 2026-12-09 Staging release `989b5588333a` deployed `dab31576d0a2` using the static search inventory verified under `a40471fd457c`. Signed Staging searches returned a known status for all six IONITY EVSEs in Friedberg, all six IONITY EVSEs in Augsburg and all four Fastned EVSEs in Friedberg. A national Eco-Movement refresh recovered the source cursor after the result set changed during pagination. The next regular delta import published successfully using the database index. The standing manual iPhone test conditions applied. The release-specific controller `acfeba2f0b7b` has been retired.
 
