@@ -6,6 +6,9 @@ import {
   buildPassengerCarChargingProjection,
 } from "../domain/passenger-car-charging-projection.js";
 import { passengerCarAccessPolicyVersion } from "../domain/passenger-car-access.js";
+import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
+import { applyConfirmedOperatorInventories } from "../persistence/apply-confirmed-operator-inventories.js";
+import { readStaticSiteInventories, staticSiteInventoryFingerprint } from "../persistence/static-site-inventory-input.js";
 import type {
   NormalizedChargingLocation,
   NormalizedLocationObservation,
@@ -21,7 +24,7 @@ import { staticInputFingerprint, type ParsedStaticProviderDataset } from "./stat
 
 const writeBatchSize = 250;
 const projectionPolicyVersion =
-  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}`;
+  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1`;
 
 export type StaticProviderRecordResult =
   | Readonly<{ kind: "observation"; observation: NormalizedLocationObservation }>
@@ -54,7 +57,11 @@ export async function importStaticProjection(
   validateDatasets(datasets);
   const activeSources = datasets.map(({ providerId }) => providerId).toSorted();
   const sortedUnavailableSources = [...new Set(unavailableSources)].toSorted();
-  const sourceDatasetHash = combinedDatasetHash(datasets, sortedUnavailableSources);
+  const asOf = now();
+  const register = datasets.find(dataset => dataset.providerId === bundesnetzagenturDescriptor.id);
+  const sites = register ? await readStaticSiteInventories(pool, asOf) : [];
+  const inventoryHash = staticSiteInventoryFingerprint(sites, asOf, register?.observedAt);
+  const sourceDatasetHash = combinedDatasetHash(datasets, sortedUnavailableSources, inventoryHash);
   const writer = new ProjectionWriter(pool, observe);
   const activeProjectionId = await writer.activeProjectionIdForHash(sourceDatasetHash);
   if (activeProjectionId !== undefined) {
@@ -68,7 +75,7 @@ export async function importStaticProjection(
     parsedDatasets.push({ ...dataset, records });
   }
   const inputContentHash = staticInputFingerprint(
-    parsedDatasets, sortedUnavailableSources, projectionPolicyVersion,
+    parsedDatasets, sortedUnavailableSources, `${projectionPolicyVersion}:${inventoryHash}`,
   );
   const equivalentProjectionId = await writer.reuseEquivalentInput(
     inputContentHash, sourceDatasetHash, now().toISOString(),
@@ -93,7 +100,6 @@ export async function importStaticProjection(
     const locations: NormalizedChargingLocation[] = [];
     const observations: NormalizedLocationObservation[] = [];
     const quarantines: QuarantineInput[] = [];
-    let chargingPointCount = 0;
     let quarantineCount = 0;
 
     for (const dataset of parsedDatasets) {
@@ -101,7 +107,6 @@ export async function importStaticProjection(
         if (result.kind === "observation") {
           observations.push(result.observation);
           locations.push(result.observation.location);
-          chargingPointCount += result.observation.location.chargingPoints.length;
           if (observations.length >= writeBatchSize) {
             await writer.writeObservations(projectionId, observations.splice(0));
           }
@@ -121,8 +126,10 @@ export async function importStaticProjection(
     await writer.writeObservations(projectionId, observations);
     await writer.writeQuarantines(projectionId, quarantines);
 
-    const { parks, campuses, conflicts } =
-      buildPassengerCarChargingProjection(locations);
+    const effectiveLocations = sites.length > 0
+      ? await applyConfirmedOperatorInventories(pool, projectionId, locations, sites, asOf)
+      : locations;
+    const { parks, campuses, conflicts } = buildPassengerCarChargingProjection(effectiveLocations);
     for (let offset = 0; offset < parks.length; offset += writeBatchSize) {
       await writer.writeParks(projectionId, parks.slice(offset, offset + writeBatchSize));
     }
@@ -139,8 +146,8 @@ export async function importStaticProjection(
       );
     }
     const counts: ProjectionCounts = {
-      locationCount: locations.length,
-      chargingPointCount,
+      locationCount: effectiveLocations.length,
+      chargingPointCount: effectiveLocations.reduce((sum, location) => sum + location.chargingPoints.length, 0),
       parkCount: parks.length,
       campusCount: campuses.length,
       quarantineCount,
@@ -157,11 +164,13 @@ export async function importStaticProjection(
 function combinedDatasetHash(
   datasets: readonly StaticProviderDataset[],
   unavailableSources: readonly string[],
+  inventoryHash: string,
 ): string {
   return createHash("sha256")
     .update(
       JSON.stringify({
         projectionPolicyVersion,
+        inventoryHash,
         datasets: datasets
           .map(({ providerId, datasetHash }) => ({ providerId, datasetHash }))
           .toSorted((first, second) => first.providerId.localeCompare(second.providerId)),

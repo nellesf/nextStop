@@ -5,6 +5,7 @@ import type { GermanSiteInventory, NormalizedAvailabilityObservation } from "../
 import { refreshLiveProvider } from "../../src/jobs/refresh-providers.js";
 import { AvailabilitySnapshotWriter } from "../../src/persistence/availability-snapshot-writer.js";
 import type { GermanPublication } from "../../src/persistence/german-availability-state.js";
+import { readStaticSiteInventories, staticSiteInventoryFingerprint } from "../../src/persistence/static-site-inventory-input.js";
 import { reviewedGermanSites } from "../../src/providers/mobilithek/reviewed-sites.js";
 import { verifyGermanRegistryKeys } from "./german-registry-keys.js";
 
@@ -236,15 +237,29 @@ async function verifyCatalogPublication(pool: Pool): Promise<void> {
   try {
     await snapshot(1, [inventory]);
     assert.equal((await sites()).rowCount, 1);
+    const pinned = await readStaticSiteInventories(pool, new Date(at(1)));
+    assert.deepEqual(pinned.filter(site => site.providerId === providerId), [inventory]);
+    const originalHash = staticSiteInventoryFingerprint(pinned, new Date(at(1)));
     const updated = await snapshot(2);
+    assert.equal(staticSiteInventoryFingerprint(await readStaticSiteInventories(pool, new Date(at(2))), new Date(at(2))), originalHash);
     assert.equal((await pool.query<{availability_state: string}>("SELECT availability_state FROM nextstop.availability_observations WHERE snapshot_id=$1 AND provider_evse_key=$2",
       [updated.snapshotId, key])).rows[0]?.availability_state, "occupied");
     const scope = await new AvailabilitySnapshotWriter(pool).germanRefreshScope(providerId);
     assert.equal(scope.cursor?.siteInventoryObservedAt, at(0));
     await assert.rejects(snapshot(3, [{ ...inventory, providerId: "chargecloud" }]), /Foreign operator inventory/u);
     assert.equal((await sites()).rowCount, 1);
-    await snapshot(4, []);
+    await snapshot(4, [{ ...inventory, observedAt: at(3), fetchedAt: at(4) }]);
+    const rechecked = await readStaticSiteInventories(pool, new Date(at(4)));
+    assert.equal(rechecked.find(site => site.providerId === providerId)?.observedAt, at(3));
+    assert.equal(staticSiteInventoryFingerprint(rechecked, new Date(at(4))), originalHash);
+    assert.notEqual(staticSiteInventoryFingerprint(rechecked, new Date(at(4)), at(2)),
+      staticSiteInventoryFingerprint(pinned, new Date(at(4)), at(2)));
+    const expired = await readStaticSiteInventories(pool, new Date(at(48 * 60 + 4)));
+    assert.equal(expired.some(site => site.providerId === providerId), false);
+    await snapshot(5, []);
     assert.equal((await sites()).rowCount, 0);
+    assert.equal((await readStaticSiteInventories(pool, new Date(at(5)))).some(site => site.providerId === providerId), false);
+    assert.deepEqual(pinned.filter(site => site.providerId === providerId), [inventory]);
   } finally {
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id=$1", [providerId]);

@@ -89,6 +89,10 @@ it can receive reports.
   restaurant grouping with food. Before final results, only operators confirmed by
   the existing Apple charger matcher remain visible and count toward the EVSE
   minimum, which is rechecked per campus or independently per fine park.
+- In Germany, a complete operator-confirmed inventory at an unambiguously
+  matched site can replace the register count. All size filters, operator
+  counts and availability summaries use the same EVSEs. A point with missing
+  status stays in that inventory and counts as unknown.
 - The optional minimum of free charging points counts EVSEs reported free and EVSEs of unknown status
   across the confirmed operators of each campus or individual food-matched
   park. Fully occupied, reserved or out-of-service points cannot satisfy it.

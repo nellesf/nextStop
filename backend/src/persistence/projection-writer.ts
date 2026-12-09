@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from "pg";
+import { insertNormalizedChargingPoints } from "./normalized-charging-points-writer.js";
+import { germanInventoryDescriptors } from "../providers/mobilithek/sources.js";
 
 import type {
   ChargingCampusProjection,
@@ -121,7 +123,7 @@ export class ProjectionWriter {
       await client.query("BEGIN");
       await this.writeProviderRecords(client, observations);
       await this.writeLocations(client, projectionId, observations);
-      await this.writeChargingPoints(client, projectionId, observations);
+      await insertNormalizedChargingPoints(client, projectionId, observations.map(({ location }) => location));
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -540,67 +542,6 @@ export class ProjectionWriter {
     );
   }
 
-  private async writeChargingPoints(
-    client: PoolClient,
-    projectionId: string,
-    observations: readonly NormalizedLocationObservation[],
-  ): Promise<void> {
-    const rows = observations.flatMap(({ location }) =>
-      location.chargingPoints.map((point) => ({
-        charging_point_id: point.id,
-        location_id: location.id,
-        provider_id: point.sourceReference.providerId,
-        native_identity: point.nativeIdentity ?? null,
-        provider_evse_key: point.providerEVSEKey ?? null,
-        canonical_evse_identity: point.canonicalEVSEIdentity ?? null,
-        identity_decision: point.identityDecision,
-        connectors: point.connectors,
-        maximum_power_kw: point.maximumPowerKW,
-        availability_state: point.availability.state,
-        availability_is_live: point.availability.isLive,
-        availability_observed_at: point.availability.observedAt ?? null,
-        source_reference: point.sourceReference,
-      })),
-    );
-    await client.query(
-      `INSERT INTO nextstop.normalized_charging_points (
-         projection_id, charging_point_id, location_id, native_identity,
-         provider_id, provider_evse_key, canonical_evse_identity, identity_decision, connectors, maximum_power_kw,
-         availability_state, availability_is_live, availability_observed_at,
-         source_reference
-       )
-       SELECT $1,
-              charging_point_id,
-              location_id,
-              native_identity,
-              provider_id,
-              provider_evse_key,
-              canonical_evse_identity,
-              identity_decision,
-              connectors,
-              maximum_power_kw,
-              availability_state,
-              availability_is_live,
-              availability_observed_at,
-              source_reference
-       FROM jsonb_to_recordset($2::jsonb) AS item(
-         charging_point_id uuid,
-         location_id uuid,
-         native_identity text,
-         provider_id text,
-         provider_evse_key text,
-         canonical_evse_identity text,
-         identity_decision text,
-         connectors jsonb,
-         maximum_power_kw integer,
-         availability_state text,
-         availability_is_live boolean,
-         availability_observed_at timestamptz,
-         source_reference jsonb
-       )`,
-      [projectionId, JSON.stringify(rows)],
-    );
-  }
 }
 
 function storedPark(park: ChargingParkProjection): Readonly<Record<string, unknown>> {
@@ -652,7 +593,9 @@ function storedCampus(campus: ChargingCampusProjection): Readonly<Record<string,
 
 function sourceSummaries(references: readonly SourceReference[]) {
   const observedByProvider = new Map<string, string>();
-  for (const reference of references) {
+  const sources = references.flatMap(reference => reference.confirmedOperatorInventory
+    ? [reference, reference.confirmedOperatorInventory] : [reference]);
+  for (const reference of sources) {
     const current = observedByProvider.get(reference.providerId);
     if (current === undefined || reference.observedAt > current) {
       observedByProvider.set(reference.providerId, reference.observedAt);
@@ -678,7 +621,7 @@ const sourceDescriptors: ReadonlyMap<
   string,
   Readonly<{ name: string; qualityTier: SourceReference["qualityTier"] }>
 > = new Map(
-  [bundesnetzagenturDescriptor, ichTankeStromDescriptor].map((descriptor) => [
+  [bundesnetzagenturDescriptor, ichTankeStromDescriptor, ...germanInventoryDescriptors].map((descriptor) => [
     descriptor.id,
     descriptor,
   ]),

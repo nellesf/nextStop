@@ -1,4 +1,4 @@
-import type { DataAttribution } from "../../domain/candidate-search.js";
+import type { DataAttribution, QualityTier } from "../../domain/candidate-search.js";
 import type { GermanLiveProviderId } from "../../domain/live-provider.js";
 
 export const relayBase = "https://api.mobidata-bw.de/ocpdb/api/public";
@@ -18,6 +18,14 @@ export const providers: Readonly<Record<GermanLiveProviderId, RelaySource>> = {
   enbw: { relay: "datex2_enbw", license: "cc-by/4.0", contributor: "EnBW AG", prefix: "DEEBWE" },
   ionity_ecomovement: { relay: "datex2_ecomovement", license: "cc-by/4.0", contributor: "Eco-Movement" },
 };
+
+export const germanInventoryDescriptors = [
+  { id: "chargecloud", name: "chargecloud GmbH", qualityTier: "operator" },
+  { id: "tesla_de", name: "Tesla Germany GmbH", qualityTier: "operator" },
+  { id: "ewe_go", name: "EWE Go", qualityTier: "operator" },
+  { id: "enbw", name: "EnBW AG", qualityTier: "operator" },
+  { id: "ionity_ecomovement", name: "Eco-Movement", qualityTier: "open_data" },
+] as const satisfies readonly { id: GermanLiveProviderId; name: string; qualityTier: QualityTier }[];
 
 // Only these dynamic publications also support anonymous DATEX II downloads.
 export const directPublications = {

@@ -1,7 +1,10 @@
+import { germanLiveProviderIds } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { ichTankeStromDescriptor } from "../providers/ich-tanke-strom/descriptor.js";
 
-export const exactGermanPointSQL = `point.provider_id = '${bundesnetzagenturDescriptor.id}'
+export const exactGermanPointSQL = `(point.provider_id = '${bundesnetzagenturDescriptor.id}' OR
+    (point.provider_id IN (${germanLiveProviderIds.map(id => `'${id}'`).join(",")}) AND
+      point.source_reference->'confirmedOperatorInventory'->>'providerId'=point.provider_id))
     AND point.identity_decision = 'exact'
     AND length(point.native_identity) <= 64
     AND point.native_identity ~* '^[A-Z]{2}[*]?[A-Z0-9]{3}[*]?E[*]?[A-Z0-9]+([*][A-Z0-9]+)*$'

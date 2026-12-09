@@ -9,7 +9,22 @@ export type AvailabilityState =
 
 export type IdentityDecision = "exact" | "unresolved";
 
+export interface ConfirmedOperatorInventory {
+  readonly providerId: string;
+  readonly sourceRecordId: string;
+  readonly nativeSiteId: string;
+  readonly sourceUrl: string;
+  readonly authorityUrl: string;
+  readonly authorityReviewedAt?: string;
+  readonly observedAt: string;
+  readonly fetchedAt: string;
+  readonly contentHash: string;
+  readonly registerLocationIds: readonly string[];
+  readonly supersededPointIds: readonly string[];
+}
+
 export interface SourceReference {
+  readonly confirmedOperatorInventory?: ConfirmedOperatorInventory;
   readonly providerId: string;
   readonly sourceRecordId: string;
   readonly qualityTier: QualityTier;

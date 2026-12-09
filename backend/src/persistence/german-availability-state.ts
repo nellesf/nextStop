@@ -9,7 +9,7 @@ export const reviewedGermanKeys = reviewedGermanSites.flatMap(site => site.evseK
 // locations; a correlated lookup can build a bitmap of the whole projection for each individual EVSE.
 export function eligibleGermanInputsSQL(projection: string, reviewed: string, usePublishedInventory = true): string {
   return `matches AS MATERIALIZED (
-    SELECT p.location_id, p.provider_id, p.identity_decision, p.native_identity, p.provider_evse_key, p.canonical_evse_identity,
+    SELECT p.location_id, p.provider_id, p.identity_decision, p.native_identity, p.provider_evse_key, p.canonical_evse_identity, p.source_reference,
       count(*) OVER (PARTITION BY p.canonical_evse_identity) AS copies
     FROM nextstop.normalized_charging_points p WHERE p.projection_id = ${projection}
       AND p.canonical_evse_identity = ANY(ARRAY(

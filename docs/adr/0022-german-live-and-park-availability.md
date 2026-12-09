@@ -40,6 +40,36 @@ Search checks that evidence locally, using the existing signed availability
 context. Swiss per-EVSE matching and the park-wide minimum retain their existing
 semantics.
 
+### Operator-confirmed site capacity in Germany
+
+On 2026-12-09 the owner approved using an operator's confirmed complete
+inventory for the number of EVSEs at an unambiguously matched site. The
+Bundesnetzagentur register remains the starting point. Apply this rule to
+each operator separately, including on campuses shared by several operators.
+Keep the original register records and the evidence for the effective count.
+
+The operator must identify its complete physical inventory. Each counted EVSE
+needs a unique identity and a verified power rating. Individual status reports,
+missing register identifiers, and a count of connectors alone cannot prove
+site capacity. An incomplete or contradictory inventory leaves the register
+count in place. A missing status for an EVSE in a confirmed inventory counts
+as unknown under the existing availability rule.
+
+Use the same effective EVSEs for the minimum power, minimum park size,
+per-operator display and availability denominator. Bind the inventory to a
+static projection so a search, its later pages and its availability requests
+all use the same site capacity. Reassess physical capacity on every successful
+charging static import using the current operator catalogues. Between imports,
+the app continues to refresh the occupancy of those EVSEs on demand.
+
+At Winterbruckenweg 66 in Friedberg the register dated 2026-11-12 contains
+six IONITY installations from 2021 and six from 2024 at identical coordinates.
+The [operator's network map](https://www.ionity.eu/de/netzwerk) listed six
+350 kW connectors at that position on 2026-12-09. The
+[licensed site inventory](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/328831)
+identifies six separate EVSEs with one CCS connector each. The effective count
+for this operator is six. Other operators at the campus retain their own inventories.
+
 ## Search and presentation
 
 The optional minimum defaults to off for new and existing profiles and remains independent of minimum power and total EVSE count. It applies to ride drafts on both iPhone and CarPlay. The signed static candidate search still accepts the same criteria from every supported app version. This amends [ADR 0013](0013-informational-availability.md) and the timing of the optional lookup in [ADR 0019](0019-demand-driven-staging-ingestion.md).

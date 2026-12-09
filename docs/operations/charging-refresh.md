@@ -81,6 +81,31 @@ unsupported or ambiguous site can still use exact EVSE matches. For the
 Ingolstadt device check, examine the four EnBW EVSEs at Eriagstraße 13 and
 compare only its two 300 kW EVSEs to the operator row.
 
+The static import also checks confirmed operator capacity as described in
+[ADR 0022](../adr/0022-german-live-and-park-availability.md). Run the ordinary
+charging static import after the current complete operator catalogues have
+been published. It takes one local database read of those catalogues. A
+changed inventory or applicable review can produce a new projection even
+when the register file is identical. Status-only deltas do not rebuild it.
+Previously issued search contexts still use their original projection.
+The monthly charging import also sets the normal update cadence for physical
+site capacity. A changed or withdrawn catalogue affects new searches after
+the next successful static build. A rollout that needs the new count immediately
+must run that build after the operator catalogue is available. The separate
+demand-driven status lookup continues to supply occupancy between builds.
+
+To investigate a count, compare the effective points of the operator within
+that projection with its original register rows in `nextstop.provider_records`.
+The affected location's `source_reference.confirmedOperatorInventory` records
+the site and source, the evidence timestamps, the content hash, and the IDs of
+superseded points. For a reviewed site, verify the dated first-party count
+and its power groups before renewing the review. In Friedberg the six CCS
+EVSEs in the licensed location record must agree with the six 350 kW
+connectors in IONITY's own map. When a later register edition still reports
+the discrepancy, verify the operator's current count again. At the same park
+and power threshold, verify that available, unavailable and unknown EVSEs
+add up to the displayed operator total.
+
 Apply migrations through 0024 and the matching role grants before rolling out the
 candidate API and worker. The worker writes `nextstop.german_site_inventories`;
 the candidate API and filtered backup role read this table. The active German snapshot records its register projection,

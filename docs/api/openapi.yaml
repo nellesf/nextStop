@@ -840,6 +840,9 @@ components:
         origin lower bound, MapKit distance, and handoff. chargingPoints, operator
         counts, availability, maximumPowerKW, and locationLookups all cover that
         selected candidate unit after power filtering and EVSE deduplication.
+        For a German operator with a verified complete site inventory, the
+        pinned static projection uses its confirmed physical EVSEs for the
+        search count and availability total. Missing status contributes unknown.
       required:
         - id
         - name

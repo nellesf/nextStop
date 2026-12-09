@@ -1,18 +1,10 @@
 import { germanLiveProviderIds } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 
+import { normalizedSiteText as normalized, normalizedSiteOperator as operator, sameSiteOperator as sameOperator } from "./german-site-matching.js";
+
 const register = bundesnetzagenturDescriptor.id;
 const providers = germanLiveProviderIds.map(id => `'${id}'`).join(", ");
-const normalized = (sql: string) => `trim(regexp_replace(replace(lower(${sql}), 'ß', 'ss'), '[[:space:]]+', ' ', 'g'))`;
-// The relay may publish a brand or DE*CPO code instead of the legal business name.
-const operator = (sql: string) => {
-  const words = `trim(regexp_replace(regexp_replace(lower(${sql}), '^de[*]([a-z0-9]{3})$', '\\1'),
-    '[^[:alnum:]]+', ' ', 'g'))`;
-  return `regexp_replace(${words}, '( (gmbh|mbh|ag|co|kg|kgaa|und|inc|llc|ltd))+$', '')`;
-};
-const sameOperator = (a: string, b: string) => `(${a} NOT IN ('','unknown','unbekannt') AND ${b} NOT IN ('','unknown','unbekannt') AND (${a} = ${b}
-  OR (length(${a}) >= 3 AND ${b} LIKE ${a} || ' %')
-  OR (length(${b}) >= 3 AND ${a} LIKE ${b} || ' %')))`;
 const address = (location: string) => normalized(`${location}.address->>'street' || ' ' || (${location}.address->>'houseNumber')`);
 const addressMatches = (location: string, site: string) => `(${location}.address->>'postalCode' = ${site}.postal_code
   AND ${normalized(`${location}.address->>'city'`)} = ${normalized(`${site}.city`)}
