@@ -258,6 +258,8 @@ On 2026-12-09 Staging candidate `1975b9690930` tested the Eco-Movement delta loo
 
 On 2026-12-09 Staging candidate `a40471fd457c` was held during release validation. All five services continued to serve `a15db60d8bba` at the traffic check. The temporary controller `81d622314945` was retired.
 
+The manual Staging window for `989b5588333a` covers the German operator site matching changes from `dab31576d0a2`. The release-specific receipt records the actual database refresh and the previously approved test conditions.
+
 On 2026-12-09 Staging release `a15db60d8bba` deployed `bbbf1fcecaad` for the Circle K, E.ON and JET iPhone test. The operator recorded the skipped throttling test and verified the historical isolation result against the deployed gateway. The schema 25 restore passed in an isolated database. The release-specific controller `181976228031` has been retired.
 
 On 2026-12-09 staging release `a59a09d4a3b7` used the single-release controller `51802f6fcb685c3b709db0696f390b181492b75d`. The owner accepted the original client-isolation test after its independent verification against the deployed gateway configuration and recorded the forwarded-prefix test as skipped. The corrected national inventory and original observation timestamps were verified in Staging before its traffic change. The temporary controller has been retired.
