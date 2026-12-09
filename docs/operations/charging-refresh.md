@@ -231,6 +231,10 @@ the thresholds from the complete register inventory. Look for `powerGroups` and
 has its own count, source time and hash. A missing group on a positive whole-site
 record can be checked immediately on first demand. After an unsuccessful group
 check the worker waits five minutes before checking that group again.
+If the transfer of the first power-group response fails while the whole-site
+report is identical, the worker can retain a previously visible group with its
+original source time and hash and mark it stale. A contradictory, incomplete
+or differently attributed response withdraws the group.
 
 A completed check with no verified site clears its previous count and has the
 same five-minute cooldown. Conflicting counts at the same source time are

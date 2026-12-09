@@ -40,6 +40,7 @@ function mock(results: readonly unknown[], fetchedAt = now) {
     if (message.method === "notifications/initialized") return Promise.resolve(new Response(null, { status: 202 }));
     const raw = results[reads++];
     if (raw instanceof Response) return Promise.resolve(raw);
+    if (raw instanceof Error) return Promise.reject(raw);
     const { metadataOverride, ...structuredContent } = raw as { attribution?: string; license?: string; metadataOverride?: object };
     const isMonta = structuredContent.attribution?.includes("Monta");
     const source = isMonta ? "afir_monta" : "afir_edri", dynamic = source + "_dyn", inventory = source + "_stat";
@@ -330,6 +331,17 @@ void test("JET and EDRI use only directly observed cumulative public CCS groups 
       assert.equal((await probe.client.read(testSite))?.powerGroups,undefined);
       assert.equal(probe.requests.filter(r=>r.method==="tools/call").length,1);
     }
+    for (const failed of [new Response(null,{status:503}),new Response(null,{status:429}),
+      new TypeError("fetch failed",{cause:{code:"ETIMEDOUT"}})]) {
+      const probe = mock([result([full],credit),failed]);
+      const retained = await probe.client.read(target);
+      assert.equal(retained?.powerGroupsTransportFailed,true);
+      assert.equal(retained?.powerGroups,undefined);
+      assert.equal(retained?.knownAvailable,4);
+    }
+    const deliveredUnknown = await mock([result([full],credit),result([],credit)]).client.read(target);
+    assert.equal(deliveredUnknown?.powerGroupsTransportFailed,undefined);
+    assert.equal(deliveredUnknown?.powerGroups,undefined);
     const invalidGroup = [
       { ...upper,siteId:"wrong",siteIds:["wrong"] },{ ...upper,fromRegister:true },{ ...upper,siteIds:[jet.siteId,"other"] },
       { ...upper,operator:"Other" },{ ...upper,lat:upper.lat+0.001 },{ ...upper,address:{...upper.address,street:"Hauptstraße 9"} },
@@ -344,6 +356,7 @@ void test("JET and EDRI use only directly observed cumulative public CCS groups 
       const probe = mock([result([full],credit),result([middle],credit),bad]);
       const retained = await probe.client.read(target);
       assert.equal(retained?.powerGroups,undefined);
+      assert.equal(retained?.powerGroupsTransportFailed,undefined);
       assert.deepEqual([retained?.knownAvailable,retained?.knownUnavailable,retained?.unknown],[4,3,1]);
     }
     for (const contradictsHardware of [{...full,maxPowerKw:350},{...full,connectors:[{type:"MCS",powerKw:300,count:8}]}]) {

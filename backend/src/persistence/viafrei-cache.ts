@@ -37,12 +37,17 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
     return { ...received, powerGroups: [], powerGroupsConflictAt: received.observedAt,
       ...(lastCheckedAt ? { powerGroupsCheckedAt: lastCheckedAt } : {}) };
   }
-  // Only an unchecked, byte-equivalent source report can carry an earlier visible group.
-  const visible = received.powerGroups ?? (checkedAt === undefined && received.inventoryHash === previous.inventoryHash &&
-    received.contentHash === previous.contentHash
-    ? previous.powerGroups : undefined);
+  // At an unchanged source instant, an unavailable transfer contributes no evidence against
+  // a previously visible group. Keep its original proof and mark that group stale.
+  const sameFull = received.inventoryHash === previous.inventoryHash && received.contentHash === previous.contentHash;
+  const previousVisible = sameFull ? previous.powerGroups : undefined;
+  let visible = received.powerGroups;
+  if (received.powerGroupsTransportFailed) visible = previousVisible?.map(group => ({ ...group, stale: true }));
+  else if (checkedAt === undefined) visible ??= previousVisible;
+  const failedGroupTransfer = received.powerGroupsTransportFailed || (checkedAt === undefined && sameFull && previous.powerGroupsTransportFailed);
   const withheld = evidence.filter(prior => !visible?.some(group => group.minimumPowerKW === prior.minimumPowerKW));
   return { ...received, ...(visible?.length ? { powerGroups: visible } : {}),
+    ...(failedGroupTransfer ? { powerGroupsTransportFailed: true as const } : {}),
     ...(lastCheckedAt ? { powerGroupsCheckedAt: lastCheckedAt } : {}),
     ...(withheld.length ? { withheldPowerGroups: withheld } : {}) };
 }

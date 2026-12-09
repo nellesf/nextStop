@@ -32,6 +32,8 @@ export interface ViaFreiPowerGroup {
 export interface ViaFreiObservation {
   /** Digest of the independent catalogue used to identify an anonymous source site. */
   readonly inventoryHash?: string;
+  /** No response was available for the group request. A delivered, unusable response never sets this flag. */
+  readonly powerGroupsTransportFailed?: true;
   /** Directly observed cumulative public hardware groups, keyed by their exact minimum. */
   readonly powerGroups?: readonly ViaFreiPowerGroup[];
   readonly providerId: "viafrei";

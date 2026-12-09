@@ -62,6 +62,16 @@ function interruptedSocket(error: unknown): boolean {
   return ["UND_ERR_SOCKET", "UND_ERR_RES_CONTENT_LENGTH_MISMATCH", "ECONNRESET", "EPIPE"].includes(String(error.cause.code));
 }
 
+class TemporaryViaFreiFailure extends Error {}
+
+/** A missing source response and a delivered, contradictory response require different cache treatment. */
+export function groupTransportUnavailable(error: unknown, deadline: AbortSignal): boolean {
+  if (error instanceof TemporaryViaFreiFailure || (deadline.aborted && error === deadline.reason) || interruptedSocket(error)) return true;
+  if (!(error instanceof TypeError) || !error.cause || typeof error.cause !== "object" || !("code" in error.cause)) return false;
+  return ["ECONNREFUSED","ETIMEDOUT","ENETUNREACH","EHOSTUNREACH","ENOTFOUND","EAI_AGAIN",
+    "UND_ERR_CONNECT_TIMEOUT","UND_ERR_HEADERS_TIMEOUT","UND_ERR_BODY_TIMEOUT"].includes(String(error.cause.code));
+}
+
 export class ViaFreiTransport {
   private session: Promise<string> | undefined;
   // ViaFreiClient uses one deadline for all searches belonging to a single public site.
@@ -71,7 +81,7 @@ export class ViaFreiTransport {
   constructor(private readonly fetcher: typeof fetch, private readonly now: () => Date) {}
 
   private async post(message: object, signal: AbortSignal, session?: string): Promise<Response> {
-    if (this.now().getTime() < this.retryAt) throw new Error("ViaFrei requested backoff.");
+    if (this.now().getTime() < this.retryAt) throw new TemporaryViaFreiFailure("ViaFrei requested backoff.");
     const response = await this.fetcher(endpoint, { method: "POST", redirect: "error", signal,
       headers: session ? { ...headers, "mcp-session-id": session, "mcp-protocol-version": protocol } : headers,
       body: JSON.stringify({ jsonrpc: "2.0", ...message }) });
@@ -83,6 +93,9 @@ export class ViaFreiTransport {
         const delay = response.headers.get("retry-after");
         const until = delay && /^\d+$/u.test(delay) ? now + Number(delay) * 1000 : Date.parse(delay ?? "");
         this.retryAt = Number.isFinite(until) && until > now ? until : now + 60_000;
+      }
+      if (response.status === 408 || response.status === 429 || (response.status >= 500 && response.status <= 599)) {
+        throw new TemporaryViaFreiFailure("ViaFrei is temporarily unavailable.");
       }
       throw new Error("ViaFrei request was unsuccessful.");
     }

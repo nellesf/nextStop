@@ -64,7 +64,7 @@ const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::
 export const viaFreiRefreshDueSQL = (group: string, now: string) => `(CASE WHEN ${group} AND cache.observation IS NOT NULL
   AND cache.lease_token IS NULL AND cache.conflict_at IS NULL AND NOT cache.last_attempt_failed THEN
     CASE WHEN cache.observation->>'powerGroupsCheckedAt' IS NULL THEN true
-      WHEN coalesce(jsonb_array_length(cache.observation->'powerGroups'),0)=0 THEN
+      WHEN coalesce(jsonb_array_length(cache.observation->'powerGroups'),0)=0 OR cache.observation->>'powerGroupsTransportFailed'='true' THEN
         (cache.observation->>'powerGroupsCheckedAt')::timestamptz <= ${now} - interval '5 minutes'
       ELSE cache.next_attempt_at <= ${now} END
   ELSE cache.next_attempt_at IS NULL OR cache.next_attempt_at <= ${now} END)`;

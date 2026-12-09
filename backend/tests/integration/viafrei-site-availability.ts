@@ -152,6 +152,19 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     assert.deepEqual(await counts(350),[0,0,1]); // Never interpolate between thresholds.
     await refresh(report); // An equal whole-site snapshot retains verified subgroup provenance.
     assert.deepEqual(await counts(400),[1,0,0]);
+    now.setTime(+now+61_000);
+    const noGroupResponse = { ...report, powerGroupsTransportFailed: true as const };
+    await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(noGroupResponse)},clock);
+    assert.deepEqual(await counts(400),[1,0,0]); assert.equal((await read(400)).powerGroupSiteIds,undefined);
+    const storedGroup = await pool.query<{group: typeof group}>(`SELECT observation->'powerGroups'->0 AS "group"
+      FROM nextstop.viafrei_site_cache WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,anchor]);
+    assert.deepEqual(storedGroup.rows[0]?.group,{...group,stale:true});
+    await refresh(report);
+    assert.equal((await read(400)).powerGroupSiteIds,undefined); // A whole-site refresh does not clear the group backoff.
+    now.setTime(+now+240_000);
+    assert.deepEqual((await read(400)).powerGroupSiteIds,[anchor]);
+    await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(grouped)},clock);
+    assert.deepEqual(await counts(400),[1,0,0]);
     // A changed connector layout changes the full source hash even when time, power and counts agree.
     await refresh({ ...report, contentHash: "a".repeat(64) });
     assert.deepEqual(await counts(400),[0,0,1]); assert.deepEqual(await counts(),[1,1,0]);
@@ -160,11 +173,14 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     now.setTime(+now+301_000);
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(grouped)},clock);
     assert.deepEqual(await counts(400),[1,0,0]);
-    // The full report remains usable when a requested additional transfer fails.
+    // A delivered result without a verifiable group withdraws the group, unlike a missing response.
     now.setTime(+now+61_000);
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(report)},clock);
     assert.deepEqual(await counts(400),[0,0,1]); assert.deepEqual(await counts(),[1,1,0]);
     assert.equal((await read(400)).refreshSiteIds,undefined);
+    now.setTime(+now+301_000);
+    await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(noGroupResponse)},clock);
+    assert.deepEqual(await counts(400),[0,0,1]); // Only an already visible group can survive a transport error.
     now.setTime(+now+301_000);
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve({ ...report,
       powerGroups: [{ ...group, knownAvailable: 0, knownUnavailable: 1 }] })},clock);
@@ -195,6 +211,16 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve({ ...fresh,
       powerGroups: [{ ...group, observedAt: newestAt, stale: false }] })},clock);
     assert.deepEqual(await counts(400),[1,0,0]);
+    now.setTime(+now+61_000);
+    await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve({ ...fresh, powerGroupsTransportFailed:true })},clock);
+    assert.deepEqual(await counts(400),[1,0,0]);
+    assert.equal((await read(400)).candidates[0]!.availability.staleReportAt,newestAt);
+    assert.equal((await read(150)).candidates[0]!.availability.staleReportAt,undefined);
+    now.setTime(+now+301_000);
+    await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve({ ...fresh, contentHash:"4".repeat(64),
+      powerGroupsTransportFailed:true })},clock);
+    assert.deepEqual(await counts(400),[0,0,1]); // Same time and counts, different full source payload.
+    assert.deepEqual(await counts(),[1,1,0]);
     await refresh({ ...fresh, stale: true, contentHash: "e".repeat(64) });
     assert.deepEqual(await counts(400),[0,0,1]);
     assert.equal((await read(150)).candidates[0]!.availability.staleReportAt,newestAt);

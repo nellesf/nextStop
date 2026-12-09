@@ -20,7 +20,7 @@ final class RideAvailabilityController: ObservableObject {
   typealias Sleep = @MainActor (TimeInterval) async throws -> Void
   private typealias Reading = (value: ParkAvailability, expiresAt: Date)
   // Keep the first update quick. A site read queued behind another provider may take over a minute.
-  static let displayRetryDelays: [TimeInterval] = [10, 30, 60]
+  static let displayRetryDelays: [TimeInterval] = [10, 30, 90]
   @Published private var readings: [ChargingAvailabilitySelection: Reading] = [:]
   private let fetcher: (any ChargingAvailabilityFetching)?
   private let now: @MainActor () -> Date
