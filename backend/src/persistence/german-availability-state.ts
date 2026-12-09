@@ -142,7 +142,8 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
     SELECT i.ctid AS incoming_row, p.availability_state, p.observed_at, p.native_identity, p.source_reference
     FROM nextstop.availability_observations i CROSS JOIN LATERAL (
       SELECT p.availability_state, p.observed_at, p.native_identity, p.source_reference
-      FROM nextstop.availability_observations p WHERE p.snapshot_id=$2 AND p.provider_evse_key=i.provider_evse_key LIMIT 1
+      FROM nextstop.availability_observations p WHERE p.snapshot_id=$2
+        AND p.provider_id=i.provider_id AND p.provider_evse_key=i.provider_evse_key LIMIT 1
     ) p WHERE i.snapshot_id=$1 AND (p.observed_at > i.observed_at
       OR (p.observed_at = i.observed_at AND p.availability_state <> i.availability_state))
       ${nationalFull ? "AND i.provider_evse_key NOT IN (SELECT provider_evse_key FROM reconfirmed)" : ""}
@@ -165,9 +166,13 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
   const withdrawn = publication.withdrawnSiteInventoryIds ?? [];
   if (sameProjection) {
     // Replayed overlap, empty deltas and complete polls with identical eligible rows need only advance metadata.
+    // New snapshot IDs have no useful planner statistics yet. Keep each lookup
+    // correlated on the complete index key, even when both inputs are estimated at one row.
     const delta = await client.query<{ changed: boolean }>(`SELECT EXISTS (
-      SELECT FROM nextstop.availability_observations i LEFT JOIN nextstop.availability_observations p
-        ON p.snapshot_id = $2 AND p.provider_evse_key = i.provider_evse_key WHERE i.snapshot_id = $1 AND (
+      SELECT FROM nextstop.availability_observations i LEFT JOIN LATERAL (
+        SELECT p.* FROM nextstop.availability_observations p WHERE p.snapshot_id=$2
+          AND p.provider_id=i.provider_id AND p.provider_evse_key=i.provider_evse_key LIMIT 1
+      ) p ON true WHERE i.snapshot_id = $1 AND (
           p.snapshot_id IS NULL OR (i.availability_state,i.observed_at,i.native_identity,
             (i.source_reference - 'fetchedAt') #- '{siteInventoryEvidence,fetchedAt}')
             IS DISTINCT FROM (p.availability_state,p.observed_at,p.native_identity,
@@ -178,7 +183,7 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
         WHERE p.snapshot_id = $2 AND ((p.observed_at <= $5 AND p.source_reference -> 'removed' IS DISTINCT FROM 'true'::jsonb)
           OR p.source_reference ? 'relayEVSEUid')
           AND NOT EXISTS (SELECT FROM nextstop.availability_observations i
-            WHERE i.snapshot_id = $1 AND i.provider_evse_key = p.provider_evse_key))) AS changed`,
+            WHERE i.snapshot_id=$1 AND i.provider_id=p.provider_id AND i.provider_evse_key=p.provider_evse_key OFFSET 0))) AS changed`,
     [incoming, active.id, withdrawn, publication.kind === "snapshot", observedAt]);
     if (!delta.rows[0]?.changed) return { added: 0, unchanged: true };
   }
@@ -186,7 +191,7 @@ export async function mergeGermanState(client: PoolClient, incoming: string, act
   // On registry changes, retain only keys that also identify an eligible point in the new projection.
   const appended = await client.query(`WITH input AS (
     SELECT p.* FROM nextstop.availability_observations p WHERE p.snapshot_id = $2 AND NOT EXISTS (
-      SELECT FROM nextstop.availability_observations i WHERE i.snapshot_id = $1 AND i.provider_evse_key = p.provider_evse_key))
+      SELECT FROM nextstop.availability_observations i WHERE i.snapshot_id=$1 AND i.provider_id=p.provider_id AND i.provider_evse_key=p.provider_evse_key OFFSET 0))
     ${sameProjection ? "" : ", " + eligibleGermanInputsSQL("$7", "$8")}
     INSERT INTO nextstop.availability_observations
     (snapshot_id,provider_id,provider_evse_key,native_identity,availability_state,observed_at,source_reference)

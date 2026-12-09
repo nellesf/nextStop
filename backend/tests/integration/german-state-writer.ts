@@ -7,9 +7,11 @@ import { AvailabilitySnapshotWriter } from "../../src/persistence/availability-s
 import type { GermanPublication } from "../../src/persistence/german-availability-state.js";
 import { readStaticSiteInventories, staticSiteInventoryFingerprint } from "../../src/persistence/static-site-inventory-input.js";
 import { reviewedGermanSites } from "../../src/providers/mobilithek/reviewed-sites.js";
+import { verifyNationalDeltaMerge } from "./national-delta-merge.js";
 import { verifyGermanRegistryKeys } from "./german-registry-keys.js";
 
 export async function verifyGermanStateWriter(pool: Pool): Promise<void> {
+  await verifyNationalDeltaMerge(pool);
   await verifyGermanRegistryKeys(pool);
   const writer = new AvailabilitySnapshotWriter(pool);
   const providerId = "ewe_go", site = reviewedGermanSites.find(s => s.providerId === providerId)!;
