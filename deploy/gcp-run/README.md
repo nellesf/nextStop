@@ -258,7 +258,7 @@ On 2026-12-09 Staging candidate `1975b9690930` tested the Eco-Movement delta loo
 
 On 2026-12-09 Staging candidate `a40471fd457c` was held during release validation. All five services continued to serve `a15db60d8bba` at the traffic check. The temporary controller `81d622314945` was retired.
 
-The manual Staging window for `fb690f4c1d80` covers the German operator availability corrections from `ec348bcb116d`. The release-specific receipt records the real staging observations, including signed HTTP availability using its normal role, and the previously approved test conditions.
+On 2026-12-09 Staging release `fb690f4c1d80` deployed `ec348bcb116d`. Signed searches verified six Pfalzwerke outlets in Ingolstadt at all three minimum powers (150, 300 and 400 kW), the Circle K site in Saarbrücken at 300 kW and the EWE Go sites in Hamburg, Lauingen and Albstadt at 150 kW. The standing manual iPhone test conditions applied. The release-specific controller `35b56b385000` has been retired.
 
 On 2026-12-09 Staging release `712c905769d0` deployed `a89e284fc5e1`. Public staging searches verified the operator-specific inventory and availability examples recorded in the attached release evidence. The standing manual iPhone test conditions applied. The release-specific controller `2f2f1fde05e8` has been retired.
 
