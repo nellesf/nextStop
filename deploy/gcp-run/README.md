@@ -258,7 +258,7 @@ On 2026-12-09 Staging candidate `1975b9690930` tested the Eco-Movement delta loo
 
 On 2026-12-09 Staging candidate `a40471fd457c` was held during release validation. All five services continued to serve `a15db60d8bba` at the traffic check. The temporary controller `81d622314945` was retired.
 
-The manual Staging window for `3860df9f7247` covers the German operator availability corrections from `19ac5acd0070`. The release-specific receipt records the real staging observations, including signed HTTP availability using its normal role, and the previously approved test conditions.
+On 2026-12-09 Staging release `3860df9f7247` deployed `19ac5acd0070`. Signed candidate searches verified the operator inventory and availability examples. The stable gateway subsequently confirmed both Ingolstadt operators. One later Fürstenwalde request returned unknown for the 300 kW group while the whole-site report remained present. The standing manual iPhone test conditions applied. The release-specific controller `f72a7a6686ec` has been retired.
 
 On 2026-12-09 Staging release `2268a8fb491b` deployed `6ec7e28164ac`. Signed availability requests then returned HTTP 503. All eleven cases reproduced PostgreSQL 42501 for the API role on the quarantine table. The gateway-first rollback restored release `b080f1ae7c84` across all five services. The active static projection and its third December import remain in place. The release-specific controller `1116bc891bf7` has been retired.
 
