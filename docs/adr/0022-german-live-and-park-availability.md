@@ -157,6 +157,19 @@ on every outlet. For mblty's Tank & Rast locations the legacy register issuer
 station and outlet suffix, verified operator publication and complete matching
 site equipment. [Operator identification](https://mblty.de/datenschutzerklaerung-tank-rast-entwicklungsgesellschaft-mbh).
 
+On 2026-12-09 the owner approved an aggregate for EWE Go sites where the
+register retains the former `DE*2GO*EMCD` outlet IDs and the dedicated EWE
+publication uses the new `DE*EWE` series. Both complete inventories must
+identify EWE Go at the same civic address and postcode, with matching
+connectors and power for every EVSE. The pins must be within 50 m. The
+current register and complete publisher catalogues must exclude a second
+EWE site within 200 m of either pin. A duplicated old register ID, a
+quarantined claim, or an active publisher claim on an old ID blocks the
+aggregate. Use this evidence only when the power filter selects the entire
+operator site. Retain the original IDs in both sources and aggregate the
+source observations with their timestamps. This decision establishes no
+individual correspondence between old and new identifiers.
+
 At JET Ingolstadt the register and the operator identify Am Hochfeldweg 2a.
 Monta reports the four 300 kW CCS points at 2b. Accept that spelling for
 `site-894279` only when both pinned register installations, their equipment,

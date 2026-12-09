@@ -13,6 +13,7 @@ import { verifyRegisterSiteNames } from "./register-site-names.js";
 import { verifyGeographicSiteAvailability } from "./geographic-site-availability.js";
 import { verifyMultiConnectorAvailability } from "./multi-connector-availability.js";
 import { verifyCircleKCabinetAvailability } from "./circle-k-cabinet-availability.js";
+import { verifyEweLegacySiteAvailability } from "./ewe-legacy-site-availability.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
 import { verifyAvailabilityRetention } from "./availability-retention-regression.js";
@@ -142,6 +143,9 @@ void test(
     });
     await context.test("matches complete Circle K cabinets and counts a shared alternate cable once", async () => {
       await verifyCircleKCabinetAvailability(pool);
+    });
+    await context.test("EWE Go legacy identities can support the complete operator aggregate", async () => {
+      await verifyEweLegacySiteAvailability(pool);
     });
     await context.test("German last-reported snapshots retain changes across deltas", async () => {
       await verifyGermanStateWriter(pool);

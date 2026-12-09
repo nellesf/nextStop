@@ -83,6 +83,14 @@ unsupported or ambiguous site can still use exact EVSE matches. For the
 Ingolstadt device check, examine the four EnBW EVSEs at Eriagstraße 13 and
 compare only its two 300 kW EVSEs to the operator row.
 
+For the former EWE Go identifier series, compare register installation
+1021624 in Lauingen with EWE site 393814. Check the two 150 kW CCS points,
+the civic address, both pins and the current geographic catalogue receipts
+for EWE, Eco-Movement and chargecloud. Check competing sites around both
+pins and every active claim on an old ID. The signed availability response
+may then count both source outlets together. An individually identified
+outlet can still carry its own observation if the site proof fails.
+
 At Augsburg Ost, verify the IONITY site 328996 against the two exact EVSE IDs
 ending in 211005 and 211006 and the four installations with the placeholder
 street “Augsburg Ost”. Their register coordinates must all be within 200 m of

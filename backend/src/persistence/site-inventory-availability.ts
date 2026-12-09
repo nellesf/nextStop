@@ -4,7 +4,8 @@ import { germanRetailBrands, sharedRetailBrands } from "../providers/mobilithek/
 
 import { normalizedSiteAddress, normalizedSiteText as normalized, normalizedSiteOperator as operator, sameSiteOperator as sameOperator } from "./german-site-matching.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
-import { geographicSiteAnchorsSQL, matchesGeographicRegisterSQL } from "./geographic-site-availability.js";
+import { geographicSiteAnchorsSQL, matchesGeographicRegisterSQL, equivalentPublisher } from "./geographic-site-availability.js";
+import { formerEweIdSQL, formerEweInventorySQL } from "./ewe-site-availability.js";
 import { formerMbltyIdSQL, formerMbltyInventorySQL } from "./mblty-inventory-availability.js";
 import { circleKCabinetProofSQL, circleKCabinetSerialSQL } from "./circle-k-cabinet-availability.js";
 import { plenitudeCablesSQL } from "./plenitude-cable-availability.js";
@@ -64,7 +65,8 @@ pending_site_locations AS MATERIALIZED (
   WHERE $9 AND p.provider_id='${register}' AND (
       (p.identity_decision='unresolved' AND (p.native_identity IS NULL OR
         (l.operator_name='Circle K Deutschland GmbH' AND ${circleKCabinetSerialSQL("p")}))) OR
-      (l.operator_name='Tank & Rast Entwicklungsgesellschaft mbH' AND ${formerMbltyIdSQL("p")}))
+      (l.operator_name='Tank & Rast Entwicklungsgesellschaft mbH' AND ${formerMbltyIdSQL("p")}) OR
+      (l.operator_name='EWE Go GmbH' AND ${formerEweIdSQL("p")}))
     AND l.active AND l.source_reference->>'providerId'='${register}'
     AND l.address->>'postalCode' ~ '^[0-9]{5}$'
 ), named_site_anchors AS MATERIALIZED (
@@ -117,7 +119,8 @@ pending_site_locations AS MATERIALIZED (
     AND ((other.provider_id=m.provider_id AND other.location_id<>m.location_id)
       OR NOT (other.points @> m.points AND m.points @> other.points))))
 ), matched_inventories AS MATERIALIZED (
-  SELECT scope.id, scope.operator_name, s.provider_id, s.location_id, s.points, registry.point_ids
+  SELECT scope.id, scope.operator_name, s.provider_id, s.location_id, s.points, s.latitude, s.longitude,
+    registry.point_ids, registry.former_ewe
   FROM unique_sites scope JOIN nextstop.german_site_inventories s USING (provider_id,location_id)
   CROSS JOIN LATERAL (
     WITH upstream AS MATERIALIZED (
@@ -139,8 +142,8 @@ pending_site_locations AS MATERIALIZED (
       WHERE l.projection_id=$1 AND l.active AND l.source_reference->>'providerId'='${register}'
         AND (${addressMatches("l","s")} OR ${matchesAnchoredName("l")} OR (scope.geographic AND ${matchesGeographicRegisterSQL}))
         AND (l.operator_name=scope.operator_name OR ${availabilityOperatorMatch("l","s")})
-    ), ${formerMbltyInventorySQL}
-    SELECT array_agg(p.charging_point_id) AS point_ids
+    ), ${formerMbltyInventorySQL}, ${formerEweInventorySQL}
+    SELECT array_agg(p.charging_point_id) AS point_ids, (SELECT verified FROM former_ewe_site) AS former_ewe
     FROM registry p
     HAVING CASE WHEN s.points->0 ? 'circleKCabinet' AND
       (NOT (s.points->0 ? 'connector') OR bool_or(${circleKCabinetSerialSQL("p")})) THEN ${circleKCabinetProofSQL}
@@ -159,7 +162,7 @@ pending_site_locations AS MATERIALIZED (
             AND p.canonical_evse_identity IS NULL AND NOT EXISTS (
               SELECT FROM upstream u WHERE u."powerKW"=p.maximum_power_kw AND u.standards=p.standards
                 AND NOT (u.strongest && p.strongest)))
-          OR (SELECT verified FROM former_mblty_ids))) IS TRUE) END
+          OR (SELECT verified FROM former_mblty_ids) OR (SELECT verified FROM former_ewe_site))) IS TRUE) END
   ) registry
   WHERE NOT EXISTS (
     SELECT FROM locations member JOIN nextstop.normalized_charging_locations l
@@ -182,6 +185,10 @@ pending_site_locations AS MATERIALIZED (
           OR (left(e."evseKey",6)='DECKEE' AND owner.points @> jsonb_build_array(jsonb_build_object(
             'circleKCabinet',jsonb_build_object('alternate',jsonb_build_object('evseKey',e."evseKey")))))
       ) SELECT FROM owners owner WHERE (owner.provider_id,owner.location_id)<>(s.provider_id,s.location_id)
+        AND NOT (s.former_ewe IS TRUE AND EXISTS (SELECT FROM nextstop.german_site_inventories mirror
+          WHERE (mirror.provider_id,mirror.location_id)=(owner.provider_id,owner.location_id)
+            AND ${sameOperator(operator("s.operator_name"),operator("mirror.operator_name"))}
+            AND ${equivalentPublisher("mirror")}))
         AND NOT EXISTS (SELECT FROM matched_inventories same_site
           WHERE same_site.id=s.id AND same_site.operator_name=s.operator_name
             AND same_site.provider_id=owner.provider_id AND same_site.location_id=owner.location_id

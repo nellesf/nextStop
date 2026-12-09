@@ -1,4 +1,5 @@
 import { exactGermanPointSQL } from "./point-live-providers.js";
+import { ewePartySQL, formerEweIdSQL } from "./ewe-site-availability.js";
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { normalizedSiteAddress, normalizedSiteOperator as operator, normalizedSiteText, sameSiteOperator } from "./german-site-matching.js";
@@ -12,7 +13,7 @@ const sameRegisterAddress = (a: string, b: string) => `(${a}->>'postalCode'=${b}
   AND ${normalizedSiteText(`${a}->>'city'`)} IS NOT DISTINCT FROM ${normalizedSiteText(`${b}->>'city'`)}
   AND ${civicAddress(a)}=${civicAddress(b)})`;
 const register = bundesnetzagenturDescriptor.id;
-const equivalentPublisher = (alias: string) => `(${alias}.provider_id<>s.provider_id AND
+export const equivalentPublisher = (alias: string) => `(${alias}.provider_id<>s.provider_id AND
   ${close(point(alias),point("s"),germanGeographicMatchRadiusMeters)} AND
   ${alias}.points @> s.points AND s.points @> ${alias}.points AND ${alias}.geographic_unique)`;
 const legalName = (column: string) => `regexp_replace(${operator(column)}, ' (deutschland|germany)$', '')`;
@@ -68,9 +69,11 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
     AND ${close("a.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
     AND (${legalName("a.operator_name")}=${legalName("s.operator_name")} OR ${dedicatedParty})
     AND ${operator("s.operator_name")} NOT IN ('','unknown','unbekannt')
-  WHERE (${normalizedSiteText("a.address->>'city'")}=${normalizedSiteText("s.city")}
+  WHERE ((${normalizedSiteText("a.address->>'city'")}=${normalizedSiteText("s.city")}
     AND a.address->>'houseNumber' NOT IN ('','0') AND
     ${normalizedSiteAddress("(a.address->>'street') || ' ' || (a.address->>'houseNumber')")}=${normalizedSiteAddress("s.address")}) IS NOT TRUE
+    OR (${ewePartySQL("a","s")} AND EXISTS (SELECT FROM nextstop.normalized_charging_points p
+      WHERE p.projection_id=$1 AND p.location_id=a.location_id AND ${formerEweIdSQL("p")})))
     AND NOT EXISTS (
     SELECT FROM unnest(ARRAY['ionity_ecomovement','chargecloud',s.provider_id] || CASE
       WHEN lower(a.operator_name) LIKE 'enbw %' THEN ARRAY['enbw']
