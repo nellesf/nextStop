@@ -106,6 +106,22 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
     assert.deepEqual(await scope(enbw),[0,0,2]); assert.deepEqual(await scope(second),[1,0,0]);
     await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=150 WHERE projection_id=$1 AND location_id=$2",
       [projectionId,lower.location.id]);
+    // Both word orders occur in German OCPI publications. Keep the whole
+    // house number in the proof even if the remaining inventory is identical.
+    for (const address of ["Eriagstr. 13", "13 Eriagstr."]) {
+      await pool.query("UPDATE nextstop.german_site_inventories SET address=$2 WHERE location_id=$1",[primary,address]);
+      assert.deepEqual(await scope(enbw),[1,1,0]);
+    }
+    for (const address of ["13a Eriagstr.", "1-3 Eriagstr.", "Eriagweg 13"]) {
+      await pool.query("UPDATE nextstop.german_site_inventories SET address=$2 WHERE location_id=$1",[primary,address]);
+      assert.deepEqual(await scope(enbw),[0,0,2]);
+    }
+    await pool.query("UPDATE nextstop.normalized_charging_locations SET address=jsonb_set(address,'{houseNumber}','\"13a\"') WHERE projection_id=$1 AND operator_name=$2",[projectionId,enbw]);
+    for (const address of ["Eriagstr. 13 A", "13 A Eriagstraße"]) {
+      await pool.query("UPDATE nextstop.german_site_inventories SET address=$2 WHERE location_id=$1",[primary,address]);
+      assert.deepEqual(await scope(enbw),[1,1,0]);
+    }
+    await pool.query("UPDATE nextstop.normalized_charging_locations SET address=jsonb_set(address,'{houseNumber}','\"13\"') WHERE projection_id=$1 AND operator_name=$2",[projectionId,enbw]);
     await pool.query("UPDATE nextstop.german_site_inventories SET address='Eriagstraße 11a' WHERE location_id=$1",[primary]);
     assert.deepEqual(await scope(enbw),[0,0,2]);
     await pool.query("UPDATE nextstop.german_site_inventories SET address='Eriagstraße 13' WHERE location_id=$1",[primary]);
@@ -126,6 +142,27 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
     await pool.query("UPDATE nextstop.german_site_inventories SET operator_name='Example, Inc.',observed_at=$2 WHERE location_id=$1",
       [relay,new Date(+now-3*86_400_000)]);
     assert.deepEqual(await scope(second),[0,0,1]);
+    // The verified retail namespace permits exactly the registered German legal party.
+    // BP must also identify its Aral brand on every member of the complete public site.
+    const retailRegisterIds = records.slice(0,2).map(row => row.location.id);
+    for (const [brand,legal,issuer] of [["Aral pulse","BP Europa SE","BPE"],["Shell Recharge","Shell Deutschland GmbH","TNM"]] as const) {
+      const retailKeys = [1,2,3,4].map(n => "DE" + issuer + "E" + n);
+      await publish(eco,"ionity_ecomovement",legal,retailKeys,[150,150,300,300]);
+      await pool.query("UPDATE nextstop.german_site_inventories SET native_site_id=$2 WHERE location_id=$1",[eco,brand+"-verified"]);
+      await pool.query("UPDATE nextstop.normalized_charging_locations SET operator_name=$3,name=$4 WHERE projection_id=$1 AND location_id=ANY($2)",
+        [projectionId,retailRegisterIds,legal,issuer==="BPE"?"Aral Pulse":"10024248_Test site"]);
+      assert.deepEqual(await scope(legal),[1,1,0]);
+      if (issuer==="BPE") {
+        await pool.query("UPDATE nextstop.normalized_charging_locations SET name='Other brand' WHERE projection_id=$1 AND location_id=$2",
+          [projectionId,lower.location.id]);
+        assert.deepEqual(await scope(legal),[0,0,2]);
+      }
+      await pool.query("UPDATE nextstop.normalized_charging_locations SET operator_name=$3 WHERE projection_id=$1 AND location_id=ANY($2)",
+        [projectionId,retailRegisterIds,legal+" Partner"]);
+      assert.deepEqual(await scope(legal+" Partner"),[0,0,2]);
+      await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=$1",[eco]);
+      await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[eco]);
+    }
   } finally {
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=ANY($1)",[[primary,relay,eco]]);
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=ANY($1)",[[primary,relay,eco]]);

@@ -63,7 +63,7 @@ export class AvailabilitySnapshotWriter {
       const matched = active && active.sourceHash === hash && active.projectionId === publication.projectionId &&
         (!publication.relayCursorAt || active.fullAt !== null);
       if (matched) {
-        if (publication.siteInventories !== undefined) await replaceGermanSiteInventories(client, providerId, publication.siteInventories);
+        if (publication.siteInventories !== undefined) await replaceGermanSiteInventories(client, providerId, publication.siteInventories, publication.geographicClaims, fetchedAt);
         await confirmGermanState(client, active, publication, hash, observedAt, fetchedAt);
       }
       await client.query("COMMIT");
@@ -188,7 +188,7 @@ export class AvailabilitySnapshotWriter {
         requireMonotonePublication(active, building.observedAt, building.fetchedAt);
         [fullAt, cursorAt] = cursorValues(publication, building.fetchedAt, active);
         if (publication.siteInventories !== undefined) {
-          await replaceGermanSiteInventories(client, providerId, publication.siteInventories);
+          await replaceGermanSiteInventories(client, providerId, publication.siteInventories, publication.geographicClaims, building.fetchedAt);
           catalogAt = building.fetchedAt;
         } else if (active?.projectionId === publication.projectionId) {
           catalogAt = active.catalogAt;

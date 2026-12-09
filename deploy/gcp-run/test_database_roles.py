@@ -161,7 +161,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
         for role, expected in (("nextstop_worker", "t|t|t|t"), ("nextstop_api", "t|f|f|f"),
                                ("nextstop_backup", "t|f|f|f"), ("nextstop_support", "f|f|f|f"),
                                ("nextstop_auth", "f|f|f|f")):
-            for table in ("german_site_inventories", "viafrei_site_cache"):
+            for table in ("german_site_inventories", "viafrei_site_cache", "german_geographic_catalogues", "german_site_claims"):
                 grants = ", ".join(f"has_table_privilege(current_user,'nextstop.{table}','{privilege}')"
                                    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"))
                 self.assertEqual(self.sql(role, "SELECT " + grants).stdout.strip(), expected, (role, table))

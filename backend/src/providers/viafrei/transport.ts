@@ -95,13 +95,13 @@ export class ViaFreiTransport {
     return session;
   }
 
-  async search(site: GeographicCoordinate, limit: number, signal: AbortSignal): Promise<Readonly<Record<string, unknown>>> {
+  async search(site: GeographicCoordinate, limit: number, signal: AbortSignal, operator?: "JET"): Promise<Readonly<Record<string, unknown>>> {
     this.session ??= this.initialize(signal).catch((error: unknown) => { this.session = undefined; throw error; });
     const session = await this.session;
     const id = ++this.nextId;
     // Only public infrastructure coordinates leave nextStop. Use the documented minimum radius.
     const response = await this.post({ id, method: "tools/call", params: { name: "find_charging_station",
-      arguments: { lat: site.latitude, lon: site.longitude, radius_km: 1, limit, language: "de" } } }, signal, session);
+      arguments: { lat: site.latitude, lon: site.longitude, radius_km: 1, limit, language: "de", ...(operator && {operator}) } } }, signal, session);
     const call = record(await responseResult(response, id));
     if (call.isError === true) throw new Error("ViaFrei could not complete its search.");
     return { ...record(call.structuredContent), metadata: call._meta };

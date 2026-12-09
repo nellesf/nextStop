@@ -108,6 +108,7 @@ GRANT SELECT ON TABLE
   nextstop.availability_snapshots,
   nextstop.availability_observations,
   nextstop.german_site_inventories, nextstop.viafrei_site_cache,
+  nextstop.german_geographic_catalogues, nextstop.german_site_claims,
   nextstop.food_poi_projection_versions,
   nextstop.food_poi_projection,
   nextstop.charging_park_food_poi_matches,
@@ -140,6 +141,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   nextstop.availability_snapshots,
   nextstop.availability_observations,
   nextstop.german_site_inventories, nextstop.viafrei_site_cache,
+  nextstop.german_geographic_catalogues, nextstop.german_site_claims,
   nextstop.food_poi_projection_versions,
   nextstop.food_poi_projection,
   nextstop.food_poi_quarantine,
@@ -222,6 +224,14 @@ BEGIN
   ) OR has_table_privilege(
     'nextstop_api', 'nextstop.german_site_inventories', 'INSERT,UPDATE,DELETE,TRUNCATE'
   ) OR has_table_privilege(
+    'nextstop_api', 'nextstop.german_geographic_catalogues', 'INSERT,UPDATE,DELETE,TRUNCATE'
+  ) OR NOT has_table_privilege(
+    'nextstop_api', 'nextstop.german_geographic_catalogues', 'SELECT'
+  ) OR has_table_privilege(
+    'nextstop_api', 'nextstop.german_site_claims', 'INSERT,UPDATE,DELETE,TRUNCATE'
+  ) OR NOT has_table_privilege(
+    'nextstop_api', 'nextstop.german_site_claims', 'SELECT'
+  ) OR has_table_privilege(
     'nextstop_api', 'nextstop.provider_records', 'SELECT'
   ) OR has_table_privilege(
     'nextstop_api', 'nextstop.projection_versions', 'INSERT,UPDATE,DELETE'
@@ -249,6 +259,8 @@ BEGIN
     SELECT FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS required(privilege)
     WHERE NOT has_table_privilege('nextstop_worker','nextstop.german_site_inventories',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.viafrei_site_cache',required.privilege)
+       OR NOT has_table_privilege('nextstop_worker','nextstop.german_geographic_catalogues',required.privilege)
+       OR NOT has_table_privilege('nextstop_worker','nextstop.german_site_claims',required.privilege)
   ) OR has_table_privilege(
     'nextstop_worker', 'nextstop.schema_migrations', 'SELECT'
   ) OR has_schema_privilege('nextstop_worker', 'nextstop', 'CREATE')

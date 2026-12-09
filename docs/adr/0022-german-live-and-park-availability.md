@@ -28,6 +28,13 @@ below the requested power. Verify the operator, address, proximity, uniqueness,
 and the counts for every connector and power rating. Existing individual
 identities must agree. Once the full site matches, use the live keys for the
 qualifying groups in the count. Anonymous register slots keep their identities.
+Equivalent German street spellings include “Str.”/“Straße”, a house number at
+either end of the address and whitespace before its suffix. Preserve the whole
+number, suffix and range. For Aral pulse, Shell Recharge, Vattenfall InCharge and CutPower, the brand owner,
+published operator, site namespace and every EVSE issuer must corroborate the
+registered operator. For Allego's nonstandard register IDs such as
+`DEALLEGO002996_1`, confirm the compact spelling against a unique Allego
+location, power and source-native status identifier before using the reading.
 Incomplete, competing or contradictory evidence leaves the affected points
 unknown. Apply the same rule to every operator for which the source supplies
 sufficient evidence. For example, two 150 kW and two 300 kW points in Ingolstadt
@@ -42,6 +49,16 @@ anchors' register site name, and the published address must contain that name.
 The operator, locality, complete equipment inventory and site uniqueness must
 still agree. At Augsburg Ost this connects four anonymous installations about
 164 m from the two identified IONITY points.
+
+On 2026-12-09 the owner approved an alternative for differing addresses when
+both pins are within 50 m inclusive. Verify the same legal operator, postal
+code, complete physical equipment and all available point identities. Exclude
+a competing site of this operator within 200 m of either pin, across the
+register and the available operator publications. The full import retains
+locations with insufficient equipment as negative evidence. A city name, map
+code or missing house number by itself neither proves nor refutes a match.
+Distinct motorway directions stay separate. A second publisher corroborating
+the same fully identified inventory does not add capacity or occupancy.
 
 For EVSEs with multiple cables, compare the complete set of connector types
 per physical EVSE, the EVSE maximum power, and a common connector type that
@@ -64,7 +81,12 @@ On 2026-12-09 the owner requested coverage for these three brands. Circle K
 and E.ON Drive Germany use the existing Eco-Movement publication. Eco-Movement
 can identify Circle K as the owner and Spirii as the platform. For an automatic
 Circle K inventory match, require both names, Circle K EVSE IDs and complete
-matching single-CCS inventories. At the reviewed Alsfeld site, one physical
+matching equipment. If Spirii publishes a separate identifier for each cable,
+group them by the source's cabinet ID and compare the complete profile of each
+cabinet with the register installation. A cabinet can have up to two CCS
+outlets sharing one additional CHAdeMO cable. Count each physical position
+once. If the alternate cable could belong to either outlet, report only the
+free and unavailable counts supported by both assignments. At the reviewed Alsfeld site, one physical
 EVSE has separate CCS and CHAdeMO reports. Count it once. Either cable can
 block the EVSE and both must report available to count it as free. E.ON Drive
 Germany continues to use exact EVSE matches where available.
@@ -80,6 +102,11 @@ brand field is empty. Every EVSE on both sides must meet the selected power
 minimum. A partial selection or ambiguous site remains unknown. Preserve the
 site report as an aggregate with its own provenance. Use its free, unavailable
 and unknown counts only for that operator.
+
+At JET Ingolstadt the register and the operator identify Am Hochfeldweg 2a.
+Monta reports the four 300 kW CCS points at 2b. Accept that spelling for
+`site-894279` only when both pinned register installations, their equipment,
+all coordinates and the entire reported site still agree. [JET station](https://www.jet.de/tankstellen/ingolstadt/am-hochfeldweg-2a).
 
 ### Operator-confirmed site capacity in Germany
 

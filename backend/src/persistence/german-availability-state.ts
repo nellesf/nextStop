@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import type { GermanSiteInventory } from "../domain/live-provider.js";
+import type { GermanGeographicClaim, GermanSiteInventory } from "../domain/live-provider.js";
 import { exactGermanPointSQL, germanPointProvidersSQL } from "./point-live-providers.js";
 import { reviewedGermanSites } from "../providers/mobilithek/reviewed-sites.js";
 
@@ -27,6 +27,11 @@ export function eligibleGermanInputsSQL(projection: string, reviewed: string, us
       SELECT FROM (
         SELECT s.provider_id FROM nextstop.german_site_inventories s
         WHERE s.points @> jsonb_build_array(jsonb_build_object('evseKey', i.provider_evse_key))
+        UNION ALL
+        SELECT s.provider_id FROM nextstop.german_site_inventories s
+        WHERE i.provider_id='ionity_ecomovement' AND left(i.provider_evse_key,6)='DECKEE'
+          AND s.points @> jsonb_build_array(jsonb_build_object('circleKCabinet',
+            jsonb_build_object('alternate',jsonb_build_object('evseKey',i.provider_evse_key))))
         OFFSET 0
       ) hit WHERE hit.provider_id = i.provider_id)` : ""} OR (l.location_id IS NOT NULL AND ${exactGermanPointSQL}
       AND i.provider_id = ANY(${germanPointProvidersSQL}))
@@ -40,6 +45,7 @@ export interface GermanPublication {
   readonly inventoryScope?: "published_DEU_locations";
   readonly withdrawnSiteInventoryIds?: readonly string[];
   readonly siteInventories?: readonly GermanSiteInventory[];
+  readonly geographicClaims?: readonly GermanGeographicClaim[];
 }
 
 export interface GermanActiveSnapshot {

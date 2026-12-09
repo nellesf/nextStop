@@ -87,6 +87,61 @@ void test("an anonymous EDRI operator label needs an isolated pair of EDRI sourc
   assert.equal(await client.read({ ...identity, total: 7 }), null);
 });
 
+void test("a saturated JET neighbourhood needs the same unique site in a complete brand directory and isolated source", async () => {
+  const crowded = result([jet, ...Array.from({ length: 9 }, () => ({ fromRegister: true }))]);
+  const directory = { siteId: "afir_monta_stat:" + jet.siteId, operator: "JET Strom", lat: jet.lat, lon: jet.lon };
+  const official = { siteId: "bnetza_lsr:123" };
+  const success = mock([crowded, result([official, directory]), result([jet])]);
+  assert.equal((await success.client.read(site))?.knownAvailable, 7);
+  assert.equal(success.requests[3]?.params.arguments.operator, "JET");
+  assert.equal(success.requests[4]?.params.arguments.operator, undefined);
+  for (const competitors of [
+    [directory, directory], [directory, { ...directory, siteId: "other:record" }], [official],
+    [directory, ...Array.from({ length: 9 }, () => official)], [{ ...directory, operator: "Other operator" }],
+    [{ ...directory, siteId: "afir_monta_stat:another" }], [{ ...directory, lon: jet.lon + 0.0002 }],
+  ]) {
+    await assert.rejects(mock([crowded, result(competitors)]).client.read(site), /inconclusive/u);
+  }
+  const other = { ...jet, siteId: "another", siteIds: ["another"] };
+  assert.equal(await mock([crowded, result([directory]), result([other])]).client.read(site), null);
+  assert.equal(await mock([crowded, result([directory]), result([jet], edriAttribution)]).client.read(site), null);
+  await assert.rejects(mock([crowded]).client.read({ ...site, operator: "edri" }), /incomplete/u);
+});
+
+void test("the reviewed Ingolstadt JET address requires both complete inventories and a unique Monta site", async () => {
+  const point = { installationId: "1139318", latitude: 48.705339, longitude: 11.421667, powerKW: 300,
+    connectors: [{sourceValue: "DC Fahrzeugkupplung Typ Combo 2 (CCS)", maximumPowerKW: 300}] };
+  const second = { ...point, installationId: "1139319", longitude: 11.421752 };
+  const register = { ...site, latitude: point.latitude, longitude: point.longitude, city: "Ingolstadt", postalCode: "85051",
+    address: "Am Hochfeldweg 2a", total: 4, registerPoints: [point, second, point, second] };
+  const monta = { ...jet, siteId: "site-894279", siteIds: ["site-894279"], lat: 48.705087, lon: 11.422148,
+    address: { street: "Am Hochfeldweg 2b", number: null, city: "Ingolstadt", postcode: "85051" },
+    connectors: [{ type: "CCS2", powerKw: 300, count: 4 }], status: { ...jet.status, total: 4, free: 3 } };
+  const found = await mock([result([{ fromRegister: true }, monta]), result([monta])]).client.read(register);
+  assert.ok(found);
+  assert.deepEqual([found.sourceRecordId, found.total, found.knownAvailable, found.knownUnavailable, found.unknown,
+    found.minimumReportedPowerKW, found.stale], ["site-894279", 4, 3, 1, 0, 300, true]);
+  for (const change of [
+    { sourceRecord: { ...monta, siteId: "another", siteIds: ["another"] } },
+    { sourceRecord: { ...monta, lon: monta.lon + 0.0002 } },
+    { sourceRecord: { ...monta, connectors: [{ type: "CCS2", powerKw: 400, count: 4 }] } },
+    { sourceRecord: { ...monta, connectors: [{ type: "CHAdeMO", powerKw: 300, count: 4 }] } },
+    { sourceRecord: { ...monta, status: { ...monta.status, total: 5 } } },
+    { register: { ...register, total: 2 } }, { register: { ...register, registerPoints: [] } },
+    { register: { ...register, registerPoints: [point, point, point, second] } },
+    { register: { ...register, registerPoints: [point, point, second, { ...second, powerKW: 150 }] } },
+    { register: { ...register, registerPoints: [point, point, second, { ...second, latitude: 48.7058 }] } },
+    { register: { ...register, address: "Am Hochfeldweg 2c" } },
+  ]) {
+    assert.equal(await mock([result([change.sourceRecord ?? monta])]).client.read(change.register ?? register), null);
+  }
+  const competingSite = { ...monta, siteId: "nearby", siteIds: ["nearby"] };
+  assert.equal(await mock([result([monta, competingSite])]).client.read(register), null);
+  assert.equal(await mock([result([monta, { ...competingSite,
+    address: { ...competingSite.address, street: register.address } }])]).client.read(register), null);
+  assert.equal(await mock([result([monta], edriAttribution)]).client.read(register), null);
+});
+
 void test("ambiguous, differently located, differently owned, folded or incomplete records cannot contribute counts", async () => {
   const cases = [
     result([jet, { ...jet, siteId: "another" }]), result([{ ...jet, lon: 9.88 }]),
@@ -113,7 +168,6 @@ void test("malformed status, future observations, oversized responses and outage
   for (const response of [
     result([{ ...jet, status: { ...jet.status, occupied: 2 } }]),
     result([{ ...jet, status: { ...jet.status, observedAt: "2099-12-09T09:00:00Z" } }]), { sites: "malformed" },
-    result([jet, ...Array.from({ length: 9 }, () => ({ fromRegister: true }))]),
     Response.json("x".repeat(220_000)), new Response("", { status: 503 }),
   ]) await assert.rejects(mock([response]).client.read(site));
 });

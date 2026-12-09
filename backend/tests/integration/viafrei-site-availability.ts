@@ -55,7 +55,11 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     let calls = 0;
     const probe = { read: async (site: ViaFreiSite) => {
       calls++; assert.equal(site.operator,"jet"); assert.equal(site.total,2);
-      assert.equal(site.address,"Kässbohrerstraße 2"); started.resolve(); return finish.promise;
+      assert.equal(site.address,"Kässbohrerstraße 2");
+      assert.deepEqual(site.registerPoints?.map(p => [p.installationId,p.latitude,p.longitude,p.powerKW,p.connectors])
+        .sort(), [["1",48.24160,9.87474,400,[{sourceValue:"CCS",maximumPowerKW:400}]],
+        ["2",48.24160,9.87474,300,[{sourceValue:"CCS",maximumPowerKW:300}]]]);
+      started.resolve(); return finish.promise;
     } };
     const first = refreshViaFreiSite(pool,projectionId,anchor,probe,clock);
     await Promise.race([started.promise,first.then(() => assert.fail("site was not looked up"))]);

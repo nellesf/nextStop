@@ -92,7 +92,7 @@ the deployment files include that source. The Cloud Run migration job executes
 and verification as the restricted owner. It does not create or administer roles.
 
 After restore, apply the migrations in the candidate's reviewed manifest as
-`nextstop_app`. The German site inventory requires schema 24 and the ViaFrei site cache requires schema 25. Then run:
+`nextstop_app`. The German site inventory requires schema 24 and the ViaFrei site cache requires schema 25. Geographic matching needs schema 26 and complete catalogue receipts. Then run:
 
 ```sh
 psql -Xq -v ON_ERROR_STOP=1 --dbname=service=nextstop_staging_cloudsql \

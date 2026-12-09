@@ -1,4 +1,15 @@
 export const normalizedSiteText = (sql: string) => `trim(regexp_replace(replace(lower(${sql}), 'ß', 'ss'), '[[:space:]]+', ' ', 'g'))`;
+
+// OCPI may put a German house number first. Move only an unambiguous number
+// token and expand the standard street abbreviation immediately before it.
+// Retain the house-number suffix, ranges and all other street punctuation.
+export function normalizedSiteAddress(sql: string): string {
+  const houseNumber = "[0-9]+[a-z]?(?:[-/][0-9]+[a-z]?)?";
+  const joinedSuffix = `regexp_replace(regexp_replace(${normalizedSiteText(sql)}, ' ([0-9]+) ([a-z])$', ' \\1\\2'),
+    '^([0-9]+) ([a-z]) ', '\\1\\2 ')`;
+  const streetFirst = `regexp_replace(${joinedSuffix}, '^(${houseNumber}) ([^0-9 ].*[^0-9 ])$', '\\2 \\1')`;
+  return `regexp_replace(${streetFirst}, 'str[.](?= ${houseNumber}$)', 'strasse')`;
+}
 // The relay may publish a brand or DE*CPO code instead of the legal business name.
 export const normalizedSiteOperator = (sql: string) => {
   const words = `trim(regexp_replace(regexp_replace(lower(${sql}), '^de[*]([a-z0-9]{3})$', '\\1'),

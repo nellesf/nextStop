@@ -94,11 +94,17 @@ site until a full inventory has been published by the updated worker. Check
 the result through a fresh signed search and its operator availability request.
 
 For Circle K, check the Eco-Movement owner (`Circle K`), operator (`Spirii`),
-and `DE*CKE` point identifiers. Automatic inventory matching also needs
-matching single-CCS equipment throughout the site. At the reviewed Alsfeld
+and `DE*CKE` point identifiers. For mixed CCS/CHAdeMO sites, check the
+source's per-cabinet cable IDs, register installation profiles and retained
+observations for both CCS and the shared cable after a full import and delta.
+The [Ingolstadt source record](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/318894)
+is one example. A full catalogue import makes the new equipment and verified
+retail operator associations available to searches. At the reviewed Alsfeld
 location 316755, verify all five cable identifiers, their four physical
 outlets and the register connector profiles. The ordinary Eco-Movement
-baseline verifies that mapping. A status delta for either cable of the
+baseline verifies that mapping. At Am Auwaldsee 6, the chargecloud publication
+identifies Stadtwerke Ingolstadt Energie GmbH as the owner of the four
+300 kW EVSEs and the sister company as operator. A status delta for either cable of the
 shared outlet rechecks the published site. In Heuchelheim, E.ON Drive Germany
 uses the existing exact EVSE mapping. Both use the shared Eco-Movement import.
 
@@ -135,7 +141,7 @@ the discrepancy, verify the operator's current count again. At the same park
 and power threshold, verify that available, unavailable and unknown EVSEs
 add up to the displayed operator total.
 
-Apply migrations through 0025 and the matching role grants before rolling out the
+Apply migrations through 0026 and the matching role grants before rolling out the
 candidate API and worker. The worker writes `nextstop.german_site_inventories`;
 the candidate API and filtered backup role read this table. The active German snapshot records its register projection,
 last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in
@@ -147,6 +153,19 @@ the active snapshot time and record count, and then the known/unknown counts for
 a power-qualified park. Repeat with an unmatchable ID to verify the unknown
 path. Candidate search itself performs no provider downloads.
 
+For the 50 m alternative address match, compare the catalogue receipt in
+`german_geographic_catalogues` with the active snapshot's
+`german_site_catalog_at`. Complete fresh Eco-Movement and chargecloud
+catalogues provide the cross-source evidence. EnBW, EWE Go and Tesla also
+require their dedicated publication. The two locations must share a postal
+code and their operator's full equipment and known identities must agree.
+Check both pins for competition within 200 m, including the raw locations in
+`german_site_claims`. A status delta preserves the last complete catalogue.
+A full replacement without geographic evidence withdraws its receipt.
+After upgrading from schema 25, publish a full catalogue from each relevant
+feed before testing the geographic match. The existing address and individual
+EVSE matches can serve requests while the new evidence is populated.
+
 ### Targeted site reads for JET and E.ON Drive Infrastructure
 
 The authenticated availability request can enqueue `viafrei` with the signed
@@ -155,7 +174,9 @@ can enqueue at most five distinct sites. The private worker looks
 up the charging station coordinates in that projection. ViaFrei receives
 only public infrastructure coordinates, a fixed 1 km radius, a result limit
 and the response language. When several records are returned, a second query
-at the matched public station isolates the attribution. Both calls share a
+at the matched public station isolates the attribution. If the first response reaches its ten-site limit for JET,
+verify the same Monta site in the complete operator directory before isolating
+it. EDRI permits unnamed sites, which this directory would omit. All calls share a
 12-second deadline. Each worker allows two concurrent site reads and up to
 twelve site reads per minute. It honors HTTP 429 backoff. Idle sites produce
 no polling traffic.
@@ -167,6 +188,9 @@ an incomplete selection or an existing per-EVSE observation prevent an
 aggregate from filling the row. JET and EDRI each require the two publication
 credits in the [source matrix](../research/charging-data-sources.md). An
 additional or changed licence or a share-alike result cannot supply a count.
+For JET Ingolstadt, verify register installations 1139318 and 1139319 at
+Am Hochfeldweg 2a against Monta's `site-894279` at 2b before using this
+reviewed pair. Both installations must still have two 300 kW CCS points.
 
 Migration 0025 creates `nextstop.viafrei_site_cache`, keyed by projection and
 register location. Check `observation` for the source ID, counts, source time,

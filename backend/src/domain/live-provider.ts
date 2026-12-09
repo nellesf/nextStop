@@ -2,6 +2,7 @@ import type { AvailabilityState, SourceReference } from "./normalized-charging.j
 
 export const germanLiveProviderIds = ["chargecloud", "tesla_de", "ewe_go", "enbw", "ionity_ecomovement"] as const;
 export const germanLiveSiteMatchRadiusMeters = 200;
+export const germanGeographicMatchRadiusMeters = 50;
 export type GermanLiveProviderId = typeof germanLiveProviderIds[number];
 export const liveProviderIds = ["ich_tanke_strom", ...germanLiveProviderIds] as const;
 export type LiveProviderId = typeof liveProviderIds[number];
@@ -23,6 +24,7 @@ export interface GermanSingleConnectorPoint {
   readonly powerKW: number;
   readonly connector: string;
   readonly connectors?: never;
+  readonly circleKCabinet?: never;
 }
 
 interface GermanPointConnectorInventory {
@@ -30,6 +32,18 @@ interface GermanPointConnectorInventory {
   readonly powerKW: number;
   readonly connectors: readonly GermanInventoryConnector[];
   readonly connector?: never;
+  readonly circleKCabinet?: never;
+}
+
+export interface GermanCircleKCabinetPoint {
+  readonly evseKey: string;
+  readonly powerKW: number;
+  /** One CCS outlet. A cabinet's alternate cable can serve exactly one of its CCS outlets. */
+  readonly circleKCabinet: { readonly id: string; readonly connector: string;
+    readonly alternate?: { readonly evseKey: string; readonly powerKW: number } };
+  // Older readers must not interpret a cable on its own as the complete physical point.
+  readonly connector?: never;
+  readonly connectors?: never;
 }
 
 export interface GermanSiteInventory {
@@ -42,11 +56,21 @@ export interface GermanSiteInventory {
   readonly address: string;
   readonly latitude: number;
   readonly longitude: number;
-  readonly points: readonly (GermanSingleConnectorPoint | GermanPointConnectorInventory)[];
+  /** A complete published source catalogue contained no potentially competing site within 200 m. */
+  readonly geographicUnique?: boolean;
+  readonly points: readonly (GermanSingleConnectorPoint | GermanPointConnectorInventory | GermanCircleKCabinetPoint)[];
   readonly observedAt: string;
   readonly fetchedAt: string;
   readonly sourceUrl: string;
   readonly contentHash: string;
+}
+
+/** Exclusion evidence from a raw location whose possible parties or geography are absent from accepted inventories. */
+export interface GermanGeographicClaim {
+  readonly locationId: string;
+  readonly operatorNames: readonly string[];
+  readonly latitude: number | null;
+  readonly longitude: number | null;
 }
 
 export interface NormalizedAvailabilityObservation {

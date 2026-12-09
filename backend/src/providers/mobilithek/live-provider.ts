@@ -246,19 +246,23 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   const withdrawnSiteInventoryIds = [...withdrawals].sort();
   const expiredInventory = +now() - Date.parse(staticTime) > maximumStaticImportAgeMs;
   let siteInventories: GermanLiveFeed["siteInventories"];
+  let geography: ReturnType<GermanSiteCatalogue["reconciliation"]> | undefined;
   if (incremental) {
     if (expiredInventory) siteInventories = [];
-  } else if (ecoMovementSnapshot) {
-    // All location pages and their static revision were already checked together.
-    siteInventories = expiredInventory ? [] : siteCatalogue?.result() ?? [];
   } else {
-    siteInventories = !allowCombined || (locations && !siteCatalogue) ? [] :
-      await readGermanSiteInventories(provider, staticTime, fetcher, now, catalogueSignal, siteCatalogue);
+    if (!expiredInventory && allowCombined && (!locations || siteCatalogue)) {
+      // The Eco-Movement baseline has already reconciled every published German location and its static revision.
+      geography = ecoMovementSnapshot ? siteCatalogue?.reconciliation() :
+        await readGermanSiteInventories(provider, staticTime, fetcher, now, catalogueSignal, siteCatalogue);
+    }
+    siteInventories = geography?.siteInventories ?? [];
   }
-  const inventoryEvidence = siteInventories?.map(site => [site.contentHash, site.observedAt]) ?? null;
+  const inventoryEvidence = siteInventories?.map(site => [site.contentHash, site.observedAt, site.geographicUnique === true]) ?? null;
   return { ...feed, fetchedAt: now().toISOString(), sha256: digest([feed.sha256, evidence, withdrawnSiteInventoryIds, inventoryEvidence,
+    geography?.geographicClaims ?? null,
     ...(ecoMovement ? [ecoMovementSnapshot ? "published-DEU-locations-v2" : "published-DEU-locations-v1"] : [])]), observations,
     ...(ecoMovementSnapshot ? { inventoryScope: "published_DEU_locations" as const } : {}),
     ...(siteInventories === undefined ? {} : { siteInventories }),
+    ...(geography ? { geographicClaims: geography.geographicClaims } : {}),
     relayCursorAt: started.toISOString(), withdrawnSiteInventoryIds };
 }

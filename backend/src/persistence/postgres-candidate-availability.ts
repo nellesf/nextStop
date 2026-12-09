@@ -73,7 +73,7 @@ WITH requested AS (
     ON membership.projection_id = campus.projection_id AND membership.park_id = campus.park_id
 ), register_memberships AS (
   SELECT locations.id, point.charging_point_id, location.operator_name, point.provider_evse_key,
-    ${pointLiveProvidersSQL} AS live_provider_ids,
+    ${pointLiveProvidersSQL("$7","snap.status='active'")} AS live_provider_ids,
     CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
       WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id
         AND conflict.canonical_evse_identity = point.canonical_evse_identity AND conflict.resolution = 'kept_distinct')
@@ -86,6 +86,8 @@ WITH requested AS (
 ), ${reviewedSiteMembershipsSQL}, ${siteInventoryMembershipsSQL}, evses AS (
   SELECT membership.id, membership.evse_key,
     (array_agg(membership.operator_name ORDER BY membership.charging_point_id, membership.operator_name))[1] AS operator_name,
+    min(membership.possible_shared_site) AS possible_shared_site,
+    min(observation.availability_state) FILTER (WHERE membership.possible_shared_site IS NOT NULL) AS ccs_state,
     CASE WHEN bool_or(membership.shared_connectors AND observation.availability_state IN ('occupied','reserved')) THEN 'occupied'
       WHEN bool_or(membership.shared_connectors AND observation.availability_state IS NULL) THEN 'unknown'
       WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
@@ -132,6 +134,23 @@ WITH requested AS (
 ), selected_evses AS (
   SELECT evses.* FROM evses JOIN requested ON requested.id = evses.id
     AND evses.operator_name = ANY(requested."operatorNames")
+), possible_shared_totals AS (
+  -- The reviewed cabinet has two CCS outlets and one alternate cable. Exactly one
+  -- CCS state must be replaced with its combined state. Across the two possible
+  -- wirings, count the lowest supported free and unavailable totals independently.
+  SELECT id, sum(available)::int AS available, sum(unavailable)::int AS unavailable,
+    min(observed_at) FILTER (WHERE available + unavailable > 0) AS observed_at FROM (
+    SELECT id, possible_shared_site,
+      sum(ccs_free) + min(shared_free - ccs_free) AS available,
+      sum(ccs_unavailable) + min(shared_unavailable - ccs_unavailable) AS unavailable,
+      min(observed_at) AS observed_at
+    FROM selected_evses CROSS JOIN LATERAL (SELECT
+      (ccs_state IS NOT DISTINCT FROM 'available')::int AS ccs_free,
+      (state IS NOT DISTINCT FROM 'available')::int AS shared_free,
+      ((ccs_state IN ('occupied','reserved','out_of_service')) IS TRUE)::int AS ccs_unavailable,
+      ((state IN ('occupied','reserved','out_of_service')) IS TRUE)::int AS shared_unavailable
+    ) states WHERE possible_shared_site IS NOT NULL GROUP BY id, possible_shared_site
+  ) reviewed_cabinets GROUP BY id
 ), ${viaFreiTargetsSQL}, site_totals AS (
   SELECT id, sum(known_available)::int AS available, sum(known_unavailable)::int AS unavailable,
     min(observed_at) AS observed_at,
@@ -141,9 +160,9 @@ WITH requested AS (
   FROM viafrei_targets GROUP BY id
 ), candidate_totals AS (
 SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS "operatorNames", count(*)::int AS total,
-  count(*) FILTER (WHERE state = 'available')::int AS available,
-  count(*) FILTER (WHERE state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
-  min(observed_at) FILTER (WHERE state <> 'unknown') AS observed_at,
+  count(*) FILTER (WHERE possible_shared_site IS NULL AND state = 'available')::int AS available,
+  count(*) FILTER (WHERE possible_shared_site IS NULL AND state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
+  min(observed_at) FILTER (WHERE possible_shared_site IS NULL AND state <> 'unknown') AS observed_at,
   min(swiss_observed_at) FILTER (WHERE state <> 'unknown') AS "swissObservedAt",
   ARRAY(SELECT unnest(evse.refresh_providers) FROM selected_evses evse WHERE evse.id = selected.id
       AND (NOT $9 OR evse.has_observation OR ${viaFreiOperatorSQL("evse.operator_name")} IS NULL)
@@ -153,8 +172,8 @@ SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS 
 FROM selected_evses selected GROUP BY selected.id
 )
 SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swissObservedAt", candidate."refreshProviders",
-  candidate.available + coalesce(site.available,0) AS "knownAvailable",
-  candidate.unavailable + coalesce(site.unavailable,0) AS "knownUnavailable",
-  least(candidate.observed_at, site.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",
+  candidate.available + coalesce(site.available,0) + coalesce(cabinet.available,0) AS "knownAvailable",
+  candidate.unavailable + coalesce(site.unavailable,0) + coalesce(cabinet.unavailable,0) AS "knownUnavailable",
+  least(candidate.observed_at, site.observed_at, cabinet.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",
   coalesce(site.refresh_sites, '{}'::uuid[]) AS "refreshSiteIds", coalesce(site.refresh_pending,false) AS "siteRefreshPending"
-FROM candidate_totals candidate LEFT JOIN site_totals site USING (id)`;
+FROM candidate_totals candidate LEFT JOIN site_totals site USING (id) LEFT JOIN possible_shared_totals cabinet USING (id)`;

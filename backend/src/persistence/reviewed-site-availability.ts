@@ -73,12 +73,12 @@ site_definitions AS (
   SELECT s.* FROM matching_sites s JOIN complete_operators USING (candidate_id, operator)
 ), reviewed_memberships AS (
   SELECT m.id, m.charging_point_id, m.operator_name, m.provider_evse_key, m.live_provider_ids,
-    m.evse_key, NULL::text AS site_id, false AS shared_connectors
+    m.evse_key, NULL::text AS site_id, false AS shared_connectors, NULL::text AS possible_shared_site
   FROM register_memberships m
   WHERE NOT EXISTS (SELECT FROM complete_sites s WHERE s.candidate_id = m.id AND s.operator = m.operator_name)
   UNION ALL
   SELECT s.candidate_id, NULL::uuid, s.operator, reading, ARRAY[s.provider], 'reviewed:' || s.id || ':' || key, s.id,
-    key IS NOT DISTINCT FROM s.shared_primary AS shared_connectors
+    key IS NOT DISTINCT FROM s.shared_primary AS shared_connectors, NULL::text AS possible_shared_site
   FROM complete_sites s CROSS JOIN LATERAL unnest(s.keys) AS key
   CROSS JOIN LATERAL unnest(CASE WHEN key=s.shared_primary THEN ARRAY[key,s.shared_secondary] ELSE ARRAY[key] END) AS reading
 )`;

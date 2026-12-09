@@ -4,8 +4,11 @@ import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
 import { verifyAugsburgNamedSite } from "./augsburg-named-site.js";
 import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
+import { verifyAllegoOutletIdentity } from "./allego-identity.js";
 import { verifyPowerGroupAvailability } from "./power-group-availability.js";
+import { verifyGeographicSiteAvailability } from "./geographic-site-availability.js";
 import { verifyMultiConnectorAvailability } from "./multi-connector-availability.js";
+import { verifyCircleKCabinetAvailability } from "./circle-k-cabinet-availability.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
 import { verifyAvailabilityRetention } from "./availability-retention-regression.js";
@@ -110,12 +113,21 @@ void test(
     await context.test("ViaFrei site requests coalesce and cannot double-count or misapply power groups", async () => {
       await verifyViaFreiSiteAvailability(pool);
     });
+    await context.test("Allego outlet suffixes need a unique nearby catalogue site and the actual compact status ID", async () => {
+      await verifyAllegoOutletIdentity(pool);
+    });
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);
       await verifyConfirmedSiteCapacity(pool);
     });
+    await context.test("geographic site matching requires complete equipment and unique neighbourhoods in both catalogues", async () => {
+      await verifyGeographicSiteAvailability(pool);
+    });
     await context.test("multiple cables qualify and count once per physical EVSE at Friedberg", async () => {
       await verifyMultiConnectorAvailability(pool);
+    });
+    await context.test("matches complete Circle K cabinets and counts a shared alternate cable once", async () => {
+      await verifyCircleKCabinetAvailability(pool);
     });
     await context.test("German last-reported snapshots retain changes across deltas", async () => {
       await verifyGermanStateWriter(pool);

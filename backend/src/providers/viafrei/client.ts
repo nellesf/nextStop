@@ -1,4 +1,4 @@
-import { candidateLimit, coordinate, readObservation, searchRows, singleCandidate,
+import { candidateLimit, confirmsJetDirectory, coordinate, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { ViaFreiTransport } from "./transport.js";
 
@@ -30,7 +30,15 @@ export class ViaFreiClient {
       const deadline = AbortSignal.timeout(12_000);
       let result = await this.transport.search(site, candidateLimit, deadline);
       const rows = searchRows(result);
+      const saturated = rows.length >= candidateLimit;
+      // Operator filtering omits anonymous sites, which may be legitimate EDRI candidates.
+      if (saturated && site.operator !== "jet") throw new Error("ViaFrei neighbourhood is incomplete.");
       let row = singleCandidate(rows, site);
+      if (saturated) {
+        if (!row) throw new Error("ViaFrei neighbourhood is incomplete.");
+        const directory = await this.transport.search(site, candidateLimit, deadline, "JET");
+        if (!confirmsJetDirectory(searchRows(directory), site, row)) throw new Error("ViaFrei JET directory is inconclusive.");
+      }
       if (!row) return null;
       if (rows.length > 1) {
         // The MCP places attributions on the entire result. Isolate the same public

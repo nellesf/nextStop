@@ -47,12 +47,14 @@ class TransferTests(unittest.TestCase):
         self.assertIn("; 2; 0 0 SCHEMA", filtered)
 
     def test_schema_versions_preserve_the_exact_data_inventory(self):
-        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28, 29, 30)),
-                                ("backup", (24, 25, 25, 25, 26, 27, 27, 28, 29))):
+        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28, 29, 30, 32)),
+                                ("backup", (24, 25, 25, 25, 26, 27, 27, 28, 29, 31))):
             self.assertEqual(len(counts), len(transfer.SUPPORTED_MIGRATIONS))
             for migrations, count in zip(transfer.SUPPORTED_MIGRATIONS, counts):
                 with self.subTest(purpose=purpose, migrations=migrations):
                     self.assertEqual(len(transfer.expected_tables(purpose, migrations)), count)
+            self.assertEqual(transfer.expected_tables(purpose, 26) - transfer.expected_tables(purpose, 25),
+                             {"german_geographic_catalogues", "german_site_claims"})
             self.assertEqual(transfer.expected_tables(purpose, 25) - transfer.expected_tables(purpose, 24),
                              {"viafrei_site_cache"})
             self.assertEqual(transfer.expected_tables(purpose, 24) - transfer.expected_tables(purpose, 23),
@@ -70,7 +72,7 @@ class TransferTests(unittest.TestCase):
                               (listing("handoff", 17), "handoff")):
             with self.assertRaises(ValueError):
                 transfer.validate_listing(text, purpose, 19)
-        for migrations in (16, 26):
+        for migrations in (16, 27):
             with self.assertRaises(ValueError):
                 transfer.expected_tables("handoff", migrations)
 
@@ -85,7 +87,7 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout), {"prepared": "plan", "cloudOrDatabaseActions": 0})
             plan = json.loads((directory / "plan.json").read_text())
             self.assertEqual(plan["sourceMigrations"], 24)
-            args[args.index("--source-migrations") + 1] = "26"
+            args[args.index("--source-migrations") + 1] = "27"
             rejected = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(rejected.returncode, 2)
             self.assertEqual(json.loads((directory / "plan.json").read_text()), plan)

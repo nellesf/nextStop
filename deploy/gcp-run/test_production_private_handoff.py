@@ -14,7 +14,7 @@ ROOT = HERE.parents[1]
                      "Set NEXTSTOP_TEST_PG_BIN and NEXTSTOP_TEST_NODE for the two-cluster transfer proof")
 class ProductionPrivateHandoff(unittest.TestCase):
     def test_fenced_transfer_retry_and_purge(self):
-        for managed_count in (19, 20, 21, 22, 23, 24, 25):
+        for managed_count in (19, 20, 21, 22, 23, 24, 25, 26):
             with self.subTest(managed_count=managed_count):
                 self.verify_transfer(managed_count)
 

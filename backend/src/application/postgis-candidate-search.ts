@@ -461,7 +461,7 @@ WITH parameters AS (
          point.location_id,
          point.charging_point_id,
          point.provider_evse_key,
-         CASE WHEN cardinality($11::uuid[]) > 0 THEN ${pointLiveProvidersSQL}
+         CASE WHEN cardinality($11::uuid[]) > 0 THEN ${pointLiveProvidersSQL("$15","snap.id=ANY($11::uuid[])")}
            ELSE ARRAY[]::text[] END AS live_provider_ids,
          CASE
            WHEN point.canonical_evse_identity IS NULL

@@ -172,6 +172,7 @@ export async function refreshLiveProvider(
   const publication = { kind: feed.kind, projectionId: scope.projectionId,
     ...(feed.inventoryScope ? { inventoryScope: feed.inventoryScope } : {}),
     ...(feed.siteInventories !== undefined ? { siteInventories: feed.siteInventories } : {}),
+    ...(feed.geographicClaims !== undefined ? { geographicClaims: feed.geographicClaims } : {}),
     ...(feed.relayCursorAt ? { relayCursorAt: feed.relayCursorAt } : {}),
     ...(feed.withdrawnSiteInventoryIds ? { withdrawnSiteInventoryIds: feed.withdrawnSiteInventoryIds } : {}) };
   const active = await writer.confirmGermanSourceHash(providerId, feed.sha256, feed.observedAt, feed.fetchedAt,
@@ -198,7 +199,10 @@ async function publishLiveObservations(
   try {
     let recordCount = 0;
     const catalogKeys = germanPublication?.siteInventories === undefined ? undefined
-      : new Set(germanPublication.siteInventories.flatMap(site => site.points.map(point => point.evseKey)));
+      : new Set(germanPublication.siteInventories.flatMap(site => site.points.flatMap(point => {
+        const alternate = point.circleKCabinet?.alternate?.evseKey;
+        return alternate ? [point.evseKey, alternate] : [point.evseKey];
+      })));
     for (let offset = 0; offset < observations.length; offset += writeBatchSize) {
       recordCount += await writer.write(
         snapshotId,

@@ -1,8 +1,12 @@
-import type { GermanInventoryConnector, GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
+import type { GermanGeographicClaim, GermanInventoryConnector, GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
 import { digest, relayEVSEKey, record, sourceInstant } from "./observations.js";
 import { readJSON } from "./read-json.js";
 import { readRelayPages } from "./relay-pages.js";
 import { providers, relayBase, relaySourceMetadata } from "./sources.js";
+import { germanRetailBrands } from "./german-retail-brands.js";
+import { circleKCabinetPoints, circleKCCS, circleKCHAdeMO } from "./circle-k-cabinets.js";
+import { geographicClaim, reconcileGeography } from "./geographic-claims.js";
+import { ingolstadtSiteOwner } from "./ingolstadt-site-owner.js";
 
 // A full catalogue is read only alongside a full national reconciliation. Existing status-only
 // lookups still work if the optional static catalogue exceeds the worker's request or byte budget.
@@ -46,6 +50,7 @@ function readPlug(raw: unknown): GermanInventoryConnector | undefined {
  * when its conflicting counterpart has an unsupported connector or a malformed inventory. */
 export class GermanSiteCatalogue {
   private readonly inventories: GermanSiteInventory[] = [];
+  private readonly rawGeography: GermanGeographicClaim[] = [];
   private readonly ownerByIdentity = new Map<string, string>();
   private readonly ambiguous = new Set<string>();
 
@@ -61,6 +66,12 @@ export class GermanSiteCatalogue {
     }
   }
 
+  private claimAddress(operator: string, postalCode: string, address: string, locationId: string): void {
+    const signature = [operator, postalCode, address].map(part =>
+      part.toLowerCase().replaceAll("ß", "ss").replaceAll(/[^\p{L}\p{N}]+/gu, ""));
+    this.claim("address:" + JSON.stringify(signature), locationId);
+  }
+
   add(raw: unknown, fetchedAt: string): void {
     const site = record(raw);
     if (site.source !== providers[this.provider].relay || typeof site.publish !== "boolean" || typeof site.country !== "string") {
@@ -74,19 +85,22 @@ export class GermanSiteCatalogue {
     // At German Circle K sites the register names the owner, while Eco-Movement
     // names its charging-platform provider as operator. Never alias Spirii alone.
     const circleK = this.provider === "ionity_ecomovement" && relayOperator === "Spirii" && fields(site.owner).name === "Circle K";
-    const operatorName = circleK ? "Circle K" : relayOperator;
+    let operatorName = circleK ? "Circle K" : relayOperator;
+    const brandNamespace = this.provider === "ionity_ecomovement" ? germanRetailBrands.find(({ brand }) =>
+      nativeSiteId?.startsWith(brand + "-") && nativeSiteId.length > brand.length + 1) : undefined;
     const address = text(site.address, 300);
     const postalCode = text(site.postal_code, 5);
     const city = text(site.city, 200);
     const coordinates = fields(site.coordinates);
     const latitude = coordinates.latitude, longitude = coordinates.longitude;
+    this.rawGeography.push(geographicClaim(locationId, relayOperator, text(fields(site.owner).name, 200), latitude, longitude));
     if (nativeSiteId) this.claim("site:" + nativeSiteId, locationId);
     if (operatorName && postalCode && address) {
-      const signature = [operatorName, postalCode, address].map(part =>
-        part.toLowerCase().replaceAll("ß", "ss").replaceAll(/[^\p{L}\p{N}]+/gu, ""));
-      this.claim("address:" + JSON.stringify(signature), locationId);
+      this.claimAddress(operatorName, postalCode, address, locationId);
     }
     const inventory: { evseKey: string; powerKW: number; connectors: readonly GermanInventoryConnector[] }[] = [];
+    const cabinetsByKey = new Map<string,string>();
+    const claimedCabinets = new Set<string>();
     let complete = true;
     for (const rawStation of members(site.charging_pool)) {
       const evses = members(fields(rawStation).evses);
@@ -95,11 +109,19 @@ export class GermanSiteCatalogue {
         const point = fields(rawPoint);
         const evseKey = relayEVSEKey(this.provider, point.evse_id);
         if (evseKey) this.claim("evse:" + evseKey, locationId);
+        if (this.provider === "ionity_ecomovement" && relayOperator === "Spirii" && typeof point.original_uid === "string") {
+          const cabinet = /^([1-9]\d{0,18})\*[1-9]\d{0,18}$/u.exec(point.original_uid)?.[1];
+          if (cabinet) {
+            this.claim("spirii-cable:" + point.original_uid, locationId);
+            claimedCabinets.add(cabinet);
+            if (evseKey) cabinetsByKey.set(evseKey,cabinet);
+          }
+        }
         const plugs = members(point.connectors);
         const connectors = plugs.map(readPlug).filter(plug => plug !== undefined);
         // Multi-standard Circle K outlets can have one relay ID per cable.
         if (evseKey && (!circleK || (evseKey.startsWith("DECKEE") && connectors.length === 1 &&
-          connectors[0]?.sourceValue === "DC Fahrzeugkupplung Typ Combo 2 (CCS)")) &&
+          (connectors[0]?.sourceValue === circleKCCS || connectors[0]?.sourceValue === circleKCHAdeMO))) &&
           point.presence === "PRESENT" &&
           point.status !== "REMOVED" && point.status !== "PLANNED" && connectors.length > 0 &&
           connectors.length === plugs.length && new Set(connectors.map(c => c.sourceValue)).size === plugs.length) {
@@ -110,28 +132,53 @@ export class GermanSiteCatalogue {
         }
       }
     }
+    for (const cabinet of claimedCabinets) this.claim("spirii-cabinet:" + cabinet, locationId);
     if (!complete || inventory.length === 0 || inventory.length > 256 || !nativeSiteId || !operatorName || !address ||
       !postalCode || !/^\d{5}$/u.test(postalCode) || !city || typeof latitude !== "number" || !Number.isFinite(latitude) ||
       Math.abs(latitude) > 90 || typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180) return;
+    // Reserve the canonical legal name in this namespace for positively verified brand publications.
+    // Unverified brands retain their own published names and cannot activate this association.
+    if (brandNamespace?.legalOperator === operatorName) return;
+    const verifiedBrand = brandNamespace && brandNamespace.brand === relayOperator && brandNamespace.brand === fields(site.owner).name &&
+      inventory.every(point => point.evseKey.startsWith(brandNamespace.issuer)) ? brandNamespace : undefined;
+    const reviewedOwner = ingolstadtSiteOwner(this.provider, locationId, nativeSiteId, operatorName,
+      fields(site.operator).emobility_uid, fields(site.owner).name, address, postalCode, city, latitude, longitude, inventory);
+    if (verifiedBrand || reviewedOwner) {
+      operatorName = reviewedOwner ?? verifiedBrand!.legalOperator;
+      this.claimAddress(operatorName, postalCode, address, locationId);
+    }
     inventory.sort((a, b) => a.evseKey.localeCompare(b.evseKey));
     // Keep existing single-plug inventories and their fingerprints stable. Older readers
     // cannot mistake an expanded site's single-plug members for a complete site.
-    const points = inventory.some(p => p.connectors.length > 1) ? inventory :
-      inventory.map(p => ({ evseKey: p.evseKey, powerKW: p.powerKW, connector: p.connectors[0]!.sourceValue }));
+    let points: GermanSiteInventory["points"];
+    if (circleK && inventory.some(p => p.connectors[0]?.sourceValue === circleKCHAdeMO)) {
+      if (!/^Spirii-[1-9]\d{0,18}$/u.test(nativeSiteId)) return;
+      const outlets = circleKCabinetPoints(inventory, cabinetsByKey);
+      if (!outlets) return;
+      points = outlets;
+    } else {
+      points = inventory.some(p => p.connectors.length > 1) ? inventory :
+        inventory.map(p => ({ evseKey: p.evseKey, powerKW: p.powerKW, connector: p.connectors[0]!.sourceValue }));
+    }
     const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address, latitude, longitude, points };
     this.inventories.push({ ...identity, observedAt: this.staticTime, fetchedAt,
       sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId,
-      contentHash: digest(circleK ? { ...identity, relayOperator, owner: "Circle K" } : identity) });
+      contentHash: digest(circleK || verifiedBrand || reviewedOwner ? { ...identity, relayOperator, owner: fields(site.owner).name } : identity) });
   }
 
   result(): readonly GermanSiteInventory[] {
-    return this.inventories.filter(site => !this.ambiguous.has(site.locationId)).sort((a, b) => a.locationId.localeCompare(b.locationId));
+    return this.reconciliation().siteInventories;
+  }
+
+  reconciliation() {
+    const accepted = this.inventories.filter(site => !this.ambiguous.has(site.locationId)).sort((a, b) => a.locationId.localeCompare(b.locationId));
+    return reconcileGeography(accepted,this.rawGeography);
   }
 }
 
 export async function readGermanSiteInventories(provider: GermanLiveProviderId, staticTime: string, fetcher: typeof fetch,
-  now: () => Date, signal: AbortSignal, existing?: GermanSiteCatalogue): Promise<readonly GermanSiteInventory[]> {
-  if (now().getTime() - Date.parse(staticTime) > maximumStaticImportAgeMs) return [];
+  now: () => Date, signal: AbortSignal, existing?: GermanSiteCatalogue) {
+  if (now().getTime() - Date.parse(staticTime) > maximumStaticImportAgeMs) return undefined;
   try {
     const catalogue = existing ?? new GermanSiteCatalogue(provider, staticTime);
     if (!existing) {
@@ -149,10 +196,10 @@ export async function readGermanSiteInventories(provider: GermanLiveProviderId, 
     }
     const source = relaySourceMetadata(await readJSON(relayBase + "/v1/sources", fetcher, signal, 1024 * 1024), provider);
     if (source.static_status !== "ACTIVE" || source.static_error_count !== 0 ||
-      sourceInstant(source.static_data_updated_at, now().toISOString()) !== staticTime) return [];
-    return catalogue.result();
+      sourceInstant(source.static_data_updated_at, now().toISOString()) !== staticTime) return undefined;
+    return catalogue.reconciliation();
   } catch {
     // An incomplete or shifted list must withdraw all previous catalogue evidence for this provider.
-    return [];
+    return undefined;
   }
 }

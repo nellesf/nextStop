@@ -30,6 +30,7 @@ void test("mixed complete inventories from every licensed German operator source
     catalogue.add(sample, fetchedAt);
     const [site] = catalogue.result();
     assert.equal(site?.providerId, provider);
+    assert.equal(site?.geographicUnique, true);
     assert.equal(site?.sourceUrl, relayBase + "/ocpi/3.0/locations/309618");
     assert.equal(site?.observedAt, staticTime);
     assert.equal(site?.fetchedAt, fetchedAt);
@@ -114,6 +115,75 @@ void test("Circle K needs Eco-Movement owner, platform and homogeneous CCS EVSE 
   assert.equal(read(source), undefined);
 });
 
+void test("German retail brands require agreeing Eco-Movement parties, native namespace and every EVSE issuer", () => {
+  for (const [brand, issuer, legal] of [
+    ["Aral pulse","BPE","BP Europa SE"], ["Shell Recharge","TNM","Shell Deutschland GmbH"],
+    ["Vattenfall InCharge","VAT","Vattenfall Smarter Living GmbH"], ["CutPower","CPW","Chargeforce GmbH & CO. KG"],
+  ] as const) {
+    const source = { ...location("ionity_ecomovement",issuer), operator: {name:brand as string}, owner:{name:brand as string},
+      original_id: brand + "-unique-site" };
+    const read = (...sites: typeof source[]) => {
+      const catalogue = new GermanSiteCatalogue("ionity_ecomovement", staticTime);
+      sites.forEach(site => catalogue.add(site, fetchedAt));
+      return catalogue.result();
+    };
+    assert.equal(read(source)[0]?.operatorName,legal);
+    assert.equal(read({...source,owner:{name:"Other network"}})[0]?.operatorName,brand);
+    assert.equal(read({...source,original_id:"Other-123"})[0]?.operatorName,brand);
+    assert.equal(read({...source,operator:{name:legal}}).length,0);
+    const conflicting = structuredClone(source);
+    conflicting.charging_pool[0]!.evses[0]!.evse_id = "DE*XYZ*EXTRA";
+    assert.equal(read(conflicting)[0]?.operatorName,brand);
+    // Both the raw brand and the reviewed legal name must be unique at the published address.
+    for (const operator of [brand, legal]) {
+      const competitor = { ...conflicting, id:"309619", original_id:"Other-123", operator:{name:operator} };
+      competitor.charging_pool = [{evses:[{...competitor.charging_pool[0]!.evses[0]!,evse_id:"DE*XYZ*E2"}]}];
+      assert.deepEqual(read(source,competitor),[]);
+    }
+  }
+});
+
+void test("mixed Circle K cabinets preserve their individual CCS outlets and the bounded alternate cable group", () => {
+  const raw = location("ionity_ecomovement","CKE");
+  const template = raw.charging_pool[0]!.evses[0]!;
+  const cable = (evse_id: string, original_uid: string, standard: string, watts: number) => ({
+    ...template, evse_id, original_uid,
+    connectors: [{ ...template.connectors[0]!, standard, max_electric_power: watts }],
+  });
+  const evses = [cable("DE*CKE*E111","54357*1","IEC_62196_T2_COMBO",300000),
+    cable("DE*CKE*E112","54357*2","IEC_62196_T2_COMBO",300000),cable("DE*CKE*E211","54358*3","IEC_62196_T2_COMBO",300000),
+    cable("DE*CKE*E212","54358*4","CHADEMO",100000),cable("DE*CKE*E213","54358*5","IEC_62196_T2_COMBO",300000)];
+  const source = {...raw, operator:{name:"Spirii"}, owner:{name:"Circle K"}, original_id:"Spirii-1234", charging_pool:[{evses}]};
+  type Sample = typeof source;
+  const read = (...sites: Sample[]) => {
+    const catalogue = new GermanSiteCatalogue("ionity_ecomovement",staticTime);
+    sites.forEach(site => catalogue.add(site,fetchedAt));
+    return catalogue.result();
+  };
+  const [inventory] = read(source);
+  assert.deepEqual(inventory?.points, ["DECKEE111","DECKEE112","DECKEE211","DECKEE213"].map((evseKey,index) => ({
+    evseKey,powerKW:300,circleKCabinet:index < 2 ? {id:"54357",connector:ccs} :
+      {id:"54358",connector:ccs,alternate:{evseKey:"DECKEE212",powerKW:100}},
+  })));
+  const malformed: ((s: Sample) => void)[] = [
+    s => { s.original_id = "Another platform"; }, s => { s.charging_pool[0]!.evses[1]!.original_uid = ""; },
+    s => { s.charging_pool[0]!.evses[2]!.original_uid = "54357*3"; },
+    s => { s.charging_pool[0]!.evses[3]!.original_uid = "54359*4"; },
+    s => { s.charging_pool[0]!.evses[4]!.original_uid = "54358*4"; },
+    s => { s.charging_pool[0]!.evses[2]!.connectors[0]!.max_electric_power = 400000; },
+    s => { s.charging_pool[0]!.evses[3]!.connectors[0]!.max_electric_power = 100280; },
+    s => { s.charging_pool[0]!.evses[4]!.connectors[0]!.standard = "CHADEMO"; },
+  ];
+  for (const change of malformed) {
+    const changed = structuredClone(source); change(changed);
+    assert.deepEqual(read(changed),[]);
+  }
+  const competitor = structuredClone(source);
+  competitor.id="309619"; competitor.original_id="Spirii-9876"; competitor.address="Other address 3";
+  competitor.charging_pool=[{evses:[cable("DE*CKE*E3","54358*7","IEC_62196_T2_COMBO",300000)]}];
+  assert.deepEqual(read(source,competitor),[]);
+});
+
 void test("complete national read can certify a group; an incomplete or shifted catalogue keeps ordinary statuses and clears proofs", async () => {
   const sample = location("enbw");
   const metadata = { uid: sample.source, attribution_license: "cc-by/4.0", attribution_contributor: "EnBW AG",
@@ -135,6 +205,7 @@ void test("complete national read can certify a group; an incomplete or shifted 
     } });
     assert.equal(feed.observations.length, 4);
     assert.equal(feed.siteInventories?.length, mode === "complete" ? 1 : 0);
+    assert.deepEqual(feed.geographicClaims,mode === "complete" ? [] : undefined);
   }
 });
 
@@ -146,6 +217,85 @@ void test("one public station with absent connectors does not suppress other com
   catalogue.add(incomplete, fetchedAt);
   catalogue.add(valid, fetchedAt);
   assert.deepEqual(catalogue.result().map(site => site.locationId), ["309618"]);
+  assert.notEqual(catalogue.result()[0]?.geographicUnique,true);
+});
+
+void test("published raw neighbours disqualify only the area's possible operators, independent of address, power and order", () => {
+  const valid = {...location("enbw"),operator:{name:"DE*EBW"}};
+  const competitor = { ...valid, id:"393280", original_id:"other", operator:{name:"EBW GmbH"}, postal_code:"99999",
+    city:"Another town", address:"Another road 3", charging_pool:[], coordinates:{...valid.coordinates} };
+  const check = (raw: unknown, unique: boolean, missingCoordinate = false) => {
+    for (const pair of [[raw, valid],[valid,raw]]) {
+      const catalogue = new GermanSiteCatalogue("enbw",staticTime);
+      pair.forEach(s => catalogue.add(s,fetchedAt));
+      const {siteInventories,geographicClaims} = catalogue.reconciliation();
+      assert.equal(siteInventories.length,1);
+      assert.equal(siteInventories[0]?.geographicUnique === true,unique);
+      assert.equal(geographicClaims.length,1);
+      assert.equal(geographicClaims[0]?.locationId,competitor.id);
+      assert.equal(geographicClaims[0]?.longitude === null,missingCoordinate);
+    }
+  };
+  const longitudeOffset = (longitude: number) => ({...competitor.coordinates,longitude:valid.coordinates.longitude + longitude});
+  check({...competitor,coordinates:longitudeOffset(0.00265)},false); // 195 m, possibly across a spatial cell boundary.
+  check({...competitor,coordinates:longitudeOffset(0.00280)},true);  // 206 m.
+  check({...competitor,operator:{name:"Another operator"}},true);
+  check({...competitor,operator:{name:"EBW Energie"}},false);
+  check({...competitor,operator:null},false);
+  check({...competitor,coordinates:{}},false,true);
+  check({...competitor,coordinates:{latitude:0,longitude:0}},false,true);
+  check({...competitor,operator:{name:"Another operator"},coordinates:{}},true,true);
+  check({...competitor,operator:null,coordinates:null},false,true);
+  const unpublished = new GermanSiteCatalogue("enbw",staticTime);
+  unpublished.add({...competitor,publish:false},fetchedAt);
+  unpublished.add({...competitor,country:"AUT"},fetchedAt);
+  unpublished.add(valid,fetchedAt);
+  assert.equal(unpublished.result()[0]?.geographicUnique,true);
+  assert.deepEqual(unpublished.reconciliation().geographicClaims,[]);
+});
+
+void test("retain reviewed, raw and owning parties as exclusion evidence for other source catalogues", () => {
+  const valid = {...location("ionity_ecomovement","BPE"), original_id:"Aral pulse-ABC",operator:{name:"Aral pulse"},owner:{name:"Aral pulse"}};
+  const catalogue = new GermanSiteCatalogue("ionity_ecomovement",staticTime);
+  catalogue.add(valid,fetchedAt);
+  assert.deepEqual(catalogue.reconciliation().geographicClaims, [{ locationId:valid.id,operatorNames:["Aral pulse"],...valid.coordinates }]);
+  // An unrelated platform cannot certify the legal operator, but the owner name is enough to prevent a false unique match.
+  const rival = {...valid,id:"393280",original_id:"other",address:"Different road 42",operator:{name:"Roaming service"},
+    owner:{name:"BP Europa SE"},charging_pool:[]};
+  catalogue.add(rival,fetchedAt);
+  const proof = catalogue.reconciliation();
+  assert.notEqual(proof.siteInventories[0]?.geographicUnique,true);
+  assert.deepEqual(proof.geographicClaims[1]?.operatorNames,["Aral pulse","BP Europa SE","Roaming service"]);
+});
+
+void test("the complete SWI site identifies the registered owner of its four Am Auwaldsee outlets", () => {
+  const template = location("chargecloud", "333");
+  const keys = ["DE*333*E00151*001", "DE*333*E00152*001", "DE*333*E00153*001", "DE*333*E00154*001"];
+  const evse = template.charging_pool[1]!.evses[0]!;
+  const sample = { ...template, id: "352613", original_id: "d263de9f-e1f1-4240-9522-cdda5f7373ae",
+    operator: { name: "Stadtwerke Ingolstadt Beteiligungen GmbH", emobility_uid: "333" },
+    owner: { name: "Stadtwerke Ingolstadt Energie GmbH" },
+    postal_code: "85053", city: "Ingolstadt", address: "Am Auwaldsee 6", coordinates: { latitude: 48.75225, longitude: 11.4606 },
+    charging_pool: keys.map(evse_id => ({evses: [{...evse,evse_id}]})) };
+  const read = (source: typeof sample) => {
+    const catalogue = new GermanSiteCatalogue("chargecloud", staticTime);
+    catalogue.add(source,fetchedAt);
+    return catalogue.reconciliation();
+  };
+  assert.equal(read(sample).siteInventories[0]?.operatorName, sample.owner.name);
+  assert.deepEqual(read(sample).geographicClaims[0]?.operatorNames, [sample.operator.name]);
+  const mutations: ((source: typeof sample) => void)[] = [
+    source => {source.owner.name = "Other company";}, source => {source.operator.emobility_uid = "OTHER";},
+    source => {source.address = "Am Auwaldsee 8";}, source => {source.coordinates.longitude += 0.0001;},
+    source => {source.charging_pool.pop();}, source => {source.original_id = "another-site";},
+    source => {source.charging_pool[0]!.evses[0]!.evse_id = "DE*333*E00199*001";},
+    source => {source.charging_pool[0]!.evses[0]!.connectors[0]!.max_electric_power = 150_000;},
+  ];
+  for (const change of mutations) {
+    const source = structuredClone(sample);
+    change(source);
+    assert.equal(read(source).siteInventories[0]?.operatorName, sample.operator.name);
+  }
 });
 
 void test("chargecloud baseline counts distinct nested relay UIDs before status deduplication and publishes only a complete view", async () => {
@@ -181,6 +331,7 @@ void test("chargecloud baseline counts distinct nested relay UIDs before status 
     assert.equal(feed.kind, "snapshot");
     assert.equal(feed.observations.length, mode === "same-key" ? 3 : 4);
     assert.deepEqual(feed.siteInventories?.map(s => s.locationId), mode === "complete" ? ["309618"] : []);
+    assert.equal(Array.isArray(feed.geographicClaims),mode === "complete" || mode === "same-key");
     assert.equal(flatFallbacks, mode === "complete" || mode === "same-key" ? 0 : 1);
     if (flatFallbacks) assert.ok(feed.observations.every(r => r.state === "reserved"));
   }

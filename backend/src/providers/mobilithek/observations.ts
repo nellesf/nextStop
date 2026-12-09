@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalizeOICPEVSEIdentity } from "../../domain/evse-identity.js";
 import { providers } from "./sources.js";
-import type { GermanLiveProviderId, GermanSiteInventory, NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
+import type { GermanGeographicClaim, GermanLiveProviderId, GermanSiteInventory, NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import type { AvailabilityState } from "../../domain/normalized-charging.js";
 
 export interface GermanLiveFeed {
@@ -14,6 +14,8 @@ export interface GermanLiveFeed {
   readonly withdrawnSiteInventoryIds?: readonly string[];
   /** Present on replacement (including withdrawal); absent on a delta for the same static baseline. */
   readonly siteInventories?: readonly GermanSiteInventory[];
+  /** Present only after every published German location in a healthy, unchanged baseline was read. */
+  readonly geographicClaims?: readonly GermanGeographicClaim[];
   readonly relayCursorAt?: string;
   readonly inventoryScope?: "published_DEU_locations";
 }

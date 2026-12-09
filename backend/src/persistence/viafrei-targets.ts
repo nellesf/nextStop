@@ -8,8 +8,12 @@ export const viaFreiOperatorSQL = (name: string) => `CASE lower(trim(${name}))
 // The anchor is an immutable register installation, never a driver's coordinate.
 // A nearby installation of the same operator with a different address makes the
 // boundary ambiguous. Do not lose lower-power points by filtering them here.
-const registerSite = `SELECT count(*)::int AS total, min(p.maximum_power_kw) AS min_power,
-    array_agg(DISTINCT l.location_id ORDER BY l.location_id) AS location_ids
+const workerInventoryColumn = `, jsonb_agg(jsonb_build_object(
+    'installationId', l.source_reference->>'sourceRecordId', 'latitude', ST_Y(l.coordinate::geometry),
+    'longitude', ST_X(l.coordinate::geometry), 'powerKW', p.maximum_power_kw, 'connectors', p.connectors
+  )) AS register_points`;
+const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(p.maximum_power_kw) AS min_power,
+    array_agg(DISTINCT l.location_id ORDER BY l.location_id) AS location_ids${extraColumns}
   FROM nextstop.normalized_charging_locations l
   LEFT JOIN nextstop.normalized_charging_points p ON p.projection_id=l.projection_id AND p.location_id=l.location_id
   WHERE l.projection_id=a.projection_id AND l.active AND l.operator_name=a.operator_name
@@ -52,7 +56,7 @@ export const viaFreiTargetsSQL = `viafrei_operators AS MATERIALIZED (
     (cache.next_attempt_at IS NULL OR cache.next_attempt_at <= $7) AS needs_refresh
   FROM viafrei_anchors scope JOIN nextstop.normalized_charging_locations a
     ON a.projection_id=$1 AND a.location_id=scope.member_ids[1]
-  CROSS JOIN LATERAL (${registerSite}) inv
+  CROSS JOIN LATERAL (${registerSite()}) inv
   LEFT JOIN nextstop.viafrei_site_cache cache ON cache.projection_id=a.projection_id AND cache.anchor_id=a.location_id
   CROSS JOIN LATERAL (SELECT CASE WHEN (cache.observation->>'total')::integer=inv.total
     AND cache.observation->>'operator'=${viaFreiOperatorSQL("a.operator_name")}
@@ -65,8 +69,8 @@ export const viaFreiTargetsSQL = `viafrei_operators AS MATERIALIZED (
 export const viaFreiWorkerSiteSQL = `SELECT ${viaFreiOperatorSQL("a.operator_name")} AS operator,
     ST_Y(a.coordinate::geometry) AS latitude, ST_X(a.coordinate::geometry) AS longitude,
     a.address->>'postalCode' AS "postalCode",a.address->>'city' AS city,
-    concat_ws(' ',a.address->>'street',a.address->>'houseNumber') AS address,inv.total
+    concat_ws(' ',a.address->>'street',a.address->>'houseNumber') AS address,inv.total,inv.register_points AS "registerPoints"
   FROM nextstop.normalized_charging_locations a JOIN nextstop.projection_versions v ON v.id=a.projection_id
-  CROSS JOIN LATERAL (${registerSite}) inv
+  CROSS JOIN LATERAL (${registerSite(workerInventoryColumn)}) inv
   WHERE a.projection_id=$1 AND a.location_id=$2 AND v.status IN ('active','retired') AND v.search_pruned_at IS NULL
     AND ${anchorValid} AND ${viaFreiOperatorSQL("a.operator_name")} IS NOT NULL AND a.location_id=inv.location_ids[1]`;
