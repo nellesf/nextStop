@@ -3,7 +3,7 @@ import type { GermanLiveProviderId, GermanSingleConnectorPoint, GermanSiteInvent
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { maximumStaticImportAgeMs } from "../providers/mobilithek/site-inventories.js";
 import { relayBase } from "../providers/mobilithek/sources.js";
-import { normalizedSiteText as normalize, normalizedSiteOperator as business, sameSiteOperator as sameBusiness } from "./german-site-matching.js";
+import { normalizedSiteAddress as address, normalizedSiteText as normalize, normalizedSiteOperator as business, sameSiteOperator as sameBusiness } from "./german-site-matching.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
 
 const register = bundesnetzagenturDescriptor.id;
@@ -39,7 +39,7 @@ export async function readConfirmedSiteCapacities(client: PoolClient, projection
 }
 
 const stageCatalogSQL = `CREATE TEMP TABLE capacity_catalog ON COMMIT DROP AS
-  SELECT s.*, ${business('s."operatorName"')} AS business, ${normalize("s.address")} AS street,
+  SELECT s.*, ${business('s."operatorName"')} AS business, ${address("s.address")} AS street,
     ST_SetSRID(ST_MakePoint(s.longitude,s.latitude),4326)::geography AS coordinate,
     sha256(convert_to(s.points::text,'UTF8')) AS point_set_hash, ${normalize("s.city")} AS city_name
   FROM jsonb_to_recordset($2::jsonb) AS s("providerId" text,"locationId" text,"nativeSiteId" text,
@@ -110,7 +110,7 @@ WITH ${directOperatorsSQL}, claims AS MATERIALIZED (
     l.source_reference->>'sourceRecordId' AS record_id,
     l.address->>'postalCode'=s."postalCode" AND ${normalize("l.address->>'city'")}=${normalize("s.city")}
       AND l.address->>'houseNumber'<>'' AND l.address->>'houseNumber'<>'0'
-      AND ${normalize("concat(l.address->>'street',' ',l.address->>'houseNumber')")}=s.street
+      AND ${address("concat(l.address->>'street',' ',l.address->>'houseNumber')")}=s.street
       AND (s.reviewed_operator IS NULL OR
         (ST_X(l.coordinate::geometry)=s.longitude AND ST_Y(l.coordinate::geometry)=s.latitude)) AS addressed,
     l.source_reference->>'sourceRecordId'=ANY(s.legacy_records) AND l.address @> s.legacy_address

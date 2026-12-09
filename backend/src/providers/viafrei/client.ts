@@ -1,4 +1,4 @@
-import { candidateLimit, confirmsJetDirectory, coordinate, readObservation, searchRows, singleCandidate,
+import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, jetDirectoryTarget, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { ViaFreiTransport } from "./transport.js";
 
@@ -34,22 +34,25 @@ export class ViaFreiClient {
       // Operator filtering omits anonymous sites, which may be legitimate EDRI candidates.
       if (saturated && site.operator !== "jet") throw new Error("ViaFrei neighbourhood is incomplete.");
       let row = singleCandidate(rows, site);
+      if (rows.length === 1) return row ? readObservation(site, row, result, this.now().toISOString()) : null;
+      let target = row ? { ...coordinate(row), siteId: row.siteId } : null;
       if (saturated) {
-        if (!row) throw new Error("ViaFrei neighbourhood is incomplete.");
+        if (!row && rows.some(other => couldBelongToOperator(other, site))) throw new Error("ViaFrei neighbourhood is incomplete.");
         const directory = await this.transport.search(site, candidateLimit, deadline, "JET");
-        if (!confirmsJetDirectory(searchRows(directory), site, row)) throw new Error("ViaFrei JET directory is inconclusive.");
+        const verified = jetDirectoryTarget(searchRows(directory), site);
+        if (!verified || (row ? !identifiesTarget(row, verified) : !/^site-\d{1,32}$/u.test(verified.siteId))) {
+          throw new Error("ViaFrei JET directory is inconclusive.");
+        }
+        target = verified;
       }
-      if (!row) return null;
-      if (rows.length > 1) {
-        // The MCP places attributions on the entire result. Isolate the same public
-        // station to bind its status to its actual publisher and distribution terms.
-        const expectedId = row.siteId;
-        result = await this.transport.search(coordinate(row), 1, deadline);
-        const isolated = searchRows(result);
-        if (isolated.length !== 1) return null;
-        row = singleCandidate(isolated, site);
-        if (!row || row.siteId !== expectedId) return null;
-      }
+      if (!target) return null;
+      // The MCP places attributions on the entire result. Isolate the same public
+      // station to bind its status to its actual publisher and distribution terms.
+      result = await this.transport.search(target, 1, deadline);
+      const isolated = searchRows(result);
+      if (isolated.length !== 1) return null;
+      row = singleCandidate(isolated, site);
+      if (!row || row.siteId !== target.siteId || (saturated && !identifiesTarget(row, target))) return null;
       return readObservation(site, row, result, this.now().toISOString());
     } finally {
       this.active--;

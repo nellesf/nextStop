@@ -86,10 +86,15 @@ export class GermanSiteCatalogue {
     // names its charging-platform provider as operator. Never alias Spirii alone.
     const circleK = this.provider === "ionity_ecomovement" && relayOperator === "Spirii" && fields(site.owner).name === "Circle K";
     let operatorName = circleK ? "Circle K" : relayOperator;
-    const brandNamespace = this.provider === "ionity_ecomovement" ? germanRetailBrands.find(({ brand }) =>
-      nativeSiteId?.startsWith(brand + "-") && nativeSiteId.length > brand.length + 1) : undefined;
+    const brandRules = this.provider === "ionity_ecomovement" ? germanRetailBrands.filter(({ brand }) =>
+      nativeSiteId?.startsWith(brand + "-") && nativeSiteId.length > brand.length + 1) : [];
     const address = text(site.address, 300);
-    const postalCode = text(site.postal_code, 5);
+    const reportedPostalCode = site.postal_code;
+    // Recover one leading zero observed in the German Eco-Movement feed. A shortened code
+    // can corroborate an exact address or point identity, but cannot support geographic-only matching.
+    const shortGermanCode = this.provider === "ionity_ecomovement" && typeof reportedPostalCode === "string" &&
+      /^[1-9][0-9]{3}$/u.test(reportedPostalCode);
+    const postalCode = shortGermanCode ? "0" + reportedPostalCode : text(reportedPostalCode, 5);
     const city = text(site.city, 200);
     const coordinates = fields(site.coordinates);
     const latitude = coordinates.latitude, longitude = coordinates.longitude;
@@ -101,6 +106,8 @@ export class GermanSiteCatalogue {
     const inventory: { evseKey: string; powerKW: number; connectors: readonly GermanInventoryConnector[] }[] = [];
     const cabinetsByKey = new Map<string,string>();
     const claimedCabinets = new Set<string>();
+    let plenitudeCables = this.provider === "ionity_ecomovement" && relayOperator === "Plenitude On The Road" &&
+      fields(site.owner).name === relayOperator && /^Plenitude On The Road-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(nativeSiteId ?? "");
     let complete = true;
     for (const rawStation of members(site.charging_pool)) {
       const evses = members(fields(rawStation).evses);
@@ -116,6 +123,9 @@ export class GermanSiteCatalogue {
             claimedCabinets.add(cabinet);
             if (evseKey) cabinetsByKey.set(evseKey,cabinet);
           }
+        }
+        if (plenitudeCables && !(typeof point.evse_id === "string" && /^DE\*PLN\*EH[0-9]{6}\*[123]$/u.test(point.evse_id))) {
+          plenitudeCables = false;
         }
         const plugs = members(point.connectors);
         const connectors = plugs.map(readPlug).filter(plug => plug !== undefined);
@@ -138,9 +148,9 @@ export class GermanSiteCatalogue {
       Math.abs(latitude) > 90 || typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180) return;
     // Reserve the canonical legal name in this namespace for positively verified brand publications.
     // Unverified brands retain their own published names and cannot activate this association.
-    if (brandNamespace?.legalOperator === operatorName) return;
-    const verifiedBrand = brandNamespace && brandNamespace.brand === relayOperator && brandNamespace.brand === fields(site.owner).name &&
-      inventory.every(point => point.evseKey.startsWith(brandNamespace.issuer)) ? brandNamespace : undefined;
+    if (brandRules.some(rule => rule.legalOperator === operatorName)) return;
+    const verifiedBrand = brandRules.find(rule => rule.brand === relayOperator && rule.brand === fields(site.owner).name &&
+      inventory.every(point => point.evseKey.startsWith(rule.issuer)));
     const reviewedOwner = ingolstadtSiteOwner(this.provider, locationId, nativeSiteId, operatorName,
       fields(site.operator).emobility_uid, fields(site.owner).name, address, postalCode, city, latitude, longitude, inventory);
     if (verifiedBrand || reviewedOwner) {
@@ -148,20 +158,23 @@ export class GermanSiteCatalogue {
       this.claimAddress(operatorName, postalCode, address, locationId);
     }
     inventory.sort((a, b) => a.evseKey.localeCompare(b.evseKey));
-    // Keep existing single-plug inventories and their fingerprints stable. Older readers
-    // cannot mistake an expanded site's single-plug members for a complete site.
+    // A pure CCS site retains its ordinary connectors. Mixed cables need a cabinet proof before counting positions.
     let points: GermanSiteInventory["points"];
+    const cabinets = circleK && /^Spirii-[1-9]\d{0,18}$/u.test(nativeSiteId)
+      ? circleKCabinetPoints(inventory, cabinetsByKey) : undefined;
     if (circleK && inventory.some(p => p.connectors[0]?.sourceValue === circleKCHAdeMO)) {
-      if (!/^Spirii-[1-9]\d{0,18}$/u.test(nativeSiteId)) return;
-      const outlets = circleKCabinetPoints(inventory, cabinetsByKey);
-      if (!outlets) return;
-      points = outlets;
+      if (!cabinets) return;
+      points = cabinets;
+    } else if (cabinets) {
+      points = cabinets.map(({evseKey,powerKW,circleKCabinet:{id,connector}}) =>
+        ({evseKey,powerKW,connector,circleKCabinet:{id,connector}}));
     } else {
       points = inventory.some(p => p.connectors.length > 1) ? inventory :
-        inventory.map(p => ({ evseKey: p.evseKey, powerKW: p.powerKW, connector: p.connectors[0]!.sourceValue }));
+        inventory.map(p => ({ evseKey: p.evseKey, powerKW: p.powerKW, connector: p.connectors[0]!.sourceValue,
+          ...(plenitudeCables ? { plenitudeCable: true as const } : {}) }));
     }
     const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address, latitude, longitude, points };
-    this.inventories.push({ ...identity, observedAt: this.staticTime, fetchedAt,
+    this.inventories.push({ ...identity, ...(shortGermanCode ? { geographicUnique: false } : {}), observedAt: this.staticTime, fetchedAt,
       sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId,
       contentHash: digest(circleK || verifiedBrand || reviewedOwner ? { ...identity, relayOperator, owner: fields(site.owner).name } : identity) });
   }

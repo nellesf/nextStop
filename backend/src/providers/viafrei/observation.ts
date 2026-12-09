@@ -1,6 +1,6 @@
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { digest, list, record, sourceInstant } from "../mobilithek/observations.js";
-import { matchesReviewedJetRegister, reviewedJetSite, type RegisterSitePoint } from "./reviewed-jet-site.js";
+import { reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
 
 export interface ViaFreiSite extends GeographicCoordinate {
   readonly operator: "jet" | "edri";
@@ -90,40 +90,62 @@ function candidateStreetKey(row: SiteRow, site: ViaFreiSite): string | undefined
   return streetKey((street + " " + house).trim());
 }
 
-export function singleCandidate(rows: readonly SiteRow[], site: ViaFreiSite): SiteRow | null {
+export function singleCandidate(rows: readonly SiteRow[], site: ViaFreiSite): (SiteRow & { readonly siteId: string }) | null {
   const registerKey = streetKey(site.address);
-  if (!registerKey) return null;
-  const alternateKey = registerKey === streetKey(reviewedJetSite.registerAddress) && matchesReviewedJetRegister(site)
-    ? streetKey(reviewedJetSite.sourceAddress) : undefined;
+  const review = reviewedRegisterAddress(site);
+  const reviewedSpelling = review && (registerKey ? registerKey === streetKey(review.registerAddress) :
+    site.address.trim().replace(/\s+/gu, " ") === review.registerAddress);
+  const alternateKey = reviewedSpelling ? streetKey(review.sourceAddress) : undefined;
+  if (!registerKey && !alternateKey) return null;
   const matches = rows.map(row => ({ row, key: candidateStreetKey(row, site) }))
     .filter(({ key }) => key !== undefined && (key === registerKey || key === alternateKey));
   if (matches.length !== 1) return null;
   const { row, key } = matches[0]!;
-  if (key === alternateKey) {
-    if (row.siteId !== reviewedJetSite.sourceRecordId || geodesicDistanceMeters(coordinate(row), reviewedJetSite) > 1) return null;
+  if (key === alternateKey && review) {
+    if (!registerKey && rows.some(other => other !== row && couldBelongToOperator(other, site))) return null;
+    if (row.siteId !== review.sourceRecordId || geodesicDistanceMeters(coordinate(row), review) > 1) return null;
     const connectors = list(row.connectors);
     if (connectors.length !== 1) return null;
     const connector = record(connectors[0]);
-    if (connector.type !== "CCS2" || connector.count !== reviewedJetSite.total || connector.powerKw !== reviewedJetSite.powerKW) return null;
+    if (connector.type !== "CCS2" || connector.count !== review.total || connector.powerKw !== review.sourcePowerKW) return null;
   }
   const ids = list(row.siteIds);
   if (typeof row.siteId !== "string" || !/^[\w.:-]{1,128}$/u.test(row.siteId) || ids.length !== 1 || ids[0] !== row.siteId) return null;
-  return row;
+  return { ...row, siteId: row.siteId };
 }
 
-// ViaFrei's operator-filtered directory lists individual, source-prefixed IDs without status.
-// The unfiltered and isolated records must both identify the same Monta site separately.
-export function confirmsJetDirectory(rows: readonly SiteRow[], site: ViaFreiSite, candidate: SiteRow): boolean {
-  if (site.operator !== "jet" || rows.length >= candidateLimit) return false;
+// A crowded initial response must never hide an already visible potential competitor or malformed group.
+export function couldBelongToOperator(row: SiteRow, site: ViaFreiSite): boolean {
+  if (row.fromRegister === true) return false;
+  if (row.fromRegister !== false) throw new Error("ViaFrei did not identify the site's origin.");
+  return geodesicDistanceMeters(site, coordinate(row)) <= maxIdentityDistanceM &&
+    (row.operator === null || sources[site.operator].labels.includes(normalized(text(row.operator))));
+}
+
+export interface DirectoryTarget extends GeographicCoordinate {
+  readonly siteId: string;
+}
+
+export function identifiesTarget(row: SiteRow, target: DirectoryTarget): boolean {
+  return row.siteId === target.siteId && geodesicDistanceMeters(coordinate(row), target) <= 1;
+}
+
+// The filtered directory contains static source IDs. Only the neutral isolated result can supply availability.
+export function jetDirectoryTarget(rows: readonly SiteRow[], site: ViaFreiSite): DirectoryTarget | null {
+  if (site.operator !== "jet" || rows.length >= candidateLimit) return null;
   const nearby = rows.filter(row => {
     if (typeof row.siteId !== "string") throw new Error("Invalid ViaFrei directory ID.");
     if (row.siteId.startsWith("bnetza_lsr:")) return false;
     return geodesicDistanceMeters(site, coordinate(row)) <= maxIdentityDistanceM;
   });
   const only = nearby[0];
-  return nearby.length === 1 && !!only && sources.jet.labels.includes(normalized(text(only.operator))) &&
-    only.siteId === "afir_monta_stat:" + text(candidate.siteId) &&
-    geodesicDistanceMeters(coordinate(only), coordinate(candidate)) <= 1;
+  if (nearby.length !== 1 || !only || !sources.jet.labels.includes(normalized(text(only.operator)))) return null;
+  if (only.siteIds !== undefined) {
+    const ids = list(only.siteIds);
+    if (ids.length !== 1 || ids[0] !== only.siteId) return null;
+  }
+  const id = /^afir_monta_stat:([\w.:-]{1,128})$/u.exec(text(only.siteId))?.[1];
+  return id ? { ...coordinate(only), siteId: id } : null;
 }
 
 function hasExpectedSources(result: SiteRow, site: ViaFreiSite): result is SiteRow & { attribution: string } {

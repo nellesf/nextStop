@@ -6,6 +6,7 @@ import type { NormalizedLocationObservation } from "../../src/domain/normalized-
 import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
+import { insertRejectedRegisterRows } from "./register-quarantine-claims.js";
 
 export async function verifyGeographicSiteAvailability(pool: Pool): Promise<void> {
   const projectionId = randomUUID(), now = new Date("2026-12-09T14:00:00Z");
@@ -58,9 +59,9 @@ export async function verifyGeographicSiteAvailability(pool: Pool): Promise<void
       SELECT $1,$2,key,key,CASE WHEN n=1 THEN 'available' ELSE 'occupied' END,$4,'{}'
       FROM unnest($3::text[]) WITH ORDINALITY AS evse(key,n)`,[snapshots.get(provider),provider,keys,now]);
   }
-  async function expectCounts(available: number, unavailable: number, unknown: number, reason: string) {
+  async function expectCounts(available: number, unavailable: number, unknown: number, reason: string, selectedOperator = operator) {
     const result = await repository.read({ projectionId, candidateKind: "park", minimumPowerKW: 300,
-      expiresAt: +now+3_600_000, germanStatusPolicy: "lastReported" }, [{ id: parkId, operatorNames: [operator] }], now);
+      expiresAt: +now+3_600_000, germanStatusPolicy: "lastReported" }, [{ id: parkId, operatorNames: [selectedOperator] }], now);
     const counts = result.candidates[0]?.availability; assert.ok(counts,reason);
     assert.deepEqual([counts.knownAvailable,counts.knownUnavailable,counts.unknown],[available,unavailable,unknown],reason);
   }
@@ -81,6 +82,24 @@ export async function verifyGeographicSiteAvailability(pool: Pool): Promise<void
     await addInventory(eco);
     const ecoSite = sites.get(eco);
     await expectCounts(1,1,0,"different street names and one proven site at 49 m");
+    await insertRejectedRegisterRows(writer,projectionId,timestamp);
+    await expectCounts(0,0,2,"a quarantined authority site with incomplete equipment competes ten metres away");
+    const replaceQuarantine = async (operator: string, longitude: string, evse = "") => {
+      await pool.query(`UPDATE nextstop.provider_quarantine SET raw_payload=raw_payload ||
+        jsonb_build_object('Betreiber',$2::text,'Längengrad',$3::text,'EVSE-ID2',$4::text)
+        WHERE projection_id=$1 AND source_record_id='7900009'`,[projectionId,operator,longitude,evse]);
+    };
+    await replaceQuarantine(operator,"4");
+    await expectCounts(0,0,2,"an implausible coordinate cannot exclude the same authority operator");
+    await replaceQuarantine("","invalid");
+    await expectCounts(0,0,2,"an unlocatable unnamed authority claim remains ambiguous");
+    await replaceQuarantine("Wirelane GmbH","4");
+    await expectCounts(1,1,0,"an identified different operator with no coordinate cannot block unrelated sites");
+    await replaceQuarantine(operator,"12");
+    await expectCounts(1,1,0,"a distant authority site does not compete");
+    await replaceQuarantine("Wirelane GmbH","12","DE*FST*E123001");
+    await expectCounts(0,0,2,"a geographically distant explicit claim still contradicts outlet identity");
+    await pool.query("DELETE FROM nextstop.provider_quarantine WHERE projection_id=$1",[projectionId]);
     const farther = await coordinates(50.5), nearby = await coordinates(49);
     await pool.query("UPDATE nextstop.german_site_inventories SET latitude=$2 WHERE location_id=$1",[ecoSite,farther.latitude]);
     await expectCounts(0,0,2,"a site outside 50 m cannot replace the register address");
@@ -129,9 +148,32 @@ export async function verifyGeographicSiteAvailability(pool: Pool): Promise<void
     await expectCounts(1,1,0,"matching exact register identity remains consistent with the whole site");
     await addInventory(relay);
     await expectCounts(1,1,0,"two complete identical inventories describe two physical EVSEs exactly once");
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=ANY($1)",[[...sites.values()]]);
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET native_identity=NULL,identity_decision='unresolved',
+      canonical_evse_identity=NULL,provider_evse_key=NULL WHERE projection_id=$1`,[projectionId]);
+    for (const [source,registered,label,issuer] of [
+      ["ewe_go","EWE Go GmbH","DE*EWE","DEEWEE"], ["enbw","EnBW mobility+ AG und Co.KG","ENBW","DEEBWE"]
+    ] as const) {
+      snapshots.set(source,randomUUID()); sites.set(source,randomUUID());
+      await pool.query("UPDATE nextstop.normalized_charging_locations SET operator_name=$2 WHERE location_id=$1",[locationId,registered]);
+      await pool.query(`INSERT INTO nextstop.availability_snapshots
+        (id,provider_id,source_hash,observed_at,fetched_at,published_at,status,german_site_catalog_at)
+        VALUES($1,$2,$3,$4,$4,$4,'active',$4)`,[snapshots.get(source),source,hash,now]);
+      await pool.query("INSERT INTO nextstop.german_geographic_catalogues VALUES ($1,$2)",[source,now]);
+      await addInventory(source);
+      await pool.query("UPDATE nextstop.german_site_inventories SET operator_name=$2 WHERE location_id=$1",[sites.get(source),label]);
+      await expectCounts(0,0,2,"every point must have the verified issuer in its dedicated publication",registered);
+      const dedicated = ["100101","100102"].map(id=>({evseKey:issuer+id,powerKW:300,connector}));
+      await pool.query("UPDATE nextstop.german_site_inventories SET points=$2 WHERE location_id=$1",[sites.get(source),JSON.stringify(dedicated)]);
+      await pool.query(`UPDATE nextstop.availability_observations SET provider_evse_key=$3||right(provider_evse_key,1),
+        native_identity=$3||right(native_identity,1) WHERE provider_id=$1 AND snapshot_id=$2`,[source,snapshots.get(source),issuer+"10010"]);
+      await expectCounts(1,1,0,"the licensed dedicated publisher verifies the register party at both pins",registered);
+      await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=$1",[sites.get(source)]);
+    }
+
   } finally {
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=ANY($1)",[[...sites.values()]]);
-    await pool.query("DELETE FROM nextstop.german_geographic_catalogues WHERE provider_id=ANY($1)",[[eco,relay]]);
+    await pool.query("DELETE FROM nextstop.german_geographic_catalogues WHERE provider_id=ANY($1)",[[...snapshots.keys()]]);
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=ANY($1)",[[...snapshots.values()]]);
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1",[projectionId]);
   }

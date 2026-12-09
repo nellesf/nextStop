@@ -145,12 +145,13 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
     // The verified retail namespace permits exactly the registered German legal party.
     // BP must also identify its Aral brand on every member of the complete public site.
     const retailRegisterIds = records.slice(0,2).map(row => row.location.id);
-    for (const [brand,legal,issuer] of [["Aral pulse","BP Europa SE","BPE"],["Shell Recharge","Shell Deutschland GmbH","TNM"]] as const) {
+    for (const [brand,legal,issuer] of [["Aral pulse","BP Europa SE","BPE"],["Shell Recharge","Shell Deutschland GmbH","TNM"],
+      ["mblty charging","mblty GmbH","MBL"],["mblty charging","Tank & Rast Entwicklungsgesellschaft mbH","MBT"]] as const) {
       const retailKeys = [1,2,3,4].map(n => "DE" + issuer + "E" + n);
       await publish(eco,"ionity_ecomovement",legal,retailKeys,[150,150,300,300]);
       await pool.query("UPDATE nextstop.german_site_inventories SET native_site_id=$2 WHERE location_id=$1",[eco,brand+"-verified"]);
       await pool.query("UPDATE nextstop.normalized_charging_locations SET operator_name=$3,name=$4 WHERE projection_id=$1 AND location_id=ANY($2)",
-        [projectionId,retailRegisterIds,legal,issuer==="BPE"?"Aral Pulse":"10024248_Test site"]);
+        [projectionId,retailRegisterIds,legal,issuer==="BPE"?"Aral Pulse":issuer==="MBL"?legal:"10024248_Test site"]);
       assert.deepEqual(await scope(legal),[1,1,0]);
       if (issuer==="BPE") {
         await pool.query("UPDATE nextstop.normalized_charging_locations SET name='Other brand' WHERE projection_id=$1 AND location_id=$2",
@@ -160,9 +161,47 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
       await pool.query("UPDATE nextstop.normalized_charging_locations SET operator_name=$3 WHERE projection_id=$1 AND location_id=ANY($2)",
         [projectionId,retailRegisterIds,legal+" Partner"]);
       assert.deepEqual(await scope(legal+" Partner"),[0,0,2]);
+      if (brand === "mblty charging") {
+        const otherLegal = issuer === "MBL" ? "Tank & Rast Entwicklungsgesellschaft mbH" : "mblty GmbH";
+        await pool.query("UPDATE nextstop.normalized_charging_locations SET operator_name=$3,name=$3 WHERE projection_id=$1 AND location_id=ANY($2)",
+          [projectionId,retailRegisterIds,otherLegal]);
+        assert.deepEqual(await scope(otherLegal),[0,0,2]);
+        await pool.query("UPDATE nextstop.german_site_inventories SET operator_name=$1 WHERE location_id=$2",[brand,eco]);
+        assert.deepEqual(await scope(otherLegal),[0,0,2]);
+      }
       await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=$1",[eco]);
       await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[eco]);
     }
+    const tankRast = "Tank & Rast Entwicklungsgesellschaft mbH";
+    await pool.query("UPDATE nextstop.normalized_charging_locations SET operator_name=$3 WHERE projection_id=$1 AND location_id=ANY($2)",
+      [projectionId,retailRegisterIds,tankRast]);
+    const suffixes = ["AH5052DC0011","AH5052DC0012","AH5052DC0021","AH5052DC0022"];
+    const currentKeys = suffixes.map(suffix => "DEMBTE" + suffix);
+    const registerPoints = records.slice(0,2).flatMap(record => record.location.chargingPoints);
+    async function setRegisterIdentity(id: string, key: string, native = key) {
+      await pool.query(`UPDATE nextstop.normalized_charging_points SET identity_decision='exact',native_identity=$4,
+        provider_evse_key=$3,canonical_evse_identity=$3 WHERE projection_id=$1 AND charging_point_id=$2`,[projectionId,id,key,native]);
+    }
+    for (const [i,point] of registerPoints.entries()) {
+      const suffix = suffixes[i]!;
+      await setRegisterIdentity(point.id,"DEMBYE"+suffix,"DE*MBY*E"+suffix.slice(0,-1)+"*"+suffix.slice(-1));
+    }
+    await publish(eco,"ionity_ecomovement",tankRast,currentKeys,[150,150,300,300]);
+    await pool.query("UPDATE nextstop.german_site_inventories SET native_site_id=$2 WHERE location_id=$1",[eco,"mblty charging-test"]);
+    assert.deepEqual(await scope(tankRast),[1,1,0]);
+    await setRegisterIdentity(registerPoints[0]!.id,"DEMBYEAH5052DC9991");
+    assert.deepEqual(await scope(tankRast),[0,0,2]);
+    const formerKey="DEMBYE"+suffixes[0]!;
+    await setRegisterIdentity(registerPoints[0]!.id,formerKey);
+    await pool.query(`INSERT INTO nextstop.availability_observations
+      (snapshot_id,provider_id,provider_evse_key,native_identity,availability_state,observed_at,source_reference)
+      VALUES ($1,'ionity_ecomovement',$2,$2,'unknown',$3,'{}')`,[eco,formerKey,now]);
+    assert.deepEqual(await scope(tankRast),[0,0,2]);
+    await pool.query("DELETE FROM nextstop.availability_observations WHERE snapshot_id=$1 AND provider_evse_key=$2",[eco,formerKey]);
+    assert.deepEqual(await scope(tankRast),[1,1,0]);
+    await setRegisterIdentity(records[2]!.location.chargingPoints[0]!.id,formerKey);
+    assert.deepEqual(await scope(tankRast),[0,0,2]);
+
   } finally {
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=ANY($1)",[[primary,relay,eco]]);
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=ANY($1)",[[primary,relay,eco]]);

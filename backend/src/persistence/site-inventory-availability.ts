@@ -1,11 +1,13 @@
 import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
-import { germanRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
+import { germanRetailBrands, sharedRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
 
 import { normalizedSiteAddress, normalizedSiteText as normalized, normalizedSiteOperator as operator, sameSiteOperator as sameOperator } from "./german-site-matching.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
 import { geographicSiteAnchorsSQL, matchesGeographicRegisterSQL } from "./geographic-site-availability.js";
+import { formerMbltyIdSQL, formerMbltyInventorySQL } from "./mblty-inventory-availability.js";
 import { circleKCabinetProofSQL, circleKCabinetSerialSQL } from "./circle-k-cabinet-availability.js";
+import { plenitudeCablesSQL } from "./plenitude-cable-availability.js";
 
 const register = bundesnetzagenturDescriptor.id;
 const providers = germanLiveProviderIds.map(id => `'${id}'`).join(", ");
@@ -17,8 +19,10 @@ const availabilityOperatorMatch = (location: string, site: string) => {
     `WHEN ${site}.provider_id='ionity_ecomovement' AND ${site}.operator_name='${legalOperator}'
       AND ${site}.native_site_id LIKE '${brand}-_%' THEN ((${location}.operator_name='${legalOperator}'
       ${registerDisplayName ? `AND lower(trim(${location}.name))='${registerDisplayName.toLowerCase()}'` : ""})
-      OR ${sameOperator(raw, `'${brand.toLowerCase()}'`)})`);
-  return `(CASE ${brandCases.join(" ")} ELSE ${sameOperator(raw, operator(`${site}.operator_name`))} END)`;
+      ${sharedRetailBrands.includes(brand) ? "" : `OR ${sameOperator(raw, `'${brand.toLowerCase()}'`)}`})`);
+  const unverifiedSharedBrand = sharedRetailBrands.map(brand =>
+    `WHEN ${site}.provider_id='ionity_ecomovement' AND ${site}.operator_name='${brand}' THEN FALSE`);
+  return `(CASE ${brandCases.join(" ")} ${unverifiedSharedBrand.join(" ")} ELSE ${sameOperator(raw, operator(`${site}.operator_name`))} END)`;
 };
 const address = (location: string) => normalizedSiteAddress(`${location}.address->>'street' || ' ' || (${location}.address->>'houseNumber')`);
 const sameTown = (location: string, site: string) => `(${location}.address->>'postalCode' = ${site}.postal_code
@@ -57,8 +61,10 @@ pending_site_locations AS MATERIALIZED (
   JOIN requested r ON r.id=m.id AND m.operator_name=ANY(r."operatorNames")
   JOIN nextstop.normalized_charging_points p ON p.projection_id=$1 AND p.charging_point_id=m.charging_point_id
   JOIN nextstop.normalized_charging_locations l ON l.projection_id=p.projection_id AND l.location_id=p.location_id
-  WHERE $9 AND p.provider_id='${register}' AND p.identity_decision='unresolved'
-    AND (p.native_identity IS NULL OR (l.operator_name='Circle K Deutschland GmbH' AND ${circleKCabinetSerialSQL("p")}))
+  WHERE $9 AND p.provider_id='${register}' AND (
+      (p.identity_decision='unresolved' AND (p.native_identity IS NULL OR
+        (l.operator_name='Circle K Deutschland GmbH' AND ${circleKCabinetSerialSQL("p")}))) OR
+      (l.operator_name='Tank & Rast Entwicklungsgesellschaft mbH' AND ${formerMbltyIdSQL("p")}))
     AND l.active AND l.source_reference->>'providerId'='${register}'
     AND l.address->>'postalCode' ~ '^[0-9]{5}$'
 ), named_site_anchors AS MATERIALIZED (
@@ -133,10 +139,11 @@ pending_site_locations AS MATERIALIZED (
       WHERE l.projection_id=$1 AND l.active AND l.source_reference->>'providerId'='${register}'
         AND (${addressMatches("l","s")} OR ${matchesAnchoredName("l")} OR (scope.geographic AND ${matchesGeographicRegisterSQL}))
         AND (l.operator_name=scope.operator_name OR ${availabilityOperatorMatch("l","s")})
-    )
+    ), ${formerMbltyInventorySQL}
     SELECT array_agg(p.charging_point_id) AS point_ids
     FROM registry p
-    HAVING CASE WHEN s.points->0 ? 'circleKCabinet' THEN ${circleKCabinetProofSQL}
+    HAVING CASE WHEN s.points->0 ? 'circleKCabinet' AND
+      (NOT (s.points->0 ? 'connector') OR bool_or(${circleKCabinetSerialSQL("p")})) THEN ${circleKCabinetProofSQL}
       ELSE array_agg(jsonb_build_array(p.maximum_power_kw,p.standards) ORDER BY p.maximum_power_kw,p.standards)
       = (SELECT array_agg(jsonb_build_array(u."powerKW",u.standards) ORDER BY u."powerKW",u.standards)
          FROM upstream u HAVING count(*)=count(DISTINCT u."evseKey") AND bool_and(u.valid AND u.strongest IS NOT NULL))
@@ -151,7 +158,8 @@ pending_site_locations AS MATERIALIZED (
           OR (p.identity_decision='unresolved' AND p.native_identity IS NULL AND p.provider_evse_key IS NULL
             AND p.canonical_evse_identity IS NULL AND NOT EXISTS (
               SELECT FROM upstream u WHERE u."powerKW"=p.maximum_power_kw AND u.standards=p.standards
-                AND NOT (u.strongest && p.strongest))))) IS TRUE) END
+                AND NOT (u.strongest && p.strongest)))
+          OR (SELECT verified FROM former_mblty_ids))) IS TRUE) END
   ) registry
   WHERE NOT EXISTS (
     SELECT FROM locations member JOIN nextstop.normalized_charging_locations l
@@ -179,8 +187,10 @@ pending_site_locations AS MATERIALIZED (
             AND same_site.provider_id=owner.provider_id AND same_site.location_id=owner.location_id
             AND same_site.provider_id<>s.provider_id AND same_site.point_ids @> s.point_ids AND s.point_ids @> same_site.point_ids
             AND same_site.points @> s.points AND s.points @> same_site.points))))
-), memberships AS (
+), ${plenitudeCablesSQL}, memberships AS (
   SELECT m.*, false AS catalog_match FROM reviewed_memberships m WHERE NOT EXISTS (
+    SELECT FROM plenitude_matches p WHERE p.id=m.id AND p.charging_point_id=m.charging_point_id)
+    AND NOT EXISTS (
     SELECT FROM verified_inventories s WHERE s.id=m.id AND m.charging_point_id=ANY(s.point_ids))
   UNION ALL
   SELECT s.id,NULL::uuid,s.operator_name,reading.key,ARRAY[s.provider_id],
@@ -190,10 +200,17 @@ pending_site_locations AS MATERIALIZED (
   FROM verified_inventories s CROSS JOIN LATERAL jsonb_to_recordset(s.points) AS e("evseKey" text,"powerKW" integer,"circleKCabinet" jsonb)
   CROSS JOIN LATERAL (VALUES (e."evseKey"), (e."circleKCabinet"#>>'{alternate,evseKey}')) reading(key)
   WHERE e."powerKW" >= $3 AND reading.key IS NOT NULL
+  UNION ALL
+  SELECT p.id,p.charging_point_id,p.operator_name,cable.key,ARRAY['ionity_ecomovement'],p.evse_key,
+    NULL::text,jsonb_array_length(p.keys)>1,NULL::text,true
+  FROM plenitude_matches p CROSS JOIN LATERAL jsonb_array_elements_text(p.keys) cable(key)
 ), catalog_refresh AS (
   SELECT provider FROM unnest(ARRAY[${providers}]) AS source(provider)
-  WHERE EXISTS (SELECT FROM unresolved_locations l WHERE l.operator_name<>'Circle K Deutschland GmbH'
-    OR provider='ionity_ecomovement') AND NOT EXISTS (
+  WHERE ((provider='ionity_ecomovement' AND EXISTS (SELECT FROM plenitude_points)) OR
+    EXISTS (SELECT FROM unresolved_locations l WHERE provider='ionity_ecomovement' OR
+      (l.operator_name<>'Circle K Deutschland GmbH' AND (l.operator_name<>'Tank & Rast Entwicklungsgesellschaft mbH' OR
+        EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1 AND p.location_id=l.location_id
+          AND p.identity_decision='unresolved' AND p.native_identity IS NULL))))) AND NOT EXISTS (
     SELECT FROM nextstop.availability_snapshots current WHERE current.provider_id=source.provider
       AND current.status='active' AND current.german_site_catalog_at BETWEEN $7::timestamptz - interval '24 hours' AND $7
       AND (current.provider_id<>'ionity_ecomovement' OR EXISTS (

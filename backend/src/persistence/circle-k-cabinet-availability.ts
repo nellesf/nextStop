@@ -6,7 +6,13 @@ const chademo = "DC CHAdeMO";
 // Some register submissions repeat a clearly labelled cabinet serial on every
 // EVSE in that cabinet. It can corroborate an installation but cannot identify
 // an individual point. All other nonempty identities keep the ordinary rules.
-export const circleKCabinetSerialSQL = (point: string) => `(${point}.native_identity ~* '^Seriennummer HYC [0-9]+ [A-Z0-9]+$'
+const hyperchargerSerial = "[0-9]{2}BZ[0-9]{4}[A-Z]";
+const model = "HYC[ _]?(150|300|400)";
+const serialLabel = "(Seriennummer|Serial ?number):? +";
+const delimiter = "( +|_| *- *)";
+const labelledCabinet = "^(" + serialLabel + "(" + model + delimiter + ")?|" + model + delimiter + ")" + hyperchargerSerial + "$";
+
+export const circleKCabinetSerialSQL = (point: string) => `(${point}.native_identity ~* '${labelledCabinet}'
   AND ${point}.identity_decision='unresolved' AND ${point}.canonical_evse_identity IS NULL)`;
 
 // The source publishes cables, whereas one register location is one cabinet.
@@ -39,6 +45,7 @@ export const circleKCabinetProofSQL = `s.provider_id='ionity_ecomovement' AND s.
     ), register_cabinets AS (
       SELECT r.location_id, array_agg(r.maximum_power_kw ORDER BY r.maximum_power_kw) AS powers,
         max(r.alternate_power) AS alternate_power,
+        max(upper(substring(r.native_identity FROM '([[:alnum:]]+)$'))) AS serial,
         count(*) BETWEEN 1 AND 2 AND count(r.alternate_power)<=1 AND
         bool_and((r.valid AND '${ccs}'=ANY(r.strongest)
           AND cardinality(r.standards)=1+(r.alternate_power IS NOT NULL)::int) IS TRUE)
@@ -47,8 +54,8 @@ export const circleKCabinetProofSQL = `s.provider_id='ionity_ecomovement' AND s.
       FROM register_points r GROUP BY r.location_id
     )
     SELECT FROM (SELECT array_agg(jsonb_build_array(powers,alternate_power) ORDER BY powers,alternate_power) AS profiles
-      FROM source_cabinets HAVING bool_and(valid) AND count(alternate_power)>0) source
+      FROM source_cabinets HAVING bool_and(valid)) source
     JOIN (SELECT array_agg(jsonb_build_array(powers,alternate_power) ORDER BY powers,alternate_power) AS profiles
-      FROM register_cabinets HAVING bool_and(valid)) registered USING (profiles)
+      FROM register_cabinets HAVING bool_and(valid) AND count(serial)=count(DISTINCT serial)) registered USING (profiles)
   )`;
 

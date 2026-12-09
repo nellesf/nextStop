@@ -181,3 +181,59 @@ void test("an upstream rate limit backs off without another transfer and local p
   for (let i = 0; i < 12; i++) assert.equal(await budget.client.read(site), null);
   await assert.rejects(budget.client.read(site), /request limit/u);
 });
+
+void test("a complete JET directory may locate a site omitted from a crowded neutral result", async () => {
+  const crowded = Array.from({ length: 10 }, () => ({ fromRegister: true }));
+  const directory = { siteId: "afir_monta_stat:" + jet.siteId, operator: "JET Strom", lat: jet.lat, lon: jet.lon };
+  const success = mock([result(crowded), result([directory]), result([jet])]);
+  assert.equal((await success.client.read(site))?.knownAvailable, 7);
+  assert.deepEqual(success.requests[4]?.params.arguments, { lat: jet.lat, lon: jet.lon, limit: 1, radius_km: 1, language: "de" });
+  for (const candidate of [
+    { ...jet, siteIds: [jet.siteId, "another"] }, { ...jet, siteId: "site-111", siteIds: ["site-111"] },
+    { ...jet, operator: "Other" }, { ...jet, lon: jet.lon + 0.0002 },
+    { ...jet, address: { ...jet.address, street: "Kässbohrerstraße 2b" } },
+    { ...jet, status: { ...jet.status, total: 9 } },
+  ]) assert.equal(await mock([result(crowded), result([directory]), result([candidate])]).client.read(site), null);
+  await assert.rejects(mock([result(crowded), result([{ ...directory, siteIds: [directory.siteId, "another"] }])])
+    .client.read(site), /inconclusive/u);
+  await assert.rejects(mock([result(crowded), result([{ ...directory, siteId: "afir_monta_stat:unknown" }])])
+    .client.read(site), /inconclusive/u);
+  const wrongSource = mock([result(crowded), result([directory]), result([jet], edriAttribution)]);
+  assert.equal(await wrongSource.client.read(site), null);
+  for (const competing of [
+    { ...jet, siteIds: [jet.siteId, "another"] }, { ...jet, address: { ...jet.address, street: "Kässbohrerstraße 2b" } },
+    { ...jet, operator: null },
+  ]) {
+    const ambiguous = mock([result([...crowded.slice(1), competing])]);
+    await assert.rejects(ambiguous.client.read(site), /incomplete/u);
+    assert.equal(ambiguous.requests.length, 3);
+  }
+  await assert.rejects(mock([result(crowded), result([{ ...directory, lon: jet.lon + 0.01 }])]).client.read(site), /inconclusive/u);
+});
+
+void test("Fürstenwalde's repeated house number requires the exact EDRI site and all eight register points", async () => {
+  const installations = [["1049815", 300], ["1049816", 300], ["1049821", 150], ["1049823", 150]] as const;
+  const registerPoints = installations.flatMap(([installationId, powerKW]) =>
+    Array.from({ length: 2 }, () => ({ installationId, latitude: 52.37848, longitude: 14.06463, powerKW,
+      connectors: [{sourceValue: "DC Fahrzeugkupplung Typ Combo 2 (CCS)", maximumPowerKW: powerKW}] })));
+  const register: ViaFreiSite = { operator: "edri", city: "Fürstenwalde/Spree-Nord", postalCode: "15517",
+    address: "Rebstockstraße  2 2", latitude: 52.37848, longitude: 14.06463, total: 8, registerPoints };
+  const edri = { ...jet, siteId: "2251", siteIds: ["2251"], operator: null, lat: register.latitude, lon: register.longitude,
+    address: { street: "Rebstockstraße 2", number: null, city: register.city, postcode: register.postalCode },
+    connectors: [{ type: "CCS2", powerKw: 300, count: 8 }], status: { ...jet.status, free: 8, occupied: 0 } };
+  const success = mock([result([edri, { fromRegister: true }], edriAttribution), result([edri], edriAttribution)]);
+  assert.equal((await success.client.read(register))?.knownAvailable, 8);
+  const first = registerPoints[0]!;
+  for (const change of [
+    { total: 4 }, { address: "Rebstockstraße 3 3" }, { registerPoints: [] }, { city: "Other town" },
+    { registerPoints: [...registerPoints.slice(1), { ...first, installationId: "unrelated" }] },
+    { registerPoints: [...registerPoints.slice(1), { ...first, powerKW: 150 }] },
+    { registerPoints: [...registerPoints.slice(1), { ...first, longitude: register.longitude + 0.001 }] },
+  ]) assert.equal(await mock([result([edri], edriAttribution)]).client.read({ ...register, ...change }), null);
+  for (const rows of [[{ ...edri, siteId: "4357", siteIds: ["4357"] }], [{ ...edri, lon: edri.lon + 0.0002 }],
+    [{ ...edri, connectors: [{ type: "CCS2", powerKw: 150, count: 8 }] }],
+    [edri, { ...edri, siteId: "another", address: { ...edri.address, street: "Rebstockstraße 3" } }]]) {
+    assert.equal(await mock([result(rows, edriAttribution)]).client.read(register), null);
+  }
+  assert.equal(await mock([result([edri])]).client.read(register), null);
+});

@@ -24,6 +24,8 @@ export interface ConfirmedOperatorInventory {
 }
 
 export interface SourceReference {
+  /** Distinct, nationally unique operator cable IDs, in the order of the connectors on this register EVSE. */
+  readonly plenitudeCableKeys?: readonly string[];
   readonly confirmedOperatorInventory?: ConfirmedOperatorInventory;
   readonly providerId: string;
   readonly sourceRecordId: string;

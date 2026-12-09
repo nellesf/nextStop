@@ -92,6 +92,10 @@ export async function verifyConfirmedSiteCapacity(pool: Pool): Promise<void> {
     await addStation(direct,"200",direct.points[0]!.evseKey,"Teststraße","1","EnBW mobility+ AG und Co.KG");
     const [increment] = await read([direct]);
     assert.ok(increment);
+    // Both sides use this address for the identity and competing-site checks.
+    // A real suffix still distinguishes neighboring properties.
+    assert.deepEqual(await read([{...direct,address:"1 Teststr."}]),[increment]);
+    assert.deepEqual(await read([{...direct,address:"Teststr. 1a"}]),[]);
     assert.deepEqual(increment.register_charging_point_ids_to_suppress,[]);
     assert.deepEqual(increment.additional_points,[direct.points[1]]);
     // Expanded outlets support live occupancy only. They are never used to

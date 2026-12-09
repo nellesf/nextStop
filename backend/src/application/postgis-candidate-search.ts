@@ -31,6 +31,7 @@ import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/desc
 import { germanLiveAttributions } from "../providers/mobilithek/sources.js";
 import { viaFreiAttributions } from "../providers/viafrei/attributions.js";
 import { germanLiveProviderIds } from "../domain/live-provider.js";
+import { germanReadingKeySQL } from "../persistence/chargepoint-outlet-identity.js";
 import { pointLiveProvidersSQL } from "../persistence/point-live-providers.js";
 import { openStreetMapFoodPOIDescriptor } from "../providers/openstreetmap/descriptor.js";
 
@@ -460,7 +461,7 @@ WITH parameters AS (
          candidate.candidate_id,
          point.location_id,
          point.charging_point_id,
-         point.provider_evse_key,
+         ${germanReadingKeySQL} AS provider_evse_key,
          CASE WHEN cardinality($11::uuid[]) > 0 THEN ${pointLiveProvidersSQL("$15","snap.id=ANY($11::uuid[])")}
            ELSE ARRAY[]::text[] END AS live_provider_ids,
          CASE

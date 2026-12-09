@@ -125,3 +125,22 @@ async function collectFixture(filePath = fixturePath): Promise<Readonly<{
   }
   return { observations, quarantines };
 }
+
+void test("published register cable uniqueness spans all operators and quarantined raw rows", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "plenitude-register-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const original = await readFile(new URL("../fixtures/bundesnetzagentur/plenitude.csv", import.meta.url), "utf8");
+  // The actual H001304 duplicate in the fixture is retained even after the second site becomes unlocatable.
+  const source = original.replace("1158920;Plenitude On The Road  S.r.l.", "1158920;Foreign operator")
+    .replace(/(1158920;[^\n]*?);[0-9]{2},[0-9]+;/u, "$1;99;")
+    .replaceAll("DE*BEC*H001637-", "DE*PLN*H001637*")
+    .replace("DE*BEC*H001303-3", "DE*BEC*H001305-3");
+  const path = join(directory, "register.csv"); await writeFile(path,source);
+  const { observations, quarantines } = await collectFixture(path);
+  const keys = (id: string) => observations.find(r => r.location.sourceReference.sourceRecordId === id)
+    ?.location.chargingPoints.map(p => p.sourceReference.plenitudeCableKeys);
+  assert.deepEqual(keys("1137325"), [["DEPLNEH0016371"], ["DEPLNEH0016372", "DEPLNEH0016373"]]);
+  assert.deepEqual(keys("1137483"), [["DEPLNEH0013031"], undefined]);
+  assert.deepEqual(keys("1137484"), [undefined, undefined]);
+  assert.ok(quarantines.some(q => q.sourceRecordId === "1158920"));
+});

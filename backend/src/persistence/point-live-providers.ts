@@ -1,3 +1,4 @@
+import { chargePointOutletCandidateSQL, verifiedChargePointOutletSQL } from "./chargepoint-outlet-identity.js";
 import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { ichTankeStromDescriptor } from "../providers/ich-tanke-strom/descriptor.js";
@@ -64,4 +65,6 @@ export const pointLiveProvidersSQL = (asOf: string, snapshotScope: string) => `C
     AND replace(point.native_identity,'_','')=point.canonical_evse_identity AND point.canonical_evse_identity=point.provider_evse_key
     THEN CASE WHEN ${uniqueRegisterKey} AND ${verifiedAllegoPoint(asOf, snapshotScope)}
       THEN ARRAY['ionity_ecomovement','chargecloud'] ELSE ARRAY[]::text[] END
+  WHEN ${chargePointOutletCandidateSQL} THEN CASE WHEN ${verifiedChargePointOutletSQL(asOf, snapshotScope)}
+    THEN ARRAY['ionity_ecomovement','chargecloud'] ELSE ARRAY[]::text[] END
   ELSE ARRAY[]::text[] END`;

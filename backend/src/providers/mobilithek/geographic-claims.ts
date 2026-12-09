@@ -105,7 +105,7 @@ export function reconcileGeography(inventories: readonly GermanSiteInventory[], 
     return true;
   }
   return {
-    siteInventories: inventories.map(site => isUnique(site) ? { ...site, geographicUnique: true } : site),
+    siteInventories: inventories.map(site => site.geographicUnique !== false && isUnique(site) ? { ...site, geographicUnique: true } : site),
     geographicClaims: extraClaims.sort((a, b) => a.locationId.localeCompare(b.locationId)),
   };
 }

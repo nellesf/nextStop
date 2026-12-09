@@ -25,6 +25,7 @@ import {
   type BundesnetzagenturHeader,
 } from "./csv-record.js";
 import { bundesnetzagenturDescriptor } from "./descriptor.js";
+import { PlenitudeRegisterClaims } from "./plenitude-cables.js";
 
 const headerMarker = Buffer.from("Ladeeinrichtungs-ID;", "utf8");
 const windows1252StreetHeader = Buffer.from(";Straße;", "latin1");
@@ -75,16 +76,28 @@ export async function* readBundesnetzagenturCSV(
   // The parser's async iterator receives failures from every pipeline stage.
   pipeline(createReadStream(options.filePath), headerSeeker, records, () => {});
 
+  const claims = new PlenitudeRegisterClaims();
+  const pending: { observation: NormalizedLocationObservation; raw: BundesnetzagenturCSVRecord }[] = [];
   for await (const parsed of records) {
     const typed = parsed as Readonly<{
       info: Readonly<{ lines: number }>;
       record: BundesnetzagenturCSVRecord;
     }>;
-    yield mapRecord(
+    const result = mapRecord(
       typed.record,
       typed.info.lines + headerSeeker.skippedLineCount,
       options,
     );
+    claims.observe(typed.record);
+    if (result.kind === "observation" && claims.isReportedOperator(result.observation.location.operatorName)) {
+      pending.push({ observation: result.observation, raw: typed.record });
+    } else {
+      yield result;
+    }
+  }
+  // An ID from another operator, an inactive entry or a quarantined row can invalidate a cable.
+  for (const { observation, raw } of pending) {
+    yield { kind: "observation", observation: { ...observation, location: claims.identify(observation.location, raw) } };
   }
 }
 

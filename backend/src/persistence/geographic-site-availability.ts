@@ -1,6 +1,7 @@
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { normalizedSiteAddress, normalizedSiteOperator as operator, normalizedSiteText, sameSiteOperator } from "./german-site-matching.js";
+import { quarantinedRegisterKeySQL, quarantinedRegisterLocationsSQL } from "./register-quarantine-claims.js";
 
 const point = (site: string) => `ST_SetSRID(ST_MakePoint(${site}.longitude,${site}.latitude),4326)::geography`;
 const close = (left: string, right: string, meters: number) => `ST_DWithin(${left},${right},${meters})`;
@@ -16,14 +17,24 @@ const equivalentPublisher = (alias: string) => `(${alias}.provider_id<>s.provide
   ${alias}.points @> s.points AND s.points @> ${alias}.points AND ${alias}.geographic_unique)`;
 const legalName = (column: string) => `regexp_replace(${operator(column)}, ' (deutschland|germany)$', '')`;
 
+// The two publishers use short legal codes in every German OCPI location. Bind
+// those labels to the dedicated feed and every EVSE issuer before using them
+// as evidence for an otherwise differently addressed register installation.
+const dedicatedParty = `EXISTS (SELECT FROM (VALUES
+  ('ewe_go','DE*EWE','DEEWEE','EWE Go GmbH'),
+  ('enbw','ENBW','DEEBWE','EnBW mobility+ AG und Co.KG')
+) party(provider,label,issuer,registered) WHERE s.provider_id=party.provider AND
+    s.operator_name=party.label AND a.operator_name=party.registered AND NOT EXISTS
+    (SELECT FROM jsonb_array_elements(s.points) outlet WHERE left(outlet->>'evseKey',6) IS DISTINCT FROM party.issuer))`;
+
 // Bind the proof to both map pins. A neighbouring operator site can have a different
 // address, municipality or postal code. Rejected raw locations also count as competitors.
-export const geographicSiteAnchorsSQL = `geographic_anchors AS MATERIALIZED (
+export const geographicSiteAnchorsSQL = `${quarantinedRegisterLocationsSQL}, geographic_anchors AS MATERIALIZED (
   SELECT a.id,a.location_id AS anchor,a.address AS register_address,s.provider_id,s.location_id
   FROM pending_site_locations a JOIN nextstop.german_site_inventories s
     ON s.geographic_unique AND s.postal_code=a.address->>'postalCode'
     AND ${close("a.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
-    AND ${legalName("a.operator_name")}=${legalName("s.operator_name")}
+    AND (${legalName("a.operator_name")}=${legalName("s.operator_name")} OR ${dedicatedParty})
     AND ${operator("s.operator_name")} NOT IN ('','unknown','unbekannt')
   WHERE (${normalizedSiteText("a.address->>'city'")}=${normalizedSiteText("s.city")}
     AND a.address->>'houseNumber' NOT IN ('','0') AND
@@ -45,6 +56,14 @@ export const geographicSiteAnchorsSQL = `geographic_anchors AS MATERIALIZED (
         OR NOT ${close("other.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
         OR NOT EXISTS (SELECT FROM locations member WHERE member.id=a.id AND member.location_id=other.location_id))
   ) AND NOT EXISTS (
+    SELECT FROM quarantined_register_locations claim
+    WHERE (claim.coordinate IS NULL OR ${nearEither("claim.coordinate")})
+      AND (coalesce(${operator("claim.operator_name")},'') IN ('','unknown','unbekannt')
+        OR ${sameSiteOperator(operator("a.operator_name"),operator("claim.operator_name"))}
+        OR ${sameSiteOperator(operator("s.operator_name"),operator("claim.operator_name"))})
+  ) AND NOT ${quarantinedRegisterKeySQL("$1", key => `(s.points @> jsonb_build_array(jsonb_build_object('evseKey',${key}))
+    OR s.points @> jsonb_build_array(jsonb_build_object('circleKCabinet',jsonb_build_object('alternate',jsonb_build_object('evseKey',${key})))))`)}
+  AND NOT EXISTS (
     SELECT FROM nextstop.german_site_inventories other WHERE (other.provider_id,other.location_id)<>(s.provider_id,s.location_id)
       AND ${nearEither(point("other"))} AND ${sameSiteOperator(operator("s.operator_name"),operator("other.operator_name"))}
       AND ${equivalentPublisher("other")} IS NOT TRUE

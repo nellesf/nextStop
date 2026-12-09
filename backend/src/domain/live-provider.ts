@@ -20,11 +20,14 @@ export interface GermanInventoryConnector {
 }
 
 export interface GermanSingleConnectorPoint {
+  /** A cable row from the named German Plenitude owner and operator in its own relay namespace. */
+  readonly plenitudeCable?: true;
   readonly evseKey: string;
   readonly powerKW: number;
   readonly connector: string;
   readonly connectors?: never;
-  readonly circleKCabinet?: never;
+  /** A verified single-standard Spirii cabinet can retain the ordinary CCS connector for existing readers. */
+  readonly circleKCabinet?: { readonly id: string; readonly connector: string; readonly alternate?: never };
 }
 
 interface GermanPointConnectorInventory {

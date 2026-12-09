@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import type { LiveProviderId } from "../domain/live-provider.js";
+import { germanReadingKeySQL } from "./chargepoint-outlet-identity.js";
 import { pointLiveProvidersSQL } from "./point-live-providers.js";
 import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-site-availability.js";
 import { siteInventoryMembershipsSQL } from "./site-inventory-availability.js";
@@ -72,7 +73,7 @@ WITH requested AS (
   JOIN nextstop.charging_park_location_memberships membership
     ON membership.projection_id = campus.projection_id AND membership.park_id = campus.park_id
 ), register_memberships AS (
-  SELECT locations.id, point.charging_point_id, location.operator_name, point.provider_evse_key,
+  SELECT locations.id, point.charging_point_id, location.operator_name, ${germanReadingKeySQL} AS provider_evse_key,
     ${pointLiveProvidersSQL("$7","snap.status='active'")} AS live_provider_ids,
     CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
       WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id

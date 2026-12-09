@@ -4,8 +4,10 @@ import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
 import { verifyAugsburgNamedSite } from "./augsburg-named-site.js";
 import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
+import { verifyChargePointOutletIdentity } from "./chargepoint-identity.js";
 import { verifyAllegoOutletIdentity } from "./allego-identity.js";
 import { verifyPowerGroupAvailability } from "./power-group-availability.js";
+import { verifyPlenitudeCables } from "./plenitude-cable-availability.js";
 import { verifyGeographicSiteAvailability } from "./geographic-site-availability.js";
 import { verifyMultiConnectorAvailability } from "./multi-connector-availability.js";
 import { verifyCircleKCabinetAvailability } from "./circle-k-cabinet-availability.js";
@@ -113,12 +115,18 @@ void test(
     await context.test("ViaFrei site requests coalesce and cannot double-count or misapply power groups", async () => {
       await verifyViaFreiSiteAvailability(pool);
     });
+    await context.test("a ChargePoint outlet with an omitted type token requires exact cabinet and outlet evidence", async () => {
+      await verifyChargePointOutletIdentity(pool);
+    });
     await context.test("Allego outlet suffixes need a unique nearby catalogue site and the actual compact status ID", async () => {
       await verifyAllegoOutletIdentity(pool);
     });
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);
       await verifyConfirmedSiteCapacity(pool);
+    });
+    await context.test("Plenitude requires globally unique cable IDs and the verified physical connector pairing", async () => {
+      await verifyPlenitudeCables(pool);
     });
     await context.test("geographic site matching requires complete equipment and unique neighbourhoods in both catalogues", async () => {
       await verifyGeographicSiteAvailability(pool);

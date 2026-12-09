@@ -166,6 +166,14 @@ After upgrading from schema 25, publish a full catalogue from each relevant
 feed before testing the geographic match. The existing address and individual
 EVSE matches can serve requests while the new evidence is populated.
 
+After enabling Plenitude cable matching, publish a full Eco-Movement
+catalogue and rebuild the static register projection. Check the point's
+`source_reference.plenitudeCableKeys` in the same order as its register
+connectors and verify each against the current source location. For example,
+the November 2026 register reports H001304 in both Ingolstadt and Freisen.
+Repetition of any cable key leaves that physical point unresolved. Status
+deltas reuse the published catalogue and require no extra provider requests.
+
 ### Targeted site reads for JET and E.ON Drive Infrastructure
 
 The authenticated availability request can enqueue `viafrei` with the signed

@@ -35,6 +35,14 @@ published operator, site namespace and every EVSE issuer must corroborate the
 registered operator. For Allego's nonstandard register IDs such as
 `DEALLEGO002996_1`, confirm the compact spelling against a unique Allego
 location, power and source-native status identifier before using the reading.
+For ChargePoint register identifiers that omit the E token between the CPI
+issuer and a seven-digit cabinet number, require a unique register claim, the
+same cabinet in ChargePoint's native site ID, the matching outlet, address,
+coordinates, connector and power, and a reading from the identified site.
+The register retains its original spelling.
+For a published German Eco-Movement site with a four-digit postcode missing
+the initial zero, use the five-digit spelling in an address or exact-ID
+comparison. This repaired spelling cannot establish a geographic-only match.
 Incomplete, competing or contradictory evidence leaves the affected points
 unknown. Apply the same rule to every operator for which the source supplies
 sufficient evidence. For example, two 150 kW and two 300 kW points in Ingolstadt
@@ -75,6 +83,21 @@ Search checks that evidence locally, using the existing signed availability
 context. Swiss per-EVSE matching and the park-wide minimum retain their existing
 semantics.
 
+### Plenitude connector identities in Germany
+
+The German register identifies individual cables with the old Be Charge or
+Plenitude issuer and groups them into numbered physical EVSE slots. The
+German Eco-Movement publication adds the EVSE marker and uses the Plenitude
+issuer. Plenitude confirms the integration of the two brands. Require the
+same six-digit cabinet number, cable suffix, connector standard and exact
+integer power for every cable on the register EVSE. Confirm the named owner
+and operator, complete source location, postal code and distance within 200 m.
+Every cable identity must occur once across the register and belong to just
+one source location. Inactive and quarantined register records can reveal
+competing identities. A charging or reserved cable occupies its physical
+EVSE. All its cables must report available for a confirmed free reading.
+Unresolved points retain their register capacity. [Plenitude announcement](https://corporate.eniplenitude.com/en/media/press-release/electric-mobility/01-10-2024-Plenitude-launches-On-the-Road-the-new-identity-of-its-e-mobility-solutions).
+
 ### Circle K, E.ON and JET in Germany
 
 On 2026-12-09 the owner requested coverage for these three brands. Circle K
@@ -85,7 +108,9 @@ matching equipment. If Spirii publishes a separate identifier for each cable,
 group them by the source's cabinet ID and compare the complete profile of each
 cabinet with the register installation. A cabinet can have up to two CCS
 outlets sharing one additional CHAdeMO cable. Count each physical position
-once. If the alternate cable could belong to either outlet, report only the
+once. A labelled Hypercharger cabinet serial can be repeated on the two
+outlets of that cabinet. It must occur on only one cabinet in the group.
+If the alternate cable could belong to either outlet, report only the
 free and unavailable counts supported by both assignments. At the reviewed Alsfeld site, one physical
 EVSE has separate CCS and CHAdeMO reports. Count it once. Either cable can
 block the EVSE and both must report available to count it as free. E.ON Drive
@@ -103,10 +128,24 @@ minimum. A partial selection or ambiguous site remains unknown. Preserve the
 site report as an aggregate with its own provenance. Use its free, unavailable
 and unknown counts only for that operator.
 
+The dedicated EWE and EnBW publications identify their operators as
+`DE*EWE` and `ENBW`. Geographic matching accepts these labels for the
+registered legal operators only with the corresponding source and EVSE issuer
+on every outlet. For mblty's Tank & Rast locations the legacy register issuer
+`MBY` can match the current `MBT` issuer only with an unchanged, unique
+station and outlet suffix, verified operator publication and complete matching
+site equipment. [Operator identification](https://mblty.de/datenschutzerklaerung-tank-rast-entwicklungsgesellschaft-mbh).
+
 At JET Ingolstadt the register and the operator identify Am Hochfeldweg 2a.
 Monta reports the four 300 kW CCS points at 2b. Accept that spelling for
 `site-894279` only when both pinned register installations, their equipment,
 all coordinates and the entire reported site still agree. [JET station](https://www.jet.de/tankstellen/ingolstadt/am-hochfeldweg-2a).
+
+At EDRI Fürstenwalde the register repeats house number 2 in the street field.
+Use Rebstockstraße 2 for Ampeco site 2251 only with the four reviewed register
+installations and their complete equipment. Its eight-point aggregate covers
+a 150 kW selection. A selection of the four 300 kW points still needs
+individual readings or a qualified group.
 
 ### Operator-confirmed site capacity in Germany
 

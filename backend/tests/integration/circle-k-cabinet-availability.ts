@@ -66,6 +66,51 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
       relayCursorAt:timestamp,inventoryScope:"published_DEU_locations",siteInventories:catalog.result(),
     }) });
     assert.deepEqual(await counts(),[4,0,0,4]);
+    // BNetzA can repeat a cabinet serial in both EVSE fields. The serial is
+    // corroborating cabinet evidence only, and the complete hardware still has to match.
+    async function setSerial(cabinet: number, value: string | null, point?: number) {
+      const location = locations[cabinet]!;
+      await pool.query(`UPDATE nextstop.normalized_charging_points
+        SET native_identity=$3,provider_evse_key=$4 WHERE projection_id=$1 AND location_id=$2
+          AND ($5::uuid IS NULL OR charging_point_id=$5)`,
+        [projectionId,location.id,value,value?.replace(/[^A-Z0-9]/gi,"").toUpperCase() ?? null,
+          point === undefined ? null : location.chargingPoints[point]!.id]);
+    }
+    await setSerial(0,"HYC_300_23BZ5178B");
+    for (const serial of ["Seriennummer: 23BZ4885B","Seriennummer 23BZ2964B",
+      "Serial number HYC300 - 23BZ3798B","Serialnumber HYC400-24BZ1247D","HYC_400_24BZ1124D"]) {
+      await setSerial(1,serial);
+      assert.deepEqual(await counts(),[4,0,0,4],serial);
+    }
+    for (const serial of ["Seriennummer: unbekannt","23BZ4885B","HYC_400_23BZ4885B_1",
+      "DE*CKE*E111111","HYC_400_23BZ5178B"]) {
+      await setSerial(1,serial);
+      assert.deepEqual(await counts(),[0,0,4,4],serial);
+    }
+    await setSerial(1,"HYC_400_24BZ1124D");
+    await setSerial(1,"HYC_400_24BZ1125D",0);
+    assert.deepEqual(await counts(),[0,0,4,4]);
+    const mixed = catalog.result()[0]!.points;
+    const pureCCS = mixed.map(p => ({evseKey:p.evseKey,powerKW:p.powerKW,connector:circleKCCS,
+      circleKCabinet:{id:p.circleKCabinet!.id,connector:circleKCCS}}));
+    const setInventory = (points: unknown) => pool.query(
+      "UPDATE nextstop.german_site_inventories SET points=$2 WHERE provider_id=$1 AND location_id='360004'",
+      [provider,JSON.stringify(points)]);
+    const registerPoint = locations[0]!.chargingPoints[0]!;
+    const setConnectors = (connectors: typeof registerPoint.connectors) => pool.query(
+      "UPDATE nextstop.normalized_charging_points SET connectors=$3 WHERE projection_id=$1 AND charging_point_id=$2",
+      [projectionId,registerPoint.id,JSON.stringify(connectors)]);
+    await setSerial(1,"HYC_400_24BZ1124D");
+    await setInventory(pureCCS);
+    assert.deepEqual(await counts(),[0,0,4,4]); // The register still has an alternate cable.
+    await setConnectors(registerPoint.connectors.filter(c => c.sourceValue === circleKCCS));
+    assert.deepEqual(await counts(),[4,0,0,4]);
+    await setInventory(pureCCS.map((p,i) => i === 0 ? {...p,circleKCabinet:{...p.circleKCabinet,id:"999"}} : p));
+    assert.deepEqual(await counts(),[0,0,4,4]); // Equal power and point count, different cabinet grouping.
+    await setConnectors(registerPoint.connectors);
+    await setInventory(mixed);
+    await setSerial(0,null);
+    await setSerial(1,null);
     const alternate = fixtures[2][1];
     await refreshLiveProvider(pool,provider,{ now:()=>updated,inlineLiveRetention:false,downloadGermanFeed:()=>Promise.resolve({
       observations:[{nativeIdentity:alternate,providerEVSEKey:alternate.replaceAll("*",""),state:"occupied",

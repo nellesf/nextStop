@@ -76,6 +76,24 @@ void test("incomplete or conflicting source evidence cannot certify a partial in
   }
 });
 
+void test("a German Eco-Movement postcode missing one leading zero still requires address or exact identity evidence", () => {
+  const base = location("ionity_ecomovement","VAT");
+  const read = (sample: unknown, provider: "ionity_ecomovement" | "enbw" = "ionity_ecomovement") => {
+    const catalogue = new GermanSiteCatalogue(provider,staticTime);
+    catalogue.add(sample,fetchedAt);
+    return catalogue.result();
+  };
+  const [corrected] = read({...base,postal_code:"1587"});
+  assert.equal(corrected?.postalCode,"01587");
+  assert.equal(corrected?.geographicUnique,false);
+  assert.equal(read({...base,postal_code:"01587"})[0]?.geographicUnique,true);
+  for (const postal_code of [1587,"158","15870A","0158"," 1587","15 7","0000"]) {
+    assert.deepEqual(read({...base,postal_code}),[]);
+  }
+  assert.deepEqual(read({...base,postal_code:"1587",country:"AUT"}),[]);
+  assert.deepEqual(read({...location("enbw"),postal_code:"1587"},"enbw"),[]);
+});
+
 void test("mixed outlets preserve connector ratings and count and hash each physical EVSE once", () => {
   const sample = location("ionity_ecomovement", "FAS");
   const mixed = sample.charging_pool[1]!.evses[0]!;
@@ -119,6 +137,7 @@ void test("German retail brands require agreeing Eco-Movement parties, native na
   for (const [brand, issuer, legal] of [
     ["Aral pulse","BPE","BP Europa SE"], ["Shell Recharge","TNM","Shell Deutschland GmbH"],
     ["Vattenfall InCharge","VAT","Vattenfall Smarter Living GmbH"], ["CutPower","CPW","Chargeforce GmbH & CO. KG"],
+    ["mblty charging","MBT","Tank & Rast Entwicklungsgesellschaft mbH"], ["mblty charging","MBL","mblty GmbH"],
   ] as const) {
     const source = { ...location("ionity_ecomovement",issuer), operator: {name:brand as string}, owner:{name:brand as string},
       original_id: brand + "-unique-site" };
@@ -165,6 +184,13 @@ void test("mixed Circle K cabinets preserve their individual CCS outlets and the
     evseKey,powerKW:300,circleKCabinet:index < 2 ? {id:"54357",connector:ccs} :
       {id:"54358",connector:ccs,alternate:{evseKey:"DECKEE212",powerKW:100}},
   })));
+  const pure = structuredClone(source);
+  pure.charging_pool[0]!.evses.splice(3,1);
+  assert.deepEqual(read(pure)[0]?.points, ["DECKEE111","DECKEE112","DECKEE211","DECKEE213"].map((evseKey,index) => ({
+    evseKey,powerKW:300,connector:ccs,circleKCabinet:{id:index < 2 ? "54357" : "54358",connector:ccs},
+  })));
+  pure.charging_pool[0]!.evses[0]!.original_uid = "";
+  assert.ok(read(pure)[0]?.points.every(p => p.connector === ccs && !p.circleKCabinet));
   const malformed: ((s: Sample) => void)[] = [
     s => { s.original_id = "Another platform"; }, s => { s.charging_pool[0]!.evses[1]!.original_uid = ""; },
     s => { s.charging_pool[0]!.evses[2]!.original_uid = "54357*3"; },
@@ -268,7 +294,7 @@ void test("retain reviewed, raw and owning parties as exclusion evidence for oth
   assert.deepEqual(proof.geographicClaims[1]?.operatorNames,["Aral pulse","BP Europa SE","Roaming service"]);
 });
 
-void test("the complete SWI site identifies the registered owner of its four Am Auwaldsee outlets", () => {
+void test("each reviewed SWI park identifies its registered owner only with its own complete four-outlet inventory", () => {
   const template = location("chargecloud", "333");
   const keys = ["DE*333*E00151*001", "DE*333*E00152*001", "DE*333*E00153*001", "DE*333*E00154*001"];
   const evse = template.charging_pool[1]!.evses[0]!;
@@ -284,6 +310,13 @@ void test("the complete SWI site identifies the registered owner of its four Am 
   };
   assert.equal(read(sample).siteInventories[0]?.operatorName, sample.owner.name);
   assert.deepEqual(read(sample).geographicClaims[0]?.operatorNames, [sample.operator.name]);
+  const second = { ...sample, id: "332649", original_id: "36d07b2d-c370-41e5-90c8-5fad9411c550",
+    postal_code: "85049", address: "Friedrichshofener Str. 2a", coordinates: { latitude: 48.772944, longitude: 11.386 },
+    charging_pool: ["DE*333*E00047*001", "DE*333*E00048*001", "DE*333*E00049*001", "DE*333*E00050*001"]
+      .map(evse_id => ({evses: [{...evse,evse_id}]})) };
+  assert.equal(read(second).siteInventories[0]?.operatorName, second.owner.name);
+  assert.equal(read({...second, charging_pool: sample.charging_pool}).siteInventories[0]?.operatorName, second.operator.name);
+  assert.equal(read({...second, id: sample.id}).siteInventories[0]?.operatorName, second.operator.name);
   const mutations: ((source: typeof sample) => void)[] = [
     source => {source.owner.name = "Other company";}, source => {source.operator.emobility_uid = "OTHER";},
     source => {source.address = "Am Auwaldsee 8";}, source => {source.coordinates.longitude += 0.0001;},
