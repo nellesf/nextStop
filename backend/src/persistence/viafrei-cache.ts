@@ -1,3 +1,5 @@
+import { viaFreiGeographicSiteSQL } from "./viafrei-geographic-site.js";
+import type { GeographicCoordinate } from "../domain/geodesy.js";
 import { proveERoundClaim } from "./eround-catalogue.js";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -24,7 +26,8 @@ interface CachedSite {
 }
 
 function equalReportedCounts(a: ViaFreiObservation, b: ViaFreiObservation): boolean {
-  return a.sourceRecordId === b.sourceRecordId && a.minimumReportedPowerKW === b.minimumReportedPowerKW &&
+  return a.geographicSite?.latitude === b.geographicSite?.latitude && a.geographicSite?.longitude === b.geographicSite?.longitude &&
+    a.sourceRecordId === b.sourceRecordId && a.minimumReportedPowerKW === b.minimumReportedPowerKW &&
     a.knownAvailable === b.knownAvailable && a.knownUnavailable === b.knownUnavailable && a.unknown === b.unknown;
 }
 
@@ -54,12 +57,17 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
     ...(withheld.length ? { withheldPowerGroups: withheld } : {}) };
 }
 
+const geographicProof = `SELECT ${viaFreiGeographicSiteSQL('$1::uuid','$2::uuid[]','$3::text','$4::text',
+  'ST_SetSRID(ST_MakePoint($5::double precision,$6::double precision),4326)::geography','$7')} AS verified`;
+
 /** Private worker invocation. No cloud task request contains a route, coordinate or provider payload. */
 export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh, "projectionId" | "anchorLocationId" | "includePowerGroups">,
   client: Pick<ViaFreiClient, "read">, now: () => Date = () => new Date(), catalogueFetcher: typeof fetch = fetch): Promise<void> {
   const { projectionId, anchorLocationId, includePowerGroups } = target;
-  const site = (await pool.query<ViaFreiSite>(viaFreiWorkerSiteSQL, [projectionId, anchorLocationId, eroundDirectoryParameter])).rows[0];
-  if (!site) return;
+  const row = (await pool.query<ViaFreiSite & {registerLocationIds: string[]}>(viaFreiWorkerSiteSQL,
+    [projectionId, anchorLocationId, eroundDirectoryParameter, now()])).rows[0];
+  if (!row) return;
+  const {registerLocationIds, ...site} = row;
   const token = randomUUID(), start = now();
   const lease = await pool.query<CachedSite>(`INSERT INTO nextstop.viafrei_site_cache AS cache
       (projection_id,anchor_id,next_attempt_at,lease_token) VALUES ($1,$2,$3,$4)
@@ -77,9 +85,25 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     ORDER BY cache.next_attempt_at LIMIT 64 FOR UPDATE OF cache SKIP LOCKED)`,
   [new Date(+start-keepInactiveCacheDays*86_400_000)]);
   let received: ViaFreiObservation | null;
-  const input: ViaFreiSite = { ...site, ...(includePowerGroups ? {includePowerGroups} : {}),
+  const missingNumber = !site.registerHouseNumber?.trim() || site.registerHouseNumber.trim() === '0';
+  let verifiedPin: GeographicCoordinate | undefined;
+  const verifyGeographicSite = async (source: GeographicCoordinate, signal: AbortSignal): Promise<boolean> => {
+    if (signal.aborted || !Number.isFinite(source.latitude) || !Number.isFinite(source.longitude) ||
+      source.latitude < 47 || source.latitude > 56 || source.longitude < 5 || source.longitude > 16) return false;
+    const check = await pool.query<{ verified: boolean }>(geographicProof,
+      [projectionId,registerLocationIds,site.registerOperator,site.operator,source.longitude,source.latitude,now()]);
+    if (signal.aborted || !check.rows[0]?.verified) return false;
+    verifiedPin = {latitude: source.latitude, longitude: source.longitude};
+    return true;
+  };
+  const input: ViaFreiSite = { ...site, ...(missingNumber ? {verifyGeographicSite} : {}), ...(includePowerGroups ? {includePowerGroups} : {}),
     ...(site.operator === "eround" ? {eroundProof:(claim,signal) => proveERoundClaim(pool,projectionId,site,claim,signal,now,catalogueFetcher)} : {}) };
-  try { received = await client.read(input); }
+  try {
+    received = await client.read(input);
+    if (received?.geographicSite && (!verifiedPin || received.geographicSite.latitude !== verifiedPin.latitude ||
+      received.geographicSite.longitude !== verifiedPin.longitude)) received = null;
+    if (received && missingNumber && !received.geographicSite && !(site.operator === 'eround' && received.inventoryHash)) received = null;
+  }
   catch {
     await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4,lease_token=NULL,last_attempt_failed=true
       WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`,

@@ -1,3 +1,4 @@
+import { needsGeographicProof, readGeographicSite } from "./geographic-site.js";
 import { eroundDirectoryTarget, eroundInventoryHash } from "./eround-directory.js";
 import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, namedDirectoryTarget, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
@@ -57,6 +58,7 @@ export class ViaFreiClient {
       }
       let result = await this.transport.search(site, candidateLimit, deadline);
       const rows = searchRows(result);
+      if (needsGeographicProof(site)) return await readGeographicSite(site, rows, this.transport, deadline, this.now);
       const saturated = rows.length >= candidateLimit;
       // Operator filtering omits anonymous sites, which may be legitimate EDRI candidates.
       if (saturated && site.operator !== "jet") throw new Error("ViaFrei neighbourhood is incomplete.");

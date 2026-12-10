@@ -179,6 +179,32 @@ power minimum. A partial selection of a reported aggregate remains unknown. Pres
 site report as an aggregate with its own provenance. Use its free, unavailable
 and unknown counts only for that operator.
 
+On 2026-12-10 the owner approved an alternative for ViaFrei sites with a missing
+or placeholder register house number. Both pins must be within 50 m, the postal
+codes must agree, and the isolated operator publication must confirm the complete
+physical equipment and power of the registered site. Any available register
+EVSE ID needs independent corroboration. A site total alone cannot corroborate
+an individual ID. Exclude a second plausible site within 200 m of either pin
+in the register, including quarantined claims, and in the available publications.
+An incomplete neighbourhood or a folded source row with ambiguous membership
+cannot establish uniqueness. Apply each publisher's existing identity and
+licence checks. Use only its site total for the verified operator.
+
+At Berlin AVUS, the register lists two anonymous 300 kW CCS points at
+Alte Allee 0. Ampeco reports the same two at the identical pin as Raststätte
+Avus, A100. At Münsterland West the postal codes and equipment disagree. At
+the Bremen site the Ampeco total does not confirm the six existing register IDs.
+Both cases lack sufficient evidence for this alternative.
+
+The Eco-Movement label “E.ON Drive” also occurs on records belonging to another
+legal entity. For a record without a usable German pin, keep the original
+publisher names. Only distinguish the legal operators when the operator and
+owner labels and the issuer of every published EVSE ID support the same
+identity. The German issuing registry assigns DE EDR to E.ON Drive GmbH
+and DE UFC to E.ON Drive Infrastructure GmbH. An unqualified brand label
+alone leaves the possible conflict unresolved.
+[BDEW EVSE operator ID register](https://bdew-codes.de/Codenumbers/EMobilityId/DownloadActiveEVSECodes).
+
 At mixed-power sites ViaFrei can publish a separate live count at a public
 equipment threshold. The existing verified power-group rule applies when the
 register has two or three distinct ratings and each physical EVSE has a single

@@ -5,6 +5,7 @@ import { verifyGermanLiveAvailability } from "./german-live-regression.js";
 import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
 import { verifyAugsburgNamedSite } from "./augsburg-named-site.js";
+import { verifyViaFreiGeographicSite } from "./viafrei-geographic-site.js";
 import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
 import { verifyIdentifiedERoundSites } from "./eround-identified-sites.js";
 import { verifyERoundSiteAvailability } from "./eround-site-availability.js";
@@ -128,6 +129,9 @@ void test(
     });
     await context.test("ViaFrei site requests coalesce and cannot double-count or misapply power groups", async () => {
       await verifyViaFreiSiteAvailability(pool);
+    });
+    await context.test("a missing-house-number ViaFrei site requires current two-pin evidence and complete original sources",async () => {
+      await verifyViaFreiGeographicSite(pool);
     });
     await context.test("Ingolstadt eRound status requires a current inventory proof for the complete register site", async () => {
       await verifyERoundSiteAvailability(pool);

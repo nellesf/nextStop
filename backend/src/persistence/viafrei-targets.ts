@@ -1,3 +1,4 @@
+import { viaFreiCachedPin, viaFreiGeographicSiteSQL } from "./viafrei-geographic-site.js";
 import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames, eroundOutletIds } from "../providers/viafrei/eround-directory.js";
 import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
@@ -51,10 +52,21 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
   ) IS TRUE)
     AND (${viaFreiOperatorSQL("a.operator_name")} <> 'vaylens' OR
       (count(DISTINCT p.maximum_power_kw)=1 AND bool_and((${simpleCCS}) IS TRUE)))`;
-const anchorValid = `a.active AND a.source_reference->>'providerId'='${register}'
+const missingNumber = `coalesce(trim(a.address->>'houseNumber'),'') IN ('','0')`;
+const operatorForAnchor = viaFreiOperatorSQL('a.operator_name');
+const geography = (pin: string, at: string) => viaFreiGeographicSiteSQL('a.projection_id','inv.location_ids','a.operator_name',operatorForAnchor,pin,at);
+const anchorValid = (at: string) => `a.active AND a.source_reference->>'providerId'='${register}'
   AND a.address->>'postalCode' ~ '^[0-9]{5}$' AND length(trim(a.address->>'city')) > 0
-  AND length(trim(a.address->>'street')) > 0 AND length(trim(a.address->>'houseNumber')) > 0
-  AND (a.address->>'houseNumber' <> '0' OR ${viaFreiOperatorSQL("a.operator_name")}='eround')`;
+  AND length(trim(a.address->>'street')) > 0 AND CASE
+    WHEN NOT (${missingNumber}) OR ${operatorForAnchor}='eround' THEN TRUE
+    -- The LEW directory requires a house number to bind a particular publisher inventory.
+    WHEN ${operatorForAnchor}='vaylens' THEN FALSE
+    ELSE ${geography('NULL::geography',at)} END`;
+const storedPin = viaFreiCachedPin("(cache.observation->'geographicSite')");
+const cacheIdentity = `CASE WHEN cache.observation ? 'geographicSite' THEN
+    ${missingNumber} AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'$7')}
+  WHEN ${missingNumber} THEN ${operatorForAnchor}='eround' AND cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory)
+  ELSE TRUE END`;
 
 const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::int AS qualified_total,
     bool_or(p.maximum_power_kw = $3) AS has_threshold,
@@ -124,7 +136,7 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     AND (cache.observation->>'catalogueHash' IS NULL OR EXISTS (SELECT FROM nextstop.eround_catalogue c
       WHERE c.seed_hash=(SELECT evidence->>'inventoryHash' FROM eround_directory) AND c.body_hash=cache.observation->>'catalogueHash'
         AND c.verified_version=c.known_version AND c.checked_at <= $7 AND c.published_at BETWEEN $7::timestamptz-interval '48 hours' AND $7))
-    AND cache.conflict_at IS NULL
+    AND cache.conflict_at IS NULL AND ${cacheIdentity}
     AND (cache.observation->>'fetchedAt')::timestamptz <= $7
     AND NOT EXISTS (SELECT FROM nextstop.viafrei_site_cache rival
       WHERE rival.projection_id=cache.projection_id AND rival.anchor_id<>cache.anchor_id
@@ -134,16 +146,17 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
         AND (rival.observation->>'operator'<>'eround' OR rival.observation->>'inventoryHash'=cache.observation->>'inventoryHash'))
     THEN CASE WHEN inv.total=scope.total AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
       THEN cache.observation ELSE subgroup.value END END AS value) report
-  WHERE ${anchorValid} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
+  WHERE ${anchorValid('$7')} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
     AND (inv.total=scope.total OR (inv.single_outlet_groups AND (inv.has_threshold OR
       (inv.fully_identified AND ${inDirectory("operators","a.operator_name")}))))
 )`;
 
 export const viaFreiWorkerSiteSQL = `WITH ${sourceDirectory("$3")} SELECT ${viaFreiOperatorSQL("a.operator_name")} AS operator,a.operator_name AS "registerOperator",
     ST_Y(a.coordinate::geometry) AS latitude, ST_X(a.coordinate::geometry) AS longitude,
-    a.address->>'postalCode' AS "postalCode",a.address->>'city' AS city,
+    a.address->>'postalCode' AS "postalCode",a.address->>'city' AS city,a.address->>'houseNumber' AS "registerHouseNumber",
+    inv.location_ids AS "registerLocationIds",
     concat_ws(' ',a.address->>'street',a.address->>'houseNumber') AS address,inv.total,inv.register_points AS "registerPoints"
   FROM nextstop.normalized_charging_locations a JOIN nextstop.projection_versions v ON v.id=a.projection_id
   CROSS JOIN LATERAL (${registerSite(workerInventoryColumn)}) inv
   WHERE a.projection_id=$1 AND a.location_id=$2 AND v.status IN ('active','retired') AND v.search_pruned_at IS NULL
-    AND ${anchorValid} AND ${viaFreiOperatorSQL("a.operator_name")} IS NOT NULL AND a.location_id=inv.location_ids[1]`;
+    AND ${anchorValid('$4')} AND ${viaFreiOperatorSQL("a.operator_name")} IS NOT NULL AND a.location_id=inv.location_ids[1]`;

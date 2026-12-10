@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Pool } from "pg";
+import { Pool } from "pg";
 import { AvailabilityContextCodec, CandidateAvailability, InvalidAvailabilityContextError } from "../../src/application/candidate-availability.js";
 import { PostGISCandidateSearch } from "../../src/application/postgis-candidate-search.js";
 import { SignedPaginationCodec } from "../../src/application/signed-pagination.js";
@@ -81,14 +81,20 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   const application = new CandidateAvailability(codec, repository, { signal: () => { signals += 1; return Promise.resolve(true); } }, () => now);
   assert.equal((await application.read({ context: found.availabilityContext, candidates: selection })).refreshPending, false);
   assert.equal(signals, 0);
-  // The repository performs no writes and remains valid under a read-only transaction.
-  const client = await pool.connect();
+  // Every checkout uses the real API pool contract on a read-only database session.
+  const readOnlyPool = new Pool({ ...pool.options, max: 1, options: "-c default_transaction_read_only=on -c jit=on" });
   try {
-    await client.query("BEGIN READ ONLY");
-    const readOnly = new PostgresCandidateAvailability({ query: client.query.bind(client) } as unknown as Pool);
+    const sessionState = async () => (await readOnlyPool.query<{ pid: number; jit: string; ro: string }>(
+      "SELECT pg_backend_pid() AS pid, current_setting('jit') AS jit, current_setting('transaction_read_only') AS ro"
+    )).rows[0];
+    const before = await sessionState();
+    assert.equal(before?.jit, "on"); assert.equal(before?.ro, "on");
+    const readOnly = new PostgresCandidateAvailability(readOnlyPool);
     assert.equal((await readOnly.read(context, selection, now)).candidates[0]?.availability.total, 2);
-    await client.query("ROLLBACK");
-  } finally { client.release(); }
+    assert.deepEqual(await sessionState(), before);
+    await assert.rejects(readOnly.read(context, [{id: "invalid-uuid", operatorNames: ["Operator"]}], now), /uuid/u);
+    assert.deepEqual(await sessionState(), before);
+  } finally { await readOnlyPool.end(); }
   await pool.query("UPDATE nextstop.projection_versions SET status = 'retired', search_pruned_at = now() WHERE id = $1", [projectionId]);
   await assert.rejects(repository.read(context, selection, now), InvalidAvailabilityContextError);
   await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id = $1", [snapshotId]);

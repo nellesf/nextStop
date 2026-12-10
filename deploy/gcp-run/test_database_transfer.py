@@ -47,12 +47,13 @@ class TransferTests(unittest.TestCase):
         self.assertIn("; 2; 0 0 SCHEMA", filtered)
 
     def test_schema_versions_preserve_the_exact_data_inventory(self):
-        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28, 29, 30, 32, 32, 32, 33, 33)),
-                                ("backup", (24, 25, 25, 25, 26, 27, 27, 28, 29, 31, 31, 31, 32, 32))):
+        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28, 29, 30, 32, 32, 32, 33, 33, 33)),
+                                ("backup", (24, 25, 25, 25, 26, 27, 27, 28, 29, 31, 31, 31, 32, 32, 32))):
             self.assertEqual(len(counts), len(transfer.SUPPORTED_MIGRATIONS))
             for migrations, count in zip(transfer.SUPPORTED_MIGRATIONS, counts):
                 with self.subTest(purpose=purpose, migrations=migrations):
                     self.assertEqual(len(transfer.expected_tables(purpose, migrations)), count)
+            self.assertEqual(transfer.expected_tables(purpose, 31), transfer.expected_tables(purpose, 30))
             self.assertEqual(transfer.expected_tables(purpose, 30), transfer.expected_tables(purpose, 29))
             self.assertEqual(transfer.expected_tables(purpose, 29) - transfer.expected_tables(purpose, 28), {"eround_catalogue"})
             self.assertEqual(transfer.expected_tables(purpose, 28), transfer.expected_tables(purpose, 27))
@@ -76,22 +77,22 @@ class TransferTests(unittest.TestCase):
                               (listing("handoff", 17), "handoff")):
             with self.assertRaises(ValueError):
                 transfer.validate_listing(text, purpose, 19)
-        for migrations in (16, 31):
+        for migrations in (16, 32):
             with self.assertRaises(ValueError):
                 transfer.expected_tables("handoff", migrations)
 
-    def test_schema_30_cli_plan_is_local_and_rejects_unreviewed_schema(self):
+    def test_schema_31_cli_plan_is_local_and_rejects_unreviewed_schema(self):
         with tempfile.TemporaryDirectory() as value:
             directory = Path(value)
             args = [sys.executable, "-B", str(HERE / "database-transfer.py"), "plan", "--directory", str(directory),
-                    "--purpose", "handoff", "--source-migrations", "30",
+                    "--purpose", "handoff", "--source-migrations", "31",
                     "--connection-name", "nextstop-tech-testing:europe-west1:stage-db"]
             result = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout), {"prepared": "plan", "cloudOrDatabaseActions": 0})
             plan = json.loads((directory / "plan.json").read_text())
-            self.assertEqual(plan["sourceMigrations"], 30)
-            args[args.index("--source-migrations") + 1] = "31"
+            self.assertEqual(plan["sourceMigrations"], 31)
+            args[args.index("--source-migrations") + 1] = "32"
             rejected = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(rejected.returncode, 2)
             self.assertEqual(json.loads((directory / "plan.json").read_text()), plan)

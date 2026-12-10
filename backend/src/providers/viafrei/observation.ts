@@ -11,6 +11,8 @@ export interface ViaFreiSite extends GeographicCoordinate {
   readonly operator: ViaFreiOperator;
   readonly registerOperator?: string;
   readonly eroundProof?: ERoundProof;
+  readonly registerHouseNumber?: string | null;
+  readonly verifyGeographicSite?: (source: GeographicCoordinate, signal: AbortSignal) => Promise<boolean>;
   readonly postalCode: string;
   readonly city: string;
   readonly address: string;
@@ -35,6 +37,7 @@ export interface ViaFreiPowerGroup {
 }
 
 export interface ViaFreiObservation {
+  readonly geographicSite?: GeographicCoordinate;
   /** Digest of the independent catalogue used to identify an anonymous source site. */
   readonly inventoryHash?: string;
   readonly catalogueHash?: string;
@@ -96,15 +99,18 @@ export function searchRows(result: SiteRow): readonly SiteRow[] {
   return rows.map(record);
 }
 
+export function matchesOperatorLabel(label: unknown, site: ViaFreiSite): boolean {
+  const name = text(label);
+  return site.operator === "eround" ? name === site.registerOperator : sources[site.operator].labels.includes(normalized(name));
+}
+
 function candidateStreetKey(row: SiteRow, site: ViaFreiSite, verifiedAnonymousId?: string): string | undefined {
   if (row.fromRegister === true) return undefined;
   if (row.fromRegister !== false) throw new Error("ViaFrei did not identify the site's origin.");
   if (geodesicDistanceMeters(site, coordinate(row)) > maxIdentityDistanceM) return undefined;
   const anonymous = site.operator === "edri" || (site.operator === "eround" &&
     verifiedAnonymousId !== undefined && row.siteId === verifiedAnonymousId);
-  const named = (label: unknown) => site.operator === "eround" ? text(label) === site.registerOperator :
-    sources[site.operator].labels.includes(normalized(text(label)));
-  if (row.operator === null ? !anonymous : !named(row.operator)) {
+  if (row.operator === null ? !anonymous : !matchesOperatorLabel(row.operator, site)) {
     return undefined;
   }
   const address = record(row.address);

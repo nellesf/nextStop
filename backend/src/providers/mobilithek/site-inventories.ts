@@ -1,3 +1,4 @@
+import { unlocatedIssuerEvidence } from "./geographic-issuer.js";
 import type { GermanGeographicClaim, GermanInventoryConnector, GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
 import { digest, relayEVSEKey, record, sourceInstant } from "./observations.js";
 import { readJSON } from "./read-json.js";
@@ -101,7 +102,9 @@ export class GermanSiteCatalogue {
     const city = text(site.city, 200);
     const coordinates = fields(site.coordinates);
     const latitude = coordinates.latitude, longitude = coordinates.longitude;
-    this.rawGeography.push(geographicClaim(locationId, relayOperator, text(fields(site.owner).name, 200), latitude, longitude));
+    const claim = geographicClaim(locationId, relayOperator, text(fields(site.owner).name, 200), latitude, longitude);
+    const issuerEvidence = unlocatedIssuerEvidence(site, claim);
+    this.rawGeography.push(issuerEvidence ? {...claim, issuerEvidence} : claim);
     if (nativeSiteId) this.claim("site:" + nativeSiteId, locationId);
     if (operatorName && postalCode && address) {
       this.claimAddress(operatorName, postalCode, address, locationId);

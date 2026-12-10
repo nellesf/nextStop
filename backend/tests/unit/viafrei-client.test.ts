@@ -439,3 +439,57 @@ void test("the LEW directory distinguishes adjacent 150 and 22 kW installations 
     assert.equal(requests.filter(r=>r.method==="tools/call").length,1);
   }
 });
+
+void test("an anonymous ViaFrei register site needs an isolated source, complete rating and two neighbourhood proofs", async () => {
+  const pin = {latitude:52.501791, longitude:13.277195};
+  const point = {...pin, installationId:"1134814", evseKey:null, powerKW:300,
+    connectors:[{sourceValue:registerCCS,maximumPowerKW:300}]};
+  const register: ViaFreiSite = {...pin,operator:"edri",registerOperator:"E.ON Drive Infrastructure GmbH",registerHouseNumber:"0",
+    city:"Berlin",postalCode:"14055",address:"Alte Allee 0",total:2,registerPoints:[point,point],
+    verifyGeographicSite: (source,signal) => {assert.deepEqual(source,pin); signal.throwIfAborted(); return Promise.resolve(true);} };
+  const row = {...jet,operator:null,siteId:"1929",siteIds:["1929"],lat:pin.latitude,lon:pin.longitude,
+    maxPowerKw:300,connectors:[{type:"CCS2",powerKw:300,count:2}],address:{street:"A100",number:null,postcode:"14055",city:"Berlin"},
+    status:{...jet.status,total:2,free:2,occupied:0}};
+  const registerId="52.501791,13.277195:cf9c2355284c";
+  const own = {...row,siteId:registerId,siteIds:[registerId],fromRegister:true,operator:"E.ON Drive Infrastructure",status:null};
+  const far=Array.from({length:8},(_,i) => ({...row,siteId:String(4000+i),siteIds:[String(4000+i)], lat:pin.latitude+0.006+i/10_000}));
+  const neutral=result([own,row,...far]);
+  const isolated=result([row],edriAttribution);
+  const success=mock([neutral,isolated]);
+  const reading=await success.client.read(register);
+  assert.equal(reading?.knownAvailable,2);
+  assert.deepEqual(reading?.geographicSite,pin);
+  assert.equal(reading.sourceRecordId,"1929");
+  assert.deepEqual(success.requests.filter(r => r.method==='tools/call').map(r => [r.params.arguments.limit,r.params.arguments.min_power_kw]), [[10,undefined],[1,300]]);
+
+  const blocked: ViaFreiSite[] = [
+    {...register,verifyGeographicSite:() => Promise.resolve(false)},
+    {...register,registerPoints:[point,{...point,evseKey:"DEUFCE004261"}]},
+    {...register,registerPoints:[point,{...point,powerKW:150}]},
+    {...register,registerPoints:[point,{...point,longitude:pin.longitude+.002}]},
+    {...register,postalCode:"14050"},
+  ];
+  for(const other of blocked) assert.equal(await mock([neutral]).client.read(other),null);
+  for(const nearby of [
+    [row,{...row,siteId:"alternate",siteIds:["alternate"],lat:pin.latitude+.001}],
+    [{...row,lat:pin.latitude+.00036},{...row,siteId:"1701",siteIds:["1701"],lat:pin.latitude+.00191}],
+    [row,{...own,siteIds:[registerId,"other:register-pin"]}],
+    [row,{...own,fromRegister:false,operator:"Third party",siteIds:["a","b"]}],
+    [row,{...own,lat:pin.latitude+.00185,fromRegister:false,operator:"Third party",siteIds:["a","b"]}],
+    [row,...Array.from({length:9},() => ({...own,lat:pin.latitude+.0024}))],
+    [{...row,siteIds:["1929","1930"]}],
+  ]) assert.equal(await mock([result(nearby)]).client.read(register),null);
+  for(const final of [result([row]),result([row,row],edriAttribution),result([{...row,siteIds:["1929","1930"]}],edriAttribution),
+    result([{...row,connectors:[{type:"CCS2",count:1,powerKw:300}]}],edriAttribution),
+    result([{...row,siteId:"1930",siteIds:["1930"]}],edriAttribution)]) {
+    assert.equal(await mock([neutral,final]).client.read(register),null);
+  }
+
+  const montaRow={...row,siteId:"site-123456",siteIds:["site-123456"],operator:"JET Strom"};
+  const jetSite={...register,operator:"jet" as const,registerOperator:"JET Tankstellen Deutschland GmbH",registerHouseNumber:null};
+  const monta=await mock([result([montaRow]),result([montaRow])]).client.read(jetSite);
+  assert.equal(monta?.knownAvailable,2);
+  assert.deepEqual(monta?.geographicSite,pin);
+  assert.equal(await mock([result([{...montaRow,operator:null}])]).client.read(jetSite),null);
+  assert.equal(await mock([result([montaRow]),result([montaRow],edriAttribution)]).client.read(jetSite),null);
+});

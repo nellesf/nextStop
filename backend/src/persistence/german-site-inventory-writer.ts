@@ -1,4 +1,6 @@
 import type { PoolClient } from "pg";
+import { GermanSiteCatalogue, maximumStaticImportAgeMs } from "../providers/mobilithek/site-inventories.js";
+import { list, record, sourceInstant } from "../providers/mobilithek/observations.js";
 import type { GermanGeographicClaim, GermanSiteInventory } from "../domain/live-provider.js";
 
 /** Reconcile the complete location catalogue in the same transaction as the live snapshot. */
@@ -39,11 +41,64 @@ export async function replaceGermanSiteInventories(client: PoolClient, providerI
   await client.query(`DELETE FROM nextstop.german_site_claims WHERE provider_id=$1
     AND NOT (location_id = ANY($2::text[]))`, [providerId,claimIds]);
   for (let offset=0; offset<claims.length; offset+=250) {
-    await client.query(`INSERT INTO nextstop.german_site_claims AS existing (provider_id,location_id,operator_names,coordinate)
-      SELECT $1,"locationId","operatorNames",ST_SetSRID(ST_MakePoint(longitude,latitude),4326)::geography
-      FROM jsonb_to_recordset($2::jsonb) AS claim("locationId" text,"operatorNames" text[],latitude double precision,longitude double precision)
-      ON CONFLICT (provider_id,location_id) DO UPDATE SET operator_names=excluded.operator_names,coordinate=excluded.coordinate
-      WHERE (existing.operator_names,existing.coordinate) IS DISTINCT FROM (excluded.operator_names,excluded.coordinate)`,
-    [providerId,JSON.stringify(claims.slice(offset,offset+250))]);
+    await client.query(`INSERT INTO nextstop.german_site_claims AS existing (provider_id,location_id,operator_names,coordinate,issuer_evidence)
+      SELECT $1,"locationId","operatorNames",ST_SetSRID(ST_MakePoint(longitude,latitude),4326)::geography,
+        "issuerEvidence" || jsonb_build_object('catalogueUnixSeconds',extract(epoch FROM $3::timestamptz))
+      FROM jsonb_to_recordset($2::jsonb) AS claim("locationId" text,"operatorNames" text[],latitude double precision,longitude double precision,"issuerEvidence" jsonb)
+      ON CONFLICT (provider_id,location_id) DO UPDATE SET operator_names=excluded.operator_names,coordinate=excluded.coordinate,issuer_evidence=excluded.issuer_evidence
+      WHERE (existing.operator_names,existing.coordinate,existing.issuer_evidence) IS DISTINCT FROM (excluded.operator_names,excluded.coordinate,excluded.issuer_evidence)`,
+    [providerId,JSON.stringify(claims.slice(offset,offset+250)),fetchedAt]);
   }
+}
+
+interface UnlocatedIssuerCheck {
+  readonly locationId: string;
+  readonly record: unknown;
+  readonly expectedCatalogueFetchedAt: Date;
+  readonly fetchedAt: Date;
+}
+
+/** Enrich one existing claim under the original catalogue version, using a fresh read of that same public location. */
+export async function reconcileUnlocatedIssuer(client: Pick<PoolClient, "query">, check: UnlocatedIssuerCheck): Promise<boolean> {
+  const { locationId, expectedCatalogueFetchedAt, fetchedAt } = check;
+  const age = +fetchedAt - +expectedCatalogueFetchedAt;
+  if (!Number.isFinite(age) || age < 0 || age > maximumStaticImportAgeMs) return false;
+  const cutoff = expectedCatalogueFetchedAt.toISOString();
+  let claim: GermanGeographicClaim | undefined;
+  try {
+    const site = record(check.record);
+    if (site.id !== locationId) return false;
+    const baseline = new GermanSiteCatalogue("ionity_ecomovement", cutoff);
+    baseline.add(site, fetchedAt.toISOString());
+    const result = baseline.reconciliation();
+    claim = result.geographicClaims[0];
+    if (result.geographicClaims.length !== 1 || !claim?.issuerEvidence || result.siteInventories.length !== 0) return false;
+    // A changed site or outlet can belong to a newer version than the stored national catalogue.
+    sourceInstant(site.last_updated, cutoff);
+    for (const pool of list(site.charging_pool)) {
+      const station = record(pool);
+      sourceInstant(station.last_updated, cutoff);
+      for (const entry of list(station.evses)) {
+        const outlet = record(entry);
+        sourceInstant(outlet.last_updated, cutoff);
+        for (const connector of list(outlet.connectors)) sourceInstant(record(connector).last_updated, cutoff);
+      }
+    }
+  } catch {
+    return false;
+  }
+  // Fence changes to the active snapshot and receipt before updating the single claim.
+  // Rechecking is idempotent and can never replace contradictory evidence or advance a receipt.
+  const result = await client.query(`WITH active AS MATERIALIZED (
+    SELECT provider_id,german_site_catalog_at FROM nextstop.availability_snapshots
+    WHERE provider_id='ionity_ecomovement' AND status='active' AND german_site_catalog_at=$1 FOR SHARE
+  ), original AS MATERIALIZED (
+    SELECT cat.fetched_at FROM active JOIN nextstop.german_geographic_catalogues cat
+      ON cat.provider_id=active.provider_id AND cat.fetched_at=active.german_site_catalog_at FOR SHARE OF cat
+  ), evidence AS (SELECT $4::jsonb || jsonb_build_object('catalogueUnixSeconds',extract(epoch FROM fetched_at)) AS value FROM original)
+  UPDATE nextstop.german_site_claims claim SET issuer_evidence=evidence.value FROM evidence
+    WHERE claim.provider_id='ionity_ecomovement' AND claim.location_id=$2 AND claim.coordinate IS NULL
+      AND claim.operator_names=$3::text[] AND (claim.issuer_evidence IS NULL OR claim.issuer_evidence=evidence.value)`,
+  [expectedCatalogueFetchedAt, locationId, claim.operatorNames, JSON.stringify(claim.issuerEvidence)]);
+  return result.rowCount === 1;
 }

@@ -72,6 +72,8 @@ export interface GermanSiteInventory {
 
 /** Exclusion evidence from a raw location whose possible parties or geography are absent from accepted inventories. */
 export interface GermanGeographicClaim {
+  readonly issuerEvidence?: { readonly code: string; readonly legalName: string; readonly evseKeys: readonly string[];
+    readonly sourceHash: string; readonly directoryHash: string };
   readonly locationId: string;
   readonly operatorNames: readonly string[];
   readonly latitude: number | null;

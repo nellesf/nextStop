@@ -187,7 +187,7 @@ At Fastned Hildesheim the four 300 kW CCS points include two CHAdeMO cables rate
 different postal codes for one pin, which prevents applying that rule to all eight
 points. Missing or competing evidence keeps anonymous outlets unknown.
 
-Apply migrations through 0030 and the matching role grants before rolling out the
+Apply migrations through 0031 and the matching role grants before rolling out the
 candidate API and worker. The worker writes `nextstop.german_site_inventories`;
 the candidate API and filtered backup role read this table. The active German snapshot records its register projection,
 last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in
@@ -283,6 +283,30 @@ fetch time, source stale flag, hash and credits. A 45-second fenced lease
 coalesces site reads. A successful count has a 60-second cooldown. On a
 transport or validation error the worker retains the previous observation,
 marks the failed attempt and waits five minutes before retrying on demand.
+
+For a ViaFrei result at a register site without a house number, compare both
+pins, postal codes, the complete EVSE and connector inventory, and each
+available register EVSE ID. Check the original publisher on the isolated
+status response. A register-derived row in the same ViaFrei search is a
+second rendering of the register and cannot confirm the live status.
+Verify that both 200 m neighbourhoods exclude a competitor before accepting
+the aggregate. Berlin AVUS (Ampeco site 1929, two CCS points at 300 kW) is
+a positive control. Münsterland West has a conflicting postcode and equipment.
+The source for Bremen site 4181 lacks the register's six individual EVSE IDs.
+
+Schema 0031 retains the original operator names and optional issuer evidence
+on unlocated Eco-Movement claims. The evidence records the complete EVSE keys,
+verified legal issuer, BDEW directory checksum, source location checksum and
+catalogue receipt. An official EVSE issuer with a similar brand name can rule
+out only the other reviewed legal issuer. Full catalogue replacement withdraws
+outdated evidence. To recheck a single previously ambiguous claim, fetch the
+original OCPI location by its existing ID and pass the response, its fetch time
+and the expected catalogue receipt to `reconcileUnlocatedIssuer`. It validates
+the entire record and updates only the same unlocated claim against that active
+receipt. A later source timestamp, different names or a conflicting stored
+proof leaves the old claim in place. Site selection validates the proof against
+the current snapshot on every read.
+
 A request for a mixed-power selection can also ask the worker to check the site's
 public equipment groups. The private task carries a boolean. The worker derives
 the thresholds from the complete register inventory. Look for `powerGroups` and

@@ -26,7 +26,7 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     const projection = await this.pool.query(`SELECT id FROM nextstop.projection_versions
       WHERE id = $1 AND status IN ('active','retired') AND search_pruned_at IS NULL`, [context.projectionId]);
     if (projection.rowCount !== 1) throw new InvalidAvailabilityContextError();
-    const result = await this.pool.query<Row>(availabilityQuery, [context.projectionId, context.candidateKind,
+    const result = await this.readBoundedInventory([context.projectionId, context.candidateKind,
       context.minimumPowerKW, JSON.stringify(candidates), new Date(now.getTime() - availabilityLimits.maximumAgeSeconds * 1_000),
       new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now, reviewedSiteParameter,
       context.germanStatusPolicy === "lastReported",eroundDirectoryParameter]);
@@ -57,6 +57,25 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
       ...(refreshSiteIds.length ? { refreshSiteIds } : {}),
       ...(powerGroupSiteIds.length ? { powerGroupSiteIds } : {}),
       ...(result.rows.some((row) => row.siteRefreshPending) ? { siteRefreshPending: true } : {}) };
+  }
+
+  // PostgreSQL otherwise compiles hundreds of expressions for a handful of signed candidates.
+  // The setting must be in effect when PostgreSQL plans this parameterized statement.
+  private async readBoundedInventory(values: unknown[]) {
+    const client = await this.pool.connect();
+    let discard = false;
+    try {
+      await client.query("BEGIN READ ONLY; SET LOCAL jit = off");
+      const result = await client.query<Row>(availabilityQuery, values);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      try { await client.query("ROLLBACK"); }
+      catch { discard = true; }
+      throw error;
+    } finally {
+      client.release(discard);
+    }
   }
 }
 

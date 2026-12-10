@@ -1,0 +1,99 @@
+import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
+import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
+import { list, record } from "../mobilithek/observations.js";
+import { candidateLimit, coordinate, identifiesTarget, matchesOperatorLabel, readObservation, searchRows,
+  type SiteRow, type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
+import { registerCCS } from "./reviewed-site-addresses.js";
+import type { ViaFreiTransport } from "./transport.js";
+
+// The documented nearest-first limit counts lines. Sites within 50 m of a line's
+// anchor may be folded on opposite sides, giving a conservative 100 m diameter.
+const foldedGroupDiameterM = 100;
+
+export function needsGeographicProof(site: ViaFreiSite): boolean {
+  const house = site.registerHouseNumber;
+  return (site.operator === "edri" || site.operator === "jet") &&
+    (house === null || (typeof house === "string" && ["", "0"].includes(house.trim())));
+}
+
+function ownRegisterRow(row: SiteRow, pins: readonly GeographicCoordinate[]): boolean {
+  const ids = list(row.siteIds);
+  return typeof row.siteId === "string" && ids.includes(row.siteId) && new Set(ids).size === ids.length && ids.every(id => {
+    const match = typeof id === "string" && /^(?:bnetza_lsr:)?(-?\d{1,2}\.\d{6}),(-?\d{1,3}\.\d{6}):[a-f0-9]{12}$/u.exec(id);
+    if (!match) return false;
+    const pin = {latitude:Number(match[1]), longitude:Number(match[2])};
+    return pins.some(point => geodesicDistanceMeters(point, pin) <= 1);
+  });
+}
+
+function candidate(row: SiteRow, site: ViaFreiSite, powerKW: number): row is SiteRow & { siteId: string } {
+  if (row.fromRegister !== false || typeof row.siteId !== "string" ||
+      !(site.operator === "edri" ? /^\d{1,32}$/u : /^site-\d{1,32}$/u).test(row.siteId) ||
+      (row.operator === null ? site.operator !== "edri" : !matchesOperatorLabel(row.operator, site))) return false;
+  const ids = list(row.siteIds);
+  const address = record(row.address);
+  const connectors = list(row.connectors);
+  if (ids.length !== 1 || ids[0] !== row.siteId || address.postcode !== site.postalCode ||
+      typeof address.street !== "string" || !address.street.trim() || typeof address.city !== "string" || !address.city.trim() ||
+      row.maxPowerKw !== powerKW || connectors.length !== 1 || !row.status || record(row.status).total !== site.total) return false;
+  const plug = record(connectors[0]);
+  return plug.type === "CCS2" && plug.powerKw === powerKW && plug.count === site.total;
+}
+
+/** A complete anonymous operator site can only use an isolated publisher aggregate. */
+export async function readGeographicSite(site: ViaFreiSite, rows: readonly SiteRow[], transport: ViaFreiTransport,
+    deadline: AbortSignal, now: () => Date): Promise<ViaFreiObservation | null> {
+  const points = site.registerPoints;
+  const powerKW = points?.[0]?.powerKW;
+  if (!site.verifyGeographicSite || !points || points.length !== site.total || !powerKW ||
+      !Number.isSafeInteger(powerKW) || powerKW < 1 || powerKW > 1000 || !/^\d{5}$/u.test(site.postalCode) ||
+      !points.every(p => p.evseKey == null && p.powerKW === powerKW && p.connectors.length === 1 &&
+        p.connectors[0]?.sourceValue === registerCCS && p.connectors[0].maximumPowerKW === powerKW)) return null;
+
+  const matches = rows.filter(row => candidate(row, site, powerKW) &&
+    [site, ...points].every(p => geodesicDistanceMeters(p, coordinate(row)) <= germanGeographicMatchRadiusMeters));
+  const target = matches[0];
+  if (matches.length !== 1 || !target || typeof target.siteId !== "string") return null;
+  const source = coordinate(target);
+  const clearNeighbourhood = (sourcePin: GeographicCoordinate): boolean => {
+    const pins = [site, ...points, sourcePin];
+    const radius = germanLiveSiteMatchRadiusMeters + Math.max(...pins.map(p => geodesicDistanceMeters(p, site)));
+    if (rows.length >= candidateLimit && !rows.some(row => geodesicDistanceMeters(site, coordinate(row)) > radius + foldedGroupDiameterM)) return false;
+    for (const other of rows) {
+      if (other === target) continue;
+      const ids = Array.isArray(other.siteIds) ? other.siteIds : [];
+      const resolved = ids.length === 1 && typeof other.siteId === "string" && ids[0] === other.siteId;
+      // A folded representative outside the exclusion circle can still hide a member inside it.
+      const exclusion = germanLiveSiteMatchRadiusMeters + (resolved ? 0 : foldedGroupDiameterM);
+      if (!pins.some(pin => geodesicDistanceMeters(pin, coordinate(other)) <= exclusion)) continue;
+      if (other.fromRegister === true && typeof other.operator === "string" &&
+          matchesOperatorLabel(other.operator, site) && ownRegisterRow(other, points)) continue;
+      if (resolved && (other.fromRegister === true || other.fromRegister === false) &&
+          typeof other.operator === "string" && other.operator.trim() &&
+          !matchesOperatorLabel(other.operator, site)) continue;
+      return false;
+    }
+    return true;
+  };
+  if (!clearNeighbourhood(source)) return null;
+  if (!await site.verifyGeographicSite(source, deadline)) return null;
+
+  // The unfiltered row reports a maximum per connector standard. Isolate the same
+  // site at the exact public hardware rating: unchanged count proves every EVSE
+  // actually reaches that rating. readObservation also checks both publisher offers.
+  const isolated = await transport.search(source, 1, deadline, undefined, powerKW);
+  const singles = searchRows(isolated);
+  const row = singles[0];
+  if (singles.length !== 1 || !row || !candidate(row, site, powerKW) ||
+      !identifiesTarget(row, {...source, siteId:target.siteId}) ||
+      row.operator !== target.operator) return null;
+  const address = record(row.address), previous = record(target.address);
+  if (address.street !== previous.street || address.number !== previous.number || address.city !== previous.city) return null;
+  const observation = readObservation(site, row, isolated, now().toISOString());
+  if (!observation) return null;
+  const confirmed = coordinate(row);
+  if ((source.longitude !== confirmed.longitude || source.latitude !== confirmed.latitude) &&
+      (![site, ...points].every(p => geodesicDistanceMeters(p, confirmed) <= germanGeographicMatchRadiusMeters) ||
+      !clearNeighbourhood(confirmed) || !await site.verifyGeographicSite(confirmed, deadline))) return null;
+  return {...observation, geographicSite:confirmed};
+}

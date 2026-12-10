@@ -1,0 +1,577 @@
+{
+  "attribution": "Ladepunkt-Verfügbarkeit: Ampeco Ltd. (EDRI) via Mobilithek, Open Data (freie Nutzung) (https://mobilithek.info/offers/972842599324557312; Lizenz: LICENSE_FREE_USE_OPEN_DATA, https://mobilithek.info/) · Ladepunkte: Ampeco Ltd. (EDRI) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/972837891969273856; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)",
+  "observations": {
+    "Berlin": [
+      {
+        "name": "Raststätte Avus, A100, 14055 Berlin",
+        "operator": null,
+        "distanceM": 0,
+        "lat": 52.501791,
+        "lon": 13.277195,
+        "maxPowerKw": 300,
+        "siteId": "1929",
+        "siteIds": [
+          "1929"
+        ],
+        "address": {
+          "street": "A100",
+          "number": null,
+          "postcode": "14055",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 300,
+            "count": 2
+          }
+        ],
+        "status": {
+          "free": 2,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 2,
+          "observedAt": "2026-12-10T05:35:10Z",
+          "stale": false
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Alte Allee, 14055 Berlin",
+        "operator": "E.ON Drive Infrastructure",
+        "distanceM": 0,
+        "lat": 52.501791,
+        "lon": 13.277195,
+        "maxPowerKw": 300,
+        "siteId": "52.501791,13.277195:cf9c2355284c",
+        "siteIds": [
+          "52.501791,13.277195:cf9c2355284c"
+        ],
+        "address": {
+          "street": "Alte Allee",
+          "number": "0",
+          "postcode": "14055",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 300,
+            "count": 2
+          }
+        ],
+        "status": null,
+        "fromRegister": true
+      },
+      {
+        "name": "Allego - Messe Berlin A115, Messedamm 24, 14055 Berlin",
+        "operator": "Allego",
+        "distanceM": 305,
+        "lat": 52.500261,
+        "lon": 13.273468,
+        "maxPowerKw": 150,
+        "siteId": "Allego-DELOC003711",
+        "siteIds": [
+          "Allego-DELOC003711"
+        ],
+        "address": {
+          "street": "Messedamm 24",
+          "number": null,
+          "postcode": "14055",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 150,
+            "count": 2
+          }
+        ],
+        "status": {
+          "free": 0,
+          "occupied": 2,
+          "outOfOrder": 0,
+          "total": 2,
+          "observedAt": "2026-12-09T16:49:50Z",
+          "stale": true
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Ladestation",
+        "operator": "GLS Mobility GmbH",
+        "distanceM": 461,
+        "lat": 52.499036,
+        "lon": 13.272129,
+        "maxPowerKw": 22,
+        "siteId": "3442",
+        "siteIds": [
+          "3442"
+        ],
+        "address": {
+          "street": null,
+          "number": null,
+          "postcode": null,
+          "city": null
+        },
+        "connectors": [
+          {
+            "type": "Typ 2",
+            "powerKw": 22,
+            "count": 8
+          }
+        ],
+        "status": {
+          "free": 8,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 8,
+          "observedAt": "2026-12-09T12:00:04Z",
+          "stale": true
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Berliner Stadtwerke Messe ICC Hammarskjöldplatz 3 HPC/AC, 14055 Berlin",
+        "operator": "Berliner Stadtwerke GmbH",
+        "distanceM": 533,
+        "lat": 52.50658,
+        "lon": 13.27747,
+        "maxPowerKw": 150,
+        "siteId": "76e43e81-d3d9-4e0a-bc96-67bc8b1f806a",
+        "siteIds": [
+          "76e43e81-d3d9-4e0a-bc96-67bc8b1f806a"
+        ],
+        "address": {
+          "street": "Hammarskjöldplatz 3",
+          "number": null,
+          "postcode": "14055",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 150,
+            "count": 2
+          },
+          {
+            "type": "Typ 2",
+            "powerKw": 22,
+            "count": 2
+          }
+        ],
+        "status": {
+          "free": 2,
+          "occupied": 2,
+          "outOfOrder": 0,
+          "total": 4,
+          "observedAt": "2026-12-10T05:49:37.833Z",
+          "stale": false
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Berliner Stadtwerke Dernburgstr. 57 AC, 14057 Berlin",
+        "operator": "Berliner Stadtwerke GmbH",
+        "distanceM": 636,
+        "lat": 52.505904,
+        "lon": 13.283708,
+        "maxPowerKw": 11,
+        "siteId": "e4e18414-e5bf-404e-9511-f081014b34f4",
+        "siteIds": [
+          "e4e18414-e5bf-404e-9511-f081014b34f4"
+        ],
+        "address": {
+          "street": "Dernburgstr. 57",
+          "number": null,
+          "postcode": "14057",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "Typ 2",
+            "powerKw": 11,
+            "count": 2
+          }
+        ],
+        "status": {
+          "free": 2,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 2,
+          "observedAt": "2026-12-10T05:49:37.833Z",
+          "stale": false
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Allego - Messe Berlin P17 Jafféstraße, P17 Jaffestr., 14055 Berlin",
+        "operator": "Allego",
+        "distanceM": 711,
+        "lat": 52.502078,
+        "lon": 13.266731,
+        "maxPowerKw": 150,
+        "siteId": "Allego-DELOC001359",
+        "siteIds": [
+          "Allego-DELOC001359"
+        ],
+        "address": {
+          "street": "P17 Jaffestr.",
+          "number": null,
+          "postcode": "14055",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 150,
+            "count": 2
+          },
+          {
+            "type": "Typ 2",
+            "powerKw": 3.68,
+            "count": 2
+          }
+        ],
+        "status": {
+          "free": 1,
+          "occupied": 2,
+          "outOfOrder": 0,
+          "total": 4,
+          "observedAt": "2026-12-05T15:58:29Z",
+          "stale": true
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "ubitricity Distributed Energy Systems UK Ltd. Ubierstraße 4, 14052 Berlin",
+        "operator": "Ubitricity",
+        "distanceM": 732,
+        "lat": 52.506175,
+        "lon": 13.269165,
+        "maxPowerKw": 3.7,
+        "siteId": "Ubitricity-15688",
+        "siteIds": [
+          "Ubitricity-15688"
+        ],
+        "address": {
+          "street": "Ubierstraße 4",
+          "number": null,
+          "postcode": "14052",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "Typ 2",
+            "powerKw": 3.7,
+            "count": 1
+          }
+        ],
+        "status": null,
+        "fromRegister": false
+      },
+      {
+        "name": "ubitricity Distributed Energy Systems UK Ltd. Ubierstraße 6, 14052 Berlin",
+        "operator": "Ubitricity",
+        "distanceM": 761,
+        "lat": 52.506789,
+        "lon": 13.269554,
+        "maxPowerKw": 3.7,
+        "siteId": "Ubitricity-15672",
+        "siteIds": [
+          "Ubitricity-15672"
+        ],
+        "address": {
+          "street": "Ubierstraße 6",
+          "number": null,
+          "postcode": "14052",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "Typ 2",
+            "powerKw": 3.7,
+            "count": 1
+          }
+        ],
+        "status": {
+          "free": 0,
+          "occupied": 1,
+          "outOfOrder": 0,
+          "total": 1,
+          "observedAt": "2026-12-04T07:08:14Z",
+          "stale": true
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Berliner Stadtwerke Bredtschneiderstr. 10 AC, 14057 Berlin",
+        "operator": "Berliner Stadtwerke GmbH",
+        "distanceM": 787,
+        "lat": 52.508722,
+        "lon": 13.27949,
+        "maxPowerKw": 11,
+        "siteId": "557424f9-b881-49e1-9870-2b9db08feff4",
+        "siteIds": [
+          "557424f9-b881-49e1-9870-2b9db08feff4"
+        ],
+        "address": {
+          "street": "Bredtschneiderstr. 10",
+          "number": null,
+          "postcode": "14057",
+          "city": "Berlin"
+        },
+        "connectors": [
+          {
+            "type": "Typ 2",
+            "powerKw": 11,
+            "count": 2
+          }
+        ],
+        "status": {
+          "free": 2,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 2,
+          "observedAt": "2026-12-10T05:49:37.833Z",
+          "stale": false
+        },
+        "fromRegister": false
+      }
+    ],
+    "Hamburg": [
+      {
+        "name": "Raststätte Harburger Berge West, 21077 Hamburg",
+        "operator": "E.ON Drive Infrastructure",
+        "distanceM": 8,
+        "lat": 53.423998,
+        "lon": 9.962849,
+        "maxPowerKw": 300,
+        "siteId": "53.423998,9.962849:cf9c2355284c",
+        "siteIds": [
+          "53.423998,9.962849:cf9c2355284c",
+          "53.424101,9.963027:cf9c2355284c"
+        ],
+        "address": {
+          "street": "Raststätte Harburger Berge West",
+          "number": "0",
+          "postcode": "21077",
+          "city": "Hamburg"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 300,
+            "count": 5
+          },
+          {
+            "type": "Typ 2",
+            "powerKw": 22,
+            "count": 1
+          }
+        ],
+        "status": null,
+        "fromRegister": true
+      },
+      {
+        "name": "Raststätte Harburger Berge West, A7, 21077 Hamburg",
+        "operator": null,
+        "distanceM": 8,
+        "lat": 53.424101,
+        "lon": 9.963027,
+        "maxPowerKw": 300,
+        "siteId": "2152",
+        "siteIds": [
+          "2152"
+        ],
+        "address": {
+          "street": "A7",
+          "number": null,
+          "postcode": "21077",
+          "city": "Hamburg"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 300,
+            "count": 4
+          }
+        ],
+        "status": {
+          "free": 4,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 4,
+          "observedAt": "2026-12-10T05:35:10Z",
+          "stale": false
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Raststätte Harburger Berge Ost, A7, 21077 Hamburg",
+        "operator": null,
+        "distanceM": 227,
+        "lat": 53.42415,
+        "lon": 9.966352,
+        "maxPowerKw": 300,
+        "siteId": "1853",
+        "siteIds": [
+          "1853"
+        ],
+        "address": {
+          "street": "A7",
+          "number": null,
+          "postcode": "21077",
+          "city": "Hamburg"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 300,
+            "count": 4
+          }
+        ],
+        "status": {
+          "free": 4,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 4,
+          "observedAt": "2026-12-10T05:35:10Z",
+          "stale": false
+        },
+        "fromRegister": false
+      },
+      {
+        "name": "Raststätte Harburger Berge Ost, 21077 Hamburg",
+        "operator": "E.ON Drive Infrastructure",
+        "distanceM": 227,
+        "lat": 53.42415,
+        "lon": 9.966352,
+        "maxPowerKw": 300,
+        "siteId": "53.424150,9.966352:cf9c2355284c",
+        "siteIds": [
+          "53.424150,9.966352:cf9c2355284c"
+        ],
+        "address": {
+          "street": "Raststätte Harburger Berge Ost",
+          "number": "0",
+          "postcode": "21077",
+          "city": "Hamburg"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 300,
+            "count": 4
+          }
+        ],
+        "status": null,
+        "fromRegister": true
+      }
+    ],
+    "Münster": [
+      {
+        "name": "Raststätte Münsterland West, 48161 Münster",
+        "operator": "E.ON Drive Infrastructure",
+        "distanceM": 0,
+        "lat": 51.945421,
+        "lon": 7.547842,
+        "maxPowerKw": 160,
+        "siteId": "51.945421,7.547842:cf9c2355284c",
+        "siteIds": [
+          "51.945421,7.547842:cf9c2355284c"
+        ],
+        "address": {
+          "street": "Raststätte Münsterland West",
+          "number": "0",
+          "postcode": "48161",
+          "city": "Münster"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 160,
+            "count": 2
+          }
+        ],
+        "status": null,
+        "fromRegister": true
+      },
+      {
+        "name": "Raststätte Münsterland West, A1, 48143 Münster",
+        "operator": null,
+        "distanceM": 0,
+        "lat": 51.945425,
+        "lon": 7.547842,
+        "maxPowerKw": 150,
+        "siteId": "2092",
+        "siteIds": [
+          "2092"
+        ],
+        "address": {
+          "street": "A1",
+          "number": null,
+          "postcode": "48143",
+          "city": "Münster"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 150,
+            "count": 1
+          },
+          {
+            "type": "CHAdeMO",
+            "powerKw": 62.5,
+            "count": 1
+          }
+        ],
+        "status": {
+          "free": 2,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 2,
+          "observedAt": "2026-12-10T05:35:10Z",
+          "stale": false
+        },
+        "fromRegister": false
+      }
+    ],
+    "Bremen": [
+      {
+        "name": "Parkplatz Mahndorfer Marsch, A1, 28307 Hemelingen",
+        "operator": null,
+        "distanceM": 0,
+        "lat": 53.027982,
+        "lon": 8.940329,
+        "maxPowerKw": 400,
+        "siteId": "4181",
+        "siteIds": [
+          "4181"
+        ],
+        "address": {
+          "street": "Mahndorfer Marsch",
+          "number": null,
+          "postcode": "28307",
+          "city": "Hemelingen"
+        },
+        "connectors": [
+          {
+            "type": "CCS2",
+            "powerKw": 400,
+            "count": 6
+          }
+        ],
+        "status": {
+          "free": 6,
+          "occupied": 0,
+          "outOfOrder": 0,
+          "total": 6,
+          "observedAt": "2026-12-10T05:35:10Z",
+          "stale": false
+        },
+        "fromRegister": false
+      }
+    ]
+  }
+}
