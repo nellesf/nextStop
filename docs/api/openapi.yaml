@@ -807,7 +807,9 @@ components:
           type: string
           format: date-time
           description: Context expiry only; never extends the freshness of a source observation.
-        refreshPending: { type: boolean }
+        refreshPending:
+          type: boolean
+          description: The batch may have an update pending, including a temporary delay before a site retry. An individual operator can already have complete counts.
         retryAfterSeconds: { type: integer, minimum: 1, maximum: 60 }
         candidates:
           type: array

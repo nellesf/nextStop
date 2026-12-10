@@ -5,16 +5,21 @@ enum LocalizedFormat {
   static func availability(
     _ availability: ParkAvailability,
     showAllUnknown: Bool,
+    isLoading: Bool = false,
     locale: Locale = .current,
     localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
   ) -> String? {
-    guard availability.totalCount > 0,
-      showAllUnknown || availability.unknownCount < availability.totalCount
-    else { return nil }
+    guard availability.totalCount > 0 else { return nil }
+    if availability.unknownCount == availability.totalCount {
+      if isLoading { return localize("ride.result.availability.loading") }
+      if !showAllUnknown { return nil }
+    }
     let available = Int64(availability.knownAvailableCount)
     let summary: String
     if availability.isComplete {
       summary = String(format: localize("ride.result.availability.complete.format"), locale: locale, available)
+    } else if isLoading {
+      summary = String(format: localize("ride.result.availability.updating.format"), locale: locale, available)
     } else {
       summary = String(format: localize("ride.result.availability.partial.format"), locale: locale,
         available, Int64(availability.unknownCount))

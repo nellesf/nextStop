@@ -4,7 +4,7 @@ import { eroundCatalogueTransferMilliseconds, eroundRegisterCheckMilliseconds } 
 import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, namedDirectoryTarget, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { readPowerGroups } from "./power-groups.js";
-import { ViaFreiTransport } from "./transport.js";
+import { TemporaryViaFreiFailure, ViaFreiTransport } from "./transport.js";
 
 export type { ViaFreiObservation, ViaFreiPowerGroup, ViaFreiSite } from "./observation.js";
 
@@ -26,7 +26,7 @@ export class ViaFreiClient {
     const now = this.now().getTime();
     while (this.started.length && this.started[0]! <= now - 60_000) this.started.shift();
     if (this.active >= maximumConcurrentReads || this.started.length >= maximumReadsPerMinute) {
-      throw new Error("ViaFrei site request limit reached.");
+      throw new TemporaryViaFreiFailure("ViaFrei site request limit reached.");
     }
     this.active++;
     this.started.push(now);

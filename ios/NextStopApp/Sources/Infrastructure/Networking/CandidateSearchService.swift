@@ -208,7 +208,7 @@ final class HTTPCandidateSearchService: CandidatePageSearching, ChargingAvailabi
     self.accessTokenProvider = accessTokenProvider
     self.load = load ?? { request in try await session.data(for: request) }
     availabilityService = HTTPChargingAvailabilityService(
-      baseURL: baseURL, accessTokenProvider: accessTokenProvider,
+      baseURL: baseURL, accessTokenProvider: accessTokenProvider, now: now,
       load: load ?? { request in try await session.data(for: request) }
     )
     self.now = now
@@ -289,7 +289,7 @@ final class HTTPCandidateSearchService: CandidatePageSearching, ChargingAvailabi
         let error = Self.error(for: httpResponse.statusCode, data: data, decoder: decoder)
         let delay =
           mayRetryTransientFailure && Self.isTransient(httpResponse, error: error)
-          ? retryDelay(for: httpResponse) : nil
+          ? httpResponse.retryDelay(at: now(), minimum: Self.transientRetryDelay, maximum: Self.maximumRetryAfter) : nil
         record(
           outcome: delay == nil ? .failure : .retryScheduled,
           category: httpResponse.statusCode == 429 ? .throttled : .http,
@@ -324,34 +324,6 @@ final class HTTPCandidateSearchService: CandidatePageSearching, ChargingAvailabi
     try Task.checkCancellation()
     try await sleep(seconds)
     try Task.checkCancellation()
-  }
-
-  private func retryDelay(for response: HTTPURLResponse) -> TimeInterval? {
-    guard let header = response.value(forHTTPHeaderField: "Retry-After") else {
-      return Self.transientRetryDelay
-    }
-    let value = header.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard value.utf8.count <= 64 else { return nil }
-    let requestedDelay: TimeInterval
-    if !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) }),
-      let seconds = TimeInterval(value), seconds.isFinite
-    {
-      requestedDelay = seconds
-    } else {
-      let formatter = DateFormatter()
-      formatter.locale = Locale(identifier: "en_US_POSIX")
-      formatter.timeZone = TimeZone(secondsFromGMT: 0)
-      formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-      formatter.isLenient = false
-      guard let retryAt = formatter.date(from: value), formatter.string(from: retryAt) == value
-      else {
-        return nil
-      }
-      requestedDelay = max(0, retryAt.timeIntervalSince(now()))
-    }
-    // Never shorten a server-requested backoff just to fit the interactive cap.
-    guard requestedDelay.isFinite, requestedDelay <= Self.maximumRetryAfter else { return nil }
-    return max(Self.transientRetryDelay, requestedDelay)
   }
 
   private static func isTransient(_ response: HTTPURLResponse, error: CandidateSearchServiceError)
@@ -846,4 +818,34 @@ private func parseServerDate(_ value: String) -> Date? {
     return date
   }
   return ISO8601DateFormatter().date(from: value)
+}
+
+extension HTTPURLResponse {
+  func retryDelay(at now: Date, minimum: TimeInterval, maximum: TimeInterval) -> TimeInterval? {
+    guard let header = value(forHTTPHeaderField: "Retry-After") else {
+      return minimum
+    }
+    let value = header.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard value.utf8.count <= 64 else { return nil }
+    let requestedDelay: TimeInterval
+    if !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) }),
+      let seconds = TimeInterval(value), seconds.isFinite
+    {
+      requestedDelay = seconds
+    } else {
+      let formatter = DateFormatter()
+      formatter.locale = Locale(identifier: "en_US_POSIX")
+      formatter.timeZone = TimeZone(secondsFromGMT: 0)
+      formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+      formatter.isLenient = false
+      guard let retryAt = formatter.date(from: value), formatter.string(from: retryAt) == value
+      else {
+        return nil
+      }
+      requestedDelay = max(0, retryAt.timeIntervalSince(now))
+    }
+    // Never shorten a server-requested backoff just to fit the caller’s deadline.
+    guard requestedDelay.isFinite, requestedDelay <= maximum else { return nil }
+    return max(minimum, requestedDelay)
+  }
 }

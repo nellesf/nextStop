@@ -17,6 +17,18 @@ const queue = cloudLiveRefreshConfiguration({
 });
 const unusedLeases = { acquire: () => assert.fail("A site request must not claim a nationwide provider lease"),
   finish: () => assert.fail("Unexpected provider lease completion") };
+void test("temporary site enqueue failures are distinguishable from disabled or denied site work", async () => {
+  for (const [status, code, transient] of [[503,14,true], [429,8,true], [204,7,false], [403,16,false]] as const) {
+    const http = new HTTPRefreshSignal("http://worker:8091/refresh",secret,() => Promise.resolve(new Response(null,{status})));
+    const cloud = new CloudTasksRefreshSignal(queue,{
+      createTask:() => Promise.reject(Object.assign(new Error("task not confirmed"), {code})), close:() => Promise.resolve(),
+    });
+    for (const signal of [http,cloud]) {
+      if (transient) await assert.rejects(signal.signal(job));
+      else assert.equal(await signal.signal(job),false);
+    }
+  }
+});
 const unusedDownload = () => assert.fail("Unexpected nationwide download");
 
 void test("Cloud Tasks coalesces duplicate site requests per minute and distinguishes both projection and anchor", async () => {

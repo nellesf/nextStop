@@ -124,6 +124,8 @@
 "ride.error.route_unavailable" = "Apple Maps konnte keine Fahrroute zu diesem Ziel berechnen. Prüfe die Verbindung oder das Fahrziel.";
 "ride.error.title" = "Fahrt konnte nicht vorbereitet werden";
 "ride.result.availability.complete.format" = "%lld frei gemeldet";
+"ride.result.availability.loading" = "Belegung wird abgefragt …";
+"ride.result.availability.updating.format" = "%lld frei gemeldet · Weitere Belegung wird abgefragt …";
 "ride.result.availability.partial.format" = "%lld frei gemeldet, %lld unbekannt";
 "ride.result.availability.stale.format" = "%@ · Ältere Meldung vom %@";
 "ride.result.driving_distance_to_stop.format" = "%lld km bis zum Ladestopp";

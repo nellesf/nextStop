@@ -16,6 +16,8 @@ interface Row {
   readonly refreshSiteIds: string[];
   readonly powerGroupSiteIds: string[];
   readonly siteRefreshPending: boolean;
+  readonly siteRetryAt: Date | null;
+  readonly missingStatusSiteIds: string[];
   readonly refreshProviders: LiveProviderId[];
 }
 
@@ -53,9 +55,13 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     });
     const refreshSiteIds = [...new Set(result.rows.flatMap((row) => row.refreshSiteIds))];
     const powerGroupSiteIds = [...new Set(result.rows.flatMap((row) => row.powerGroupSiteIds))];
+    const missingStatusSiteIds = result.rows.flatMap((row) => row.missingStatusSiteIds);
+    const retryAt = Math.min(...result.rows.flatMap((row) => row.siteRetryAt ? [row.siteRetryAt.getTime()] : []));
     return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort(),
       ...(refreshSiteIds.length ? { refreshSiteIds } : {}),
       ...(powerGroupSiteIds.length ? { powerGroupSiteIds } : {}),
+      ...(missingStatusSiteIds.length ? { missingStatusSiteIds } : {}),
+      ...(Number.isFinite(retryAt) ? { siteRetryAt: new Date(retryAt) } : {}),
       ...(result.rows.some((row) => row.siteRefreshPending) ? { siteRefreshPending: true } : {}) };
   }
 
@@ -180,6 +186,8 @@ WITH requested AS (
     min(observed_at) FILTER (WHERE reported_stale AND known_available + known_unavailable > 0) AS stale_report_at,
     array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh) AS refresh_sites,
     array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh AND requires_group) AS group_sites,
+    array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh AND missing_status) AS missing_sites,
+    min(retry_at) AS retry_at,
     bool_or(refresh_pending) AS refresh_pending
   FROM viafrei_targets GROUP BY id
 ), candidate_totals AS (
@@ -204,5 +212,6 @@ SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swis
   candidate.unavailable + coalesce(site.unavailable,0) + coalesce(cabinet.unavailable,0) AS "knownUnavailable",
   least(candidate.observed_at, site.observed_at, cabinet.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",
   coalesce(site.refresh_sites, '{}'::uuid[]) AS "refreshSiteIds", coalesce(site.group_sites, '{}'::uuid[]) AS "powerGroupSiteIds",
+  coalesce(site.missing_sites, '{}'::uuid[]) AS "missingStatusSiteIds", site.retry_at AS "siteRetryAt",
   coalesce(site.refresh_pending,false) AS "siteRefreshPending"
 FROM candidate_totals candidate LEFT JOIN site_totals site USING (id) LEFT JOIN possible_shared_totals cabinet USING (id)`;

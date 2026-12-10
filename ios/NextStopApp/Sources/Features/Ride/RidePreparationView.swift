@@ -598,7 +598,11 @@ struct RidePreparationView: View {
           .font(.caption.monospacedDigit())
           .foregroundStyle(.secondary)
 
-        if let status = LocalizedFormat.availability(operatorAvailability, showAllUnknown: true) {
+        if let status = LocalizedFormat.availability(
+          operatorAvailability, showAllUnknown: true,
+          isLoading: availability.isLoading(
+            for: result, operatorName: chargingOperator.name, context: viewModel.availabilityContext))
+        {
           Text(verbatim: status)
             .font(.caption.weight(.medium).monospacedDigit())
         }

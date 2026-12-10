@@ -23,7 +23,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
   private var availability = RideAvailabilityController(fetcher: nil)
   private weak var availabilityTemplate: CPPointOfInterestTemplate?
   private weak var operatorTemplate: CPListTemplate?
-  private var hasAvailabilityContext = false
+  private var availabilityContext: String?
   private var placeTask: Task<Void, Never>?
   private var placeRequestID: UUID?
   private var mapsLauncher: (any CarPlayAppleMapsLaunching)?
@@ -752,9 +752,9 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     guard let criteria = draftController.draft?.criteria else {
       return
     }
-    hasAvailabilityContext = outcome.availabilityContext != nil
+    availabilityContext = outcome.availabilityContext
     let presentation = presenter.results(
-      outcome, criteria: criteria, availability: operatorAvailability)
+      outcome, criteria: criteria, isLoading: operatorAvailabilityIsLoading, availability: operatorAvailability)
     resultsByID = Dictionary(
       uniqueKeysWithValues: outcome.results.map { ($0.id, $0) }
     )
@@ -863,13 +863,17 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     availability.cancel()
     availabilityTemplate = nil
     operatorTemplate = nil
-    hasAvailabilityContext = false
+    availabilityContext = nil
+  }
+
+  private func operatorAvailabilityIsLoading(_ result: RouteSearchResult, _ name: String) -> Bool {
+    availability.isLoading(for: result, operatorName: name, context: availabilityContext)
   }
 
   private func operatorAvailability(
     _ result: RouteSearchResult, _ name: String
   ) -> ParkAvailability {
-    availability.availability(for: result, operatorName: name, onDemand: hasAvailabilityContext)
+    availability.availability(for: result, operatorName: name, onDemand: availabilityContext != nil)
   }
 
   private func refreshAvailability(
@@ -886,7 +890,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
           interfaceController?.templates.contains(where: { $0 === template }) == true
         else { return }
         let updated = presenter.results(
-          outcome, criteria: criteria, availability: operatorAvailability)
+          outcome, criteria: criteria, isLoading: operatorAvailabilityIsLoading, availability: operatorAvailability)
         let details = Dictionary(
           uniqueKeysWithValues: updated.points.map { ($0.id, $0.detailSummary) })
         // Reuse the same POIs/buttons/selection; do not rebuild navigation or replace a screen.
@@ -900,7 +904,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
         if let operatorTemplate, let resultID = operatorTemplate.userInfo as? UUID,
           let result = resultsByID[resultID]
         {
-          let rows = presenter.operators(for: result, availability: operatorAvailability)
+          let rows = presenter.operators(for: result, isLoading: operatorAvailabilityIsLoading, availability: operatorAvailability)
           let detailsByName = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0.detail) })
           for case let item as CPListItem in operatorTemplate.sections.first?.items ?? [] {
             if let name = item.text, let detail = detailsByName[name] {
@@ -1031,7 +1035,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     result: RouteSearchResult,
     offset: Int
   ) {
-    let operators = presenter.operators(for: result, availability: operatorAvailability)
+    let operators = presenter.operators(for: result, isLoading: operatorAvailabilityIsLoading, availability: operatorAvailability)
     let pageSize = max(1, CPListTemplate.maximumItemCount)
     let page = operators.dropFirst(offset).prefix(pageSize)
     let items = page.map { chargingOperator in

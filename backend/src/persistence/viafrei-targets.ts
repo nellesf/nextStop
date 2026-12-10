@@ -128,6 +128,10 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     (report.value IS NOT NULL AND ((report.value->>'stale')::boolean OR
       (cache.observation->>'stale')::boolean OR cache.last_attempt_failed)) AS reported_stale,
     ((cache.lease_token IS NOT NULL AND cache.next_attempt_at > $7) OR report.ready_for_reread) AS refresh_pending,
+    CASE WHEN recovery.missing_status AND cache.lease_token IS NULL THEN
+      CASE WHEN cache.last_attempt_failed AND cache.next_attempt_at > $7 THEN cache.next_attempt_at
+        WHEN recovery.group_retry_at > $7 THEN recovery.group_retry_at END END AS retry_at,
+    recovery.missing_status AS missing_status,
     inv.total > scope.total AS requires_group,
     (NOT report.ready_for_reread AND ${viaFreiRefreshDueSQL("inv.total > scope.total", "$7::timestamptz")}) AS needs_refresh
   FROM viafrei_anchors scope JOIN nextstop.normalized_charging_locations a
@@ -169,12 +173,23 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
         AND rival.observation->>'sourceRecordId'=cache.observation->>'sourceRecordId'
         AND (rival.observation->>'fetchedAt')::timestamptz <= receipt.proof_at
         AND (rival.observation->>'operator'<>'eround' OR rival.observation->>'inventoryHash'=cache.observation->>'inventoryHash'))
-    THEN CASE WHEN inv.total=scope.total AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
-      THEN cache.observation ELSE subgroup.value END END AS value) eligible
+    THEN cache.observation END AS value) verified
+  CROSS JOIN LATERAL (SELECT CASE WHEN verified.value IS NOT NULL THEN
+      CASE WHEN inv.total=scope.total AND (verified.value->>'minimumReportedPowerKW')::numeric >= $3
+        THEN verified.value ELSE subgroup.value END END AS value) eligible
   CROSS JOIN LATERAL (SELECT CASE WHEN received.fetched_at <= $7 THEN eligible.value END AS value,
     (received.fetched_at > $7 AND cache.lease_token IS NULL AND NOT cache.last_attempt_failed
       AND cache.next_attempt_at > receipt.proof_at AND
       ((eligible.value->>'knownAvailable')::int + (eligible.value->>'knownUnavailable')::int) > 0) IS TRUE AS ready_for_reread) report
+  CROSS JOIN LATERAL (SELECT cache.conflict_at IS NULL AND (cache.observation->>'terminalFailure') IS DISTINCT FROM 'true'
+      AND ((cache.observation IS NULL AND (cache.anchor_id IS NULL OR cache.last_attempt_failed OR cache.lease_token IS NOT NULL))
+        OR (report.value->>'unknown')::int > 0
+        OR (inv.total>scope.total AND verified.value->>'powerGroupsTransportFailed'='true'
+          AND NOT (verified.value ? 'powerGroupsConflictAt') AND report.value IS NULL))
+      AS missing_status,
+    CASE WHEN inv.total>scope.total AND verified.value->>'powerGroupsTransportFailed'='true'
+      AND NOT (verified.value ? 'powerGroupsConflictAt') THEN
+      (verified.value->>'powerGroupsCheckedAt')::timestamptz + interval '5 minutes' END AS group_retry_at) recovery
   WHERE ${anchorValid('$7')} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
     AND (inv.total=scope.total OR (inv.single_outlet_groups AND (inv.has_threshold OR
       (inv.fully_identified AND ${inDirectory("operators","a.operator_name")}))))

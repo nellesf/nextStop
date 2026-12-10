@@ -19,15 +19,24 @@ struct RideAvailabilityRefreshIdentity: Hashable {
 final class RideAvailabilityController: ObservableObject {
   typealias Sleep = @MainActor (TimeInterval) async throws -> Void
   private typealias Reading = (value: ParkAvailability, expiresAt: Date)
-  // Keep the first update quick. A site read queued behind another provider may take over a minute.
-  static let displayRetryDelays: [TimeInterval] = [10, 30, 90]
+  // A read inside the backend's one-minute refresh interval can observe a completed,
+  // unmatched site without starting a new upstream refresh.
+  private static let retryDelays: [TimeInterval] = [10, 30, 45]
+  private static let transportRetryDelays: [TimeInterval] = [10, 30, 90, 180, 300]
+  private struct ScheduledRead {
+    var nextRead: Date
+    var pendingReads = 0
+    var consecutiveFailures = 0
+  }
   @Published private var readings: [ChargingAvailabilitySelection: Reading] = [:]
+  @Published private var loading: Set<ChargingAvailabilitySelection> = []
   private let fetcher: (any ChargingAvailabilityFetching)?
   private let now: @MainActor () -> Date
   private let sleep: Sleep
   private var generation = UUID()
+  private var startedContext: String?
   private var expirationTask: Task<Void, Never>?
-  private var fetchTask: Task<ChargingAvailabilityBatch, Error>?
+  private var updateTask: Task<Void, Never>?
 
   init(
     fetcher: (any ChargingAvailabilityFetching)?,
@@ -40,12 +49,26 @@ final class RideAvailabilityController: ObservableObject {
   }
 
   func cancel() {
+    stopTasks()
+    loading = []
+    readings = [:]
+  }
+
+  private func stopTasks() {
     generation = UUID()
-    fetchTask?.cancel()
-    fetchTask = nil
+    updateTask?.cancel()
+    updateTask = nil
     expirationTask?.cancel()
     expirationTask = nil
-    readings = [:]
+  }
+
+  func isLoading(
+    for result: RouteSearchResult, operatorName: String, context: String?
+  ) -> Bool {
+    guard let context, fetcher != nil else { return false }
+    return ChargingAvailabilitySelection.operatorSelections(for: result).contains {
+      $0.operatorNames == [operatorName] && (startedContext != context || loading.contains($0))
+    }
   }
 
   func availability(
@@ -110,11 +133,16 @@ final class RideAvailabilityController: ObservableObject {
     onChange: @escaping @MainActor () -> Void = {}
   ) async {
     guard !Task.isCancelled else { return }
-    cancel()
+    stopTasks()
     let currentGeneration = generation
-    guard isActive else { return }
+    let context = outcome.availabilityContext
     let displayTime = now()
-    guard let context = outcome.availabilityContext else {
+    readings = isActive && startedContext == context
+      ? readings.filter { $0.value.expiresAt > displayTime } : [:]
+    startedContext = context
+    guard isActive, let context else {
+      loading = []
+      guard isActive else { return }
       let deadlines = outcome.results.flatMap(\.candidates).compactMap { candidate -> Date? in
         let value = candidate.park.availability
         guard candidate.park.operatorChargingPoints.count == 1, value.isCurrent(at: displayTime)
@@ -127,68 +155,145 @@ final class RideAvailabilityController: ObservableObject {
     }
     let selections = outcome.results.flatMap(ChargingAvailabilitySelection.operatorSelections)
     let missing = selections.filter { selection in
-      guard let initial = outcome.initialAvailability[selection] else { return true }
-      if initial.expiresAt > displayTime {
+      let initial = outcome.initialAvailability[selection]
+      if let initial, initial.expiresAt > displayTime, readings[selection] == nil {
         readings[selection] = (initial.value, initial.expiresAt)
       }
+      if readings[selection]?.value.isComplete == true { return false }
+      guard let initial else { return true }
       return initial.refreshPending || initial.refreshAfter <= displayTime
         || (initial.value.unknownCount < initial.value.totalCount && initial.expiresAt <= displayTime)
     }
-    if !readings.isEmpty {
-      onChange()
-      scheduleExpiration(generation: currentGeneration, onChange: onChange)
-    }
+    loading = fetcher == nil ? [] : Set(missing)
+    onChange()
+    scheduleExpiration(generation: currentGeneration, onChange: onChange)
     guard let fetcher, !missing.isEmpty else { return }
-    var batches = ChargingAvailabilitySelection.displayBatches(missing)
-    if missing.allSatisfy({ outcome.initialAvailability[$0]?.refreshPending == true }),
-      let retryAt = missing.compactMap({ outcome.initialAvailability[$0]?.refreshAfter }).min(),
-      retryAt > displayTime
-    {
-      do { try await sleep(min(30, retryAt.timeIntervalSince(displayTime))) } catch { return }
+    var schedule: [ChargingAvailabilitySelection: ScheduledRead] = [:]
+    for selection in missing {
+      let initial = outcome.initialAvailability[selection]
+      let nextRead = initial?.refreshPending == true ? initial?.refreshAfter : nil
+      schedule[selection] = ScheduledRead(nextRead: nextRead ?? displayTime)
     }
-    for attempt in 0...Self.displayRetryDelays.count {
-      var pending: [[ChargingAvailabilitySelection]] = []
-      var serverDelay: TimeInterval = 0
+    let task = Task {
+      await readWhilePending(schedule, context: context, fetcher: fetcher,
+        generation: currentGeneration, onChange: onChange)
+    }
+    updateTask = task
+    await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    if generation == currentGeneration {
+      updateTask = nil
+      if !loading.isEmpty {
+        loading = []
+        onChange()
+      }
+    }
+  }
+
+  private func readWhilePending(
+    _ initial: [ChargingAvailabilitySelection: ScheduledRead], context: String,
+    fetcher: any ChargingAvailabilityFetching, generation expectedGeneration: UUID,
+    onChange: @escaping @MainActor () -> Void
+  ) async {
+    var schedule = initial
+    var pollTime = now()
+    var deadline = pollTime.addingTimeInterval(ChargingAvailabilityBatch.maximumContextLifetime)
+    var endpointRetryAt = pollTime
+    var pass = 0
+    while let earliest = schedule.values.map(\.nextRead).min() {
+      let readyAt = min(deadline, max(earliest, endpointRetryAt))
+      pollTime = max(pollTime, now())
+      if readyAt > pollTime {
+        do { try await sleep(readyAt.timeIntervalSince(pollTime)) } catch { return }
+        pollTime = max(readyAt, now())
+      }
+      guard !Task.isCancelled, generation == expectedGeneration, pollTime < deadline else { return }
+      let due = schedule.compactMap { $0.value.nextRead <= pollTime ? $0.key : nil }
+      let batches = ChargingAvailabilitySelection.displayBatches(due).flatMap { batch in
+        // The server supplies one pending bit per request. Isolate one unresolved
+        // selection in turn, so another site's job cannot keep a terminal row loading.
+        guard pass > 0, batch.count > 1 else { return [batch] }
+        var remainder = batch
+        let isolated = remainder.remove(at: (pass - 1) % batch.count)
+        return [remainder, [isolated]]
+      }.sorted { lhs, rhs in
+        // After an endpoint-wide backoff, let previously deferred batches go first.
+        lhs.compactMap { schedule[$0]?.nextRead }.min()! < rhs.compactMap { schedule[$0]?.nextRead }.min()!
+      }
       for batch in batches {
-        guard !Task.isCancelled, generation == currentGeneration else { return }
-        let task = Task {
-          try await fetcher.fetchAvailability(context: context, candidates: batch)
-        }
-        fetchTask = task
+        guard !Task.isCancelled, generation == expectedGeneration, now() < deadline else { return }
         do {
-          let response = try await withTaskCancellationHandler {
-            try await task.value
-          } onCancel: {
-            task.cancel()
-          }
-          guard !Task.isCancelled, generation == currentGeneration else { return }
-          fetchTask = nil
+          let response = try await fetcher.fetchAvailability(context: context, candidates: batch)
+          guard !Task.isCancelled, generation == expectedGeneration else { return }
+          deadline = min(deadline, response.contextExpiresAt)
+          pollTime = max(pollTime, now())
+          guard pollTime < deadline else { return }
           guard Set(response.candidates.keys) == Set(batch.map(\.id)),
-            batch.allSatisfy({ response.candidates[$0.id]?.totalCount == $0.expectedChargingPoints }
-            )
-          else { continue }
+            batch.allSatisfy({ response.candidates[$0.id]?.totalCount == $0.expectedChargingPoints })
+          else { throw ChargingAvailabilityError.invalidResponse }
           for selection in batch {
             guard let value = response.candidates[selection.id] else { continue }
-            let expiry = min(
-              response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt)
-            readings[selection] = expiry > now() ? (value, expiry) : nil
+            store(value, for: selection, from: response)
+            if response.refreshPending, !value.isComplete, var entry = schedule[selection] {
+              let delay = Self.retryDelays[min(entry.pendingReads, Self.retryDelays.count - 1)]
+              entry.nextRead = pollTime.addingTimeInterval(max(delay, response.retryAfterSeconds ?? 0))
+              entry.pendingReads += 1
+              entry.consecutiveFailures = 0
+              schedule[selection] = entry
+            } else {
+              schedule[selection] = nil
+            }
           }
-          onChange()
-          scheduleExpiration(generation: currentGeneration, onChange: onChange)
-          if response.refreshPending {
-            pending.append(batch)
-            serverDelay = max(serverDelay, min(response.retryAfterSeconds ?? 0, 60))
-          }
+          scheduleExpiration(generation: expectedGeneration, onChange: onChange)
+        } catch ChargingAvailabilityError.contextUnavailable {
+          return
         } catch {
-          guard !Task.isCancelled, generation == currentGeneration else { return }
-          fetchTask = nil
-          // Other operators and parks may still have usable readings.
+          guard !Task.isCancelled, generation == expectedGeneration else { return }
+          if let retryAfter = Self.retryDelay(after: error) {
+            pollTime = max(pollTime, now())
+            endpointRetryAt = pollTime.addingTimeInterval(max(Self.transportRetryDelays[0], retryAfter))
+            for selection in batch {
+              guard var entry = schedule[selection] else { continue }
+              let delay = Self.transportRetryDelays[min(entry.consecutiveFailures, Self.transportRetryDelays.count - 1)]
+              entry.nextRead = max(endpointRetryAt, pollTime.addingTimeInterval(delay))
+              entry.consecutiveFailures += 1
+              schedule[selection] = entry
+            }
+            break
+          }
+          for selection in batch { schedule[selection] = nil }
         }
+        loading.subtract(batch.filter { schedule[$0] == nil })
+        onChange()
       }
-      guard !pending.isEmpty, attempt < Self.displayRetryDelays.count else { return }
-      batches = pending
-      do { try await sleep(max(serverDelay, Self.displayRetryDelays[attempt])) } catch { return }
+      pass += 1
     }
+  }
+
+  private func store(
+    _ value: ParkAvailability, for selection: ChargingAvailabilitySelection,
+    from response: ChargingAvailabilityBatch
+  ) {
+    let displayTime = now()
+    if response.refreshPending, let previous = readings[selection], previous.expiresAt > displayTime,
+      value.unknownCount > previous.value.unknownCount,
+      value.knownAvailableCount <= previous.value.knownAvailableCount,
+      value.knownUnavailableCount <= previous.value.knownUnavailableCount
+    {
+      // Keep the last consistent reading with its original expiry while the source fills the gap.
+      return
+    }
+    let expiry = min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt)
+    readings[selection] = expiry > displayTime ? (value, expiry) : nil
+  }
+
+  private static func retryDelay(after error: Error) -> TimeInterval? {
+    if let failure = error as? ChargingAvailabilityError, case .temporarilyUnavailable(let delay) = failure {
+      return delay
+    }
+    guard let code = (error as? URLError)?.code,
+      [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotFindHost,
+        .cannotConnectToHost, .dnsLookupFailed].contains(code) else { return nil }
+    return 0
   }
 
   private func scheduleExpiration(

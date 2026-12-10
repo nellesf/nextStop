@@ -18,6 +18,12 @@ retains the last accepted snapshot. German status-change timestamps do not expir
 The German refresh interval uses the last successful check. Swiss observations
 expire after five minutes, including during an outage.
 
+To check a cold JET site, open the result list once and leave it visible.
+Record the first status on the operator row and its next update in the same
+search. The client can resolve pending counts using the original signed context.
+A new search can already see a warm cache and cannot verify that transition.
+Keep the provider's observation time separate from the time the worker fetched it.
+
 | Worker provider ID | Operator publication | Delivery |
 | --- | --- | --- |
 | `chargecloud` | [chargecloud, Mobilithek](https://mobilithek.info/offers/980862594474274816) | MobiData BW source `datex2_chargecloud`, then anonymous DATEX II fallback |

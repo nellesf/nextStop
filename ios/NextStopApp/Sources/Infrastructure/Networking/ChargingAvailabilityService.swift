@@ -67,6 +67,7 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
 }
 
 struct ChargingAvailabilityBatch: Sendable {
+  static let maximumContextLifetime: TimeInterval = 3_600
   let generatedAt: Date
   let contextExpiresAt: Date
   let refreshPending: Bool
@@ -76,6 +77,8 @@ struct ChargingAvailabilityBatch: Sendable {
 
 enum ChargingAvailabilityError: Error, Equatable {
   case unavailable
+  case contextUnavailable
+  case temporarilyUnavailable(retryAfter: TimeInterval)
   case invalidResponse
 }
 
@@ -91,14 +94,17 @@ final class HTTPChargingAvailabilityService: ChargingAvailabilityFetching {
   typealias Load = @MainActor (URLRequest) async throws -> (Data, URLResponse)
   private let baseURL: URL?
   private let accessTokenProvider: (any SearchAccessTokenProviding)?
+  private let now: @MainActor () -> Date
   private let load: Load
 
   init(
     baseURL: URL?, accessTokenProvider: (any SearchAccessTokenProviding)?,
+    now: @escaping @MainActor () -> Date = Date.init,
     load: @escaping Load
   ) {
     self.baseURL = baseURL
     self.accessTokenProvider = accessTokenProvider
+    self.now = now
     self.load = load
   }
 
@@ -144,6 +150,13 @@ final class HTTPChargingAvailabilityService: ChargingAvailabilityFetching {
         throw ChargingAvailabilityError.invalidResponse
       }
       if response.statusCode == 401, attempt == 0 { continue }
+      if response.statusCode == 409 { throw ChargingAvailabilityError.contextUnavailable }
+      if response.statusCode == 408 || response.statusCode == 429 || (500...599).contains(response.statusCode) {
+        guard let delay = response.retryDelay(at: now(), minimum: 0,
+          maximum: ChargingAvailabilityBatch.maximumContextLifetime)
+        else { throw ChargingAvailabilityError.unavailable }
+        throw ChargingAvailabilityError.temporarilyUnavailable(retryAfter: delay)
+      }
       guard response.statusCode == 200 else { throw ChargingAvailabilityError.unavailable }
       do {
         return try JSONDecoder().decode(AvailabilityResponseDTO.self, from: data)

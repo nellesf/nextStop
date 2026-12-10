@@ -166,7 +166,8 @@ final class ChargingAvailabilityTests: XCTestCase {
             lastLiveObservationAt: fixture.now)
         ])
     }
-    let controller = RideAvailabilityController(fetcher: fetcher, now: { fixture.now })
+    let controller = RideAvailabilityController(
+      fetcher: fetcher, now: { fixture.now }, sleep: skipRetryWait)
     defer { controller.cancel() }
     await controller.refresh(
       RideCandidateSearchOutcome(
@@ -353,13 +354,13 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(overlay.totalCount, 4)
   }
 
-  func testDisplayPicksUpStatusPublishedAt112SecondsWithinThreeFollowups() async throws {
+  func testVisibleListAutomaticallyPicksUpQueuedStatusBeyondThreeFollowups() async throws {
     let fixture = try Fixture()
     var requests = 0
     var delays: [TimeInterval] = []
     let fetcher = Fetcher { _, _ in
       requests += 1
-      let completed = delays.reduce(0, +) >= 112
+      let completed = delays.reduce(0, +) >= 345
       return try fixture.batch(available: completed ? 2 : 0, pending: !completed)
     }
     let controller = RideAvailabilityController(
@@ -372,25 +373,120 @@ final class ChargingAvailabilityTests: XCTestCase {
         delays.append(seconds)
       })
     defer { controller.cancel() }
-    await controller.refresh(fixture.outcome())
-    XCTAssertEqual(requests, 4)
-    XCTAssertEqual(delays, [10, 30, 90])
+    func isLoading() -> Bool {
+      controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context")
+    }
+    XCTAssertTrue(isLoading(), "Already loading before the view starts its task")
+    var sawTerminal = false
+    await controller.refresh(fixture.outcome()) {
+      if !isLoading() { sawTerminal = true }
+    }
+    XCTAssertGreaterThan(requests, 4)
+    XCTAssertEqual(delays, [10, 30, 45, 45, 45, 45, 45, 45, 45])
+    XCTAssertTrue(sawTerminal)
+    XCTAssertFalse(isLoading())
     XCTAssertEqual(
       controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
         .knownAvailableCount, 2)
   }
 
-  func testContinuouslyPendingRefreshStopsAndKeepsUnknownResults() async throws {
+  func testRepeatedPendingAcknowledgementsStopAtTheSignedContextDeadline() async throws {
     let fixture = try Fixture()
-    let fetcher = Fetcher { _, _ in try fixture.batch(available: 0, pending: true) }
+    var now = fixture.now
+    let deadline = now.addingTimeInterval(185)
+    let fetcher = Fetcher { _, _ in
+      let value = try fixture.batch(available: 0, pending: true)
+      return ChargingAvailabilityBatch(generatedAt: now, contextExpiresAt: deadline,
+        refreshPending: true, retryAfterSeconds: 55, candidates: value.candidates)
+    }
     let controller = RideAvailabilityController(
-      fetcher: fetcher, now: { fixture.now }, sleep: { _ in })
+      fetcher: fetcher, now: { now }, sleep: { now.addTimeInterval($0) })
     await controller.refresh(fixture.outcome())
     XCTAssertEqual(fetcher.requests.count, 4)
+    XCTAssertEqual(now, deadline)
+    XCTAssertFalse(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
     XCTAssertEqual(
       controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
         .unknownCount, 4)
     controller.cancel()
+  }
+
+  func testPendingBatchDropsCompleteRowsAndIsolatesTerminalUnknownFromQueuedSite() async throws {
+    let ready = try Fixture(), terminal = try Fixture(), queued = try Fixture()
+    let fixtures = [ready, terminal, queued]
+    let outcome = RideCandidateSearchOutcome(results: fixtures.map(\.result),
+      coverage: ready.outcome().coverage, availabilityContext: "context")
+    var queuedReads = 0
+    let fetcher = Fetcher { context, selections in
+      XCTAssertEqual(context, "context")
+      let ids = Set(selections.map(\.id))
+      if ids.contains(queued.result.id) { queuedReads += 1 }
+      let pending = ids.contains(queued.result.id)
+      var values: [UUID: ParkAvailability] = [:]
+      for fixture in fixtures where ids.contains(fixture.result.id) {
+        let count = fixture.result.id == ready.result.id || (fixture.result.id == queued.result.id && queuedReads >= 5) ? 4 : 0
+        values[fixture.result.id] = try fixture.batch(available: count).candidates[fixture.result.id]
+      }
+      return ChargingAvailabilityBatch(generatedAt: ready.now, contextExpiresAt: ready.now.addingTimeInterval(3_600),
+        refreshPending: pending, retryAfterSeconds: 2, candidates: values)
+    }
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { ready.now }, sleep: skipRetryWait)
+    defer { controller.cancel() }
+    await controller.refresh(outcome)
+    let requests = fetcher.requests.flatMap { $0 }.map(\.id)
+    XCTAssertEqual(requests.filter { $0 == ready.result.id }.count, 1)
+    XCTAssertEqual(requests.filter { $0 == terminal.result.id }.count, 2)
+    XCTAssertEqual(requests.filter { $0 == queued.result.id }.count, 5)
+    for (fixture, expected) in [(ready, 4), (terminal, 0), (queued, 4)] {
+      XCTAssertFalse(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
+      XCTAssertEqual(controller.availability(for: fixture.result, operatorName: "Confirmed",
+        onDemand: true).knownAvailableCount, expected)
+    }
+  }
+
+  func testPendingRetainsKnownReadingThroughConnectionLossAndTransientEmptyResponse() async throws {
+    let fixture = try Fixture()
+    var attempts = 0
+    let fetcher = Fetcher { _, _ in
+      attempts += 1
+      switch attempts {
+      case 1: return try fixture.batch(available: 2, pending: true)
+      case 2...5: throw URLError(.networkConnectionLost)
+      case 6: return try fixture.batch(available: 0, pending: true)
+      default:
+        return ChargingAvailabilityBatch(generatedAt: fixture.now, contextExpiresAt: fixture.now.addingTimeInterval(900),
+          refreshPending: false, retryAfterSeconds: nil, candidates: [fixture.result.id:
+            try ParkAvailability(knownAvailableCount: 0, knownUnavailableCount: 4, unknownCount: 0,
+              totalCount: 4, lastLiveObservationAt: fixture.now)])
+      }
+    }
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { fixture.now }, sleep: skipRetryWait)
+    defer { controller.cancel() }
+    await controller.refresh(fixture.outcome()) {
+      if (1...6).contains(attempts) {
+        XCTAssertEqual(controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true).knownAvailableCount, 2)
+        XCTAssertTrue(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
+      }
+    }
+    XCTAssertEqual(attempts, 7)
+    XCTAssertEqual(controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true).knownUnavailableCount, 4)
+  }
+
+  func testLeavingVisibleResultsCancelsPendingSleepAndHidesLoadingWithoutAnotherRequest() async throws {
+    let fixture = try Fixture()
+    let fetcher = Fetcher { _, _ in try fixture.batch(available: 0, pending: true) }
+    let waiting = expectation(description: "waiting for queued site")
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { fixture.now }, sleep: { _ in
+      waiting.fulfill()
+      try await Task.sleep(for: .seconds(600))
+    })
+    let refresh = Task { await controller.refresh(fixture.outcome()) }
+    await fulfillment(of: [waiting], timeout: 2)
+    XCTAssertTrue(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
+    controller.cancel()
+    await refresh.value
+    XCTAssertFalse(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
+    XCTAssertEqual(fetcher.requests.count, 1)
   }
 
   func testOldSearchCompletionCannotPublishAfterCancellation() async throws {
@@ -486,8 +582,13 @@ final class ChargingAvailabilityTests: XCTestCase {
           ]
         )
       }
-      let controller = RideAvailabilityController(fetcher: fetcher, now: { fixture.now })
+      var now = fixture.now
+      let controller = RideAvailabilityController(
+        fetcher: fetcher, now: { now }, sleep: { now.addTimeInterval($0) })
       await controller.refresh(fixture.outcome())
+      XCTAssertEqual(fetcher.requests.count, invalidCounts ? 1 : 15)
+      XCTAssertEqual(now.timeIntervalSince(fixture.now), invalidCounts ? 0 : 3_600)
+      XCTAssertFalse(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
       XCTAssertEqual(
         controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true)
           .unknownCount, 4)
@@ -589,9 +690,100 @@ final class ChargingAvailabilityTests: XCTestCase {
     do {
       _ = try await failing.fetchAvailability(context: "context", candidates: fixture.selection)
       XCTFail("An unavailable endpoint must keep its request bound")
-    } catch let error as ChargingAvailabilityError { XCTAssertEqual(error, .unavailable) }
+    } catch let error as ChargingAvailabilityError {
+      XCTAssertEqual(error, .temporarilyUnavailable(retryAfter: 0))
+    }
     XCTAssertEqual(attempts, 1)
   }
+
+  func testRateLimitAndUnavailableRespectRetryAfterThenReadInTheSameContext() async throws {
+    let fixture = try Fixture()
+    var now = fixture.now
+    let retryDate = DateFormatter()
+    retryDate.locale = Locale(identifier: "en_US_POSIX")
+    retryDate.timeZone = TimeZone(secondsFromGMT: 0)
+    retryDate.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+    var attempts: [Date] = []
+    let service = HTTPChargingAvailabilityService(baseURL: URL(string: "https://example.invalid"),
+      accessTokenProvider: TokenProvider(), now: { now }, load: { request in
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["context"] as? String, "context")
+        attempts.append(now)
+        switch attempts.count {
+        case 1: return (Data(), response(status: 429, headers: ["Retry-After": "75"]))
+        case 2: return (Data(), response(status: 503, headers: [
+          "Retry-After": retryDate.string(from: now.addingTimeInterval(80))]))
+        default: return (try fixture.responseData(), response(status: 200))
+        }
+      })
+    let controller = RideAvailabilityController(fetcher: service, now: { now }, sleep: { seconds in
+      if attempts.count >= 3 { try await Task.sleep(for: .seconds(600)); return }
+      now.addTimeInterval(seconds)
+    })
+    defer { controller.cancel() }
+    await controller.refresh(fixture.outcome())
+    XCTAssertEqual(attempts.map { $0.timeIntervalSince(fixture.now) }, [0, 75, 155])
+    XCTAssertFalse(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
+    XCTAssertEqual(controller.availability(for: fixture.result, operatorName: "Confirmed", onDemand: true).knownAvailableCount, 2)
+  }
+
+  func testRejectedOrExpiredRequestsNeverRestartTheSearchOrIgnoreAnExcessiveBackoff() async throws {
+    let fixture = try Fixture()
+    for (status, headers) in [(400, [:]), (403, [:]), (409, [:]), (429, ["Retry-After": "86400"])] {
+      var attempts = 0
+      let service = HTTPChargingAvailabilityService(baseURL: URL(string: "https://example.invalid"),
+        accessTokenProvider: TokenProvider(), load: { _ in
+          attempts += 1
+          return (Data(), response(status: status, headers: headers))
+        })
+      let controller = RideAvailabilityController(fetcher: service, now: { fixture.now },
+        sleep: { _ in XCTFail("Terminal response must not be retried") })
+      await controller.refresh(fixture.outcome())
+      XCTAssertFalse(controller.isLoading(for: fixture.result, operatorName: "Confirmed", context: "context"))
+      XCTAssertEqual(attempts, 1)
+    }
+  }
+
+  func testLongColdOutageRecoversAndAllowsAnotherOperatorToFinishDuringBackoff() async throws {
+    let fixture = try Fixture()
+    let result = RouteSearchResult(candidate: fixture.result.candidate, matchingFoodPOI: nil)
+    let outcome = RideCandidateSearchOutcome(results: [result], coverage: fixture.outcome().coverage,
+      availabilityContext: "context")
+    var now = fixture.now
+    var temporarilyUnavailable: [TimeInterval] = []
+    var healthy: [TimeInterval] = []
+    let deadline = now.addingTimeInterval(3_600)
+    let fetcher = Fetcher { context, batch in
+      XCTAssertEqual(context, "context")
+      let selection = try XCTUnwrap(batch.first)
+      if selection.operatorNames == ["Confirmed"] {
+        temporarilyUnavailable.append(now.timeIntervalSince(fixture.now))
+        if temporarilyUnavailable.count <= 5 { throw URLError(.timedOut) }
+      } else {
+        healthy.append(now.timeIntervalSince(fixture.now))
+      }
+      let count = selection.expectedChargingPoints
+      return ChargingAvailabilityBatch(generatedAt: now, contextExpiresAt: deadline,
+        refreshPending: false, retryAfterSeconds: nil, candidates: [selection.id:
+          try ParkAvailability(knownAvailableCount: count, knownUnavailableCount: 0,
+            unknownCount: 0, totalCount: count, lastLiveObservationAt: now, validUntil: deadline)])
+    }
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { now }, sleep: { seconds in
+      if seconds > 600 { try await Task.sleep(for: .seconds(3_600)); return }
+      now.addTimeInterval(seconds)
+    })
+    defer { controller.cancel() }
+    await controller.refresh(outcome)
+    XCTAssertEqual(healthy, [10])
+    XCTAssertEqual(temporarilyUnavailable, [0, 10, 40, 130, 310, 610])
+    XCTAssertEqual(controller.availability(for: result, operatorName: "Confirmed", onDemand: true).knownAvailableCount, 4)
+    XCTAssertFalse(controller.isLoading(for: result, operatorName: "Missing", context: "context"))
+  }
+}
+
+@MainActor
+private func skipRetryWait(_ interval: TimeInterval) async throws {
+  if interval >= 300 { try await Task.sleep(for: .seconds(interval)) }
 }
 
 @MainActor
@@ -688,10 +880,10 @@ private struct Fixture {
   }
 }
 
-private func response(status: Int) -> HTTPURLResponse {
+private func response(status: Int, headers: [String: String]? = nil) -> HTTPURLResponse {
   HTTPURLResponse(
     url: URL(string: "https://example.invalid/v1/charging-parks/availability")!, statusCode: status,
-    httpVersion: nil, headerFields: nil)!
+    httpVersion: nil, headerFields: headers)!
 }
 
 private func mutateCandidate(_ original: [String: Any], _ mutation: (inout [String: Any]) -> Void)

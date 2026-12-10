@@ -36,6 +36,8 @@ export interface AvailabilityReading {
     readonly refreshSiteIds?: readonly string[];
     readonly powerGroupSiteIds?: readonly string[];
     readonly siteRefreshPending?: boolean;
+    readonly missingStatusSiteIds?: readonly string[];
+    readonly siteRetryAt?: Date;
   }>;
 }
 export interface LiveRefreshSignaling { signal(target: LiveRefreshTarget): Promise<boolean> }
@@ -93,15 +95,28 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
     const result = await this.repository.read(context, request.candidates, now);
     // Only this secondary request waits for a bounded internal acknowledgement, never provider I/O.
     const targets: LiveRefreshTarget[] = [...result.refreshProviders];
-    const sites = [...new Set(result.refreshSiteIds)].slice(0, availabilityLimits.maximumSiteRefreshesPerRead);
+    const missingStatusSites = new Set(result.missingStatusSiteIds);
+    const sites = [...new Set(result.refreshSiteIds)].sort((a, b) => Number(missingStatusSites.has(b)) - Number(missingStatusSites.has(a)))
+      .slice(0, availabilityLimits.maximumSiteRefreshesPerRead);
     for (const anchorLocationId of sites) {
       targets.push({ providerId: "viafrei", projectionId: context.projectionId, anchorLocationId,
         ...(result.powerGroupSiteIds?.includes(anchorLocationId) ? { includePowerGroups: true } : {}) });
     }
-    const acknowledgements = await Promise.all(targets.map((target) => this.refresh.signal(target).catch(() => false)));
-    const refreshPending = result.siteRefreshPending === true || acknowledgements.includes(true);
+    const retryDelays = await Promise.all(targets.map(async (target) => {
+      try { return await this.refresh.signal(target) ? 2 : Infinity; }
+      catch {
+        return typeof target !== "string" && missingStatusSites.has(target.anchorLocationId)
+          ? availabilityLimits.refreshAfterSeconds : Infinity;
+      }
+    }));
+    const siteRetryAt = result.siteRetryAt?.getTime();
+    if (siteRetryAt !== undefined && siteRetryAt > now.getTime() && siteRetryAt < context.expiresAt) {
+      retryDelays.push(Math.min(availabilityLimits.refreshAfterSeconds, Math.ceil((siteRetryAt - now.getTime()) / 1_000)));
+    }
+    if (result.siteRefreshPending) retryDelays.push(2);
+    const retryAfterSeconds = Math.min(...retryDelays), refreshPending = Number.isFinite(retryAfterSeconds);
     return { context: request.context, generatedAt: now.toISOString(), expiresAt: new Date(context.expiresAt).toISOString(),
-      refreshPending, ...(refreshPending ? { retryAfterSeconds: 2 } : {}), candidates: result.candidates };
+      refreshPending, ...(refreshPending ? { retryAfterSeconds } : {}), candidates: result.candidates };
   }
 }
 
@@ -121,6 +136,9 @@ export class HTTPRefreshSignal implements LiveRefreshSignaling {
       headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
       body: JSON.stringify(refreshRequest(target)) });
     await response.body?.cancel();
+    if (typeof target !== "string" && (response.status === 408 || response.status === 429 || response.status >= 500)) {
+      throw new Error("Site refresh could not be acknowledged.");
+    }
     return response.status === 202;
   }
 }

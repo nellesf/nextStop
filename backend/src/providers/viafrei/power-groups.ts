@@ -5,7 +5,7 @@ import {
   coordinate, readObservation, sameIsolatedSite, searchRows,
   type SiteRow, type ViaFreiObservation, type ViaFreiPowerGroup, type ViaFreiSite,
 } from "./observation.js";
-import { groupTransportUnavailable, type ViaFreiTransport } from "./transport.js";
+import { viaFreiTransportUnavailable, type ViaFreiTransport } from "./transport.js";
 import { registerCCS } from "./reviewed-site-addresses.js";
 
 // ViaFrei groups connectors of one standard into one row and reports their maximum kW.
@@ -72,7 +72,7 @@ export async function readPowerGroups(
     }
   } catch (error) {
     // Previously validated groups may survive only a missing response, never a partial new proof.
-    return groups.length === 0 && groupTransportUnavailable(error, deadline) ? { ...full, powerGroupsTransportFailed: true } : full;
+    return groups.length === 0 && viaFreiTransportUnavailable(error, deadline) ? { ...full, powerGroupsTransportFailed: true } : full;
   }
   return { ...full, powerGroups: groups };
 }

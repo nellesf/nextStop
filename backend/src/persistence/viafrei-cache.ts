@@ -8,6 +8,7 @@ import type { ViaFreiRefresh } from "../application/live-refresh-request.js";
 import type { ViaFreiClient, ViaFreiObservation, ViaFreiPowerGroup, ViaFreiSite } from "../providers/viafrei/client.js";
 import { eroundDirectoryParameter, viaFreiRefreshDueSQL, viaFreiWorkerSiteSQL } from "./viafrei-targets.js";
 import { eroundCatalogueTransferMilliseconds } from "../providers/viafrei/eround-publication.js";
+import { viaFreiTransportUnavailable } from "../providers/viafrei/transport.js";
 import type { ERoundProof } from "../providers/viafrei/eround-directory.js";
 
 // A lease outlives the provider timeout; delayed responses are fenced by token.
@@ -16,6 +17,8 @@ const backoffSeconds = 300;
 const keepInactiveCacheDays = 7;
 
 type StoredObservation = ViaFreiObservation & {
+  /** An inconclusive latest check retains this previous report for display only. */
+  readonly terminalFailure?: true;
   readonly distantRegisterPinIds?: readonly string[];
   readonly powerGroupsCheckedAt?: string;
   readonly powerGroupsConflictAt?: string;
@@ -119,10 +122,16 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
       received.geographicSite.longitude !== verifiedPin.longitude)) received = null;
     if (received && missingNumber && !received.geographicSite && !(site.operator === 'eround' && received.inventoryHash)) received = null;
   }
-  catch {
-    await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4,lease_token=NULL,last_attempt_failed=true
+  catch (error) {
+    // Keep an earlier reading stale after any failed attempt. Only a transport loss
+    // asks a waiting client to come back. Inconclusive evidence cannot justify that hint.
+    const retryable = viaFreiTransportUnavailable(error);
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4,lease_token=NULL,
+      last_attempt_failed=observation IS NOT NULL OR $5,
+      observation=CASE WHEN $5 THEN observation-'terminalFailure'
+        WHEN observation IS NOT NULL THEN observation || '{"terminalFailure":true}'::jsonb END
       WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`,
-    [projectionId,anchorLocationId,token,new Date(+now()+backoffSeconds*1000)]);
+    [projectionId,anchorLocationId,token,new Date(+now()+backoffSeconds*1000),retryable]);
     return;
   }
   if (received?.geographicSite && distantRegisterPinIds) received = {...received, distantRegisterPinIds};
@@ -148,7 +157,7 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     }
   }
   const cooldown = received ? availabilityLimits.refreshAfterSeconds : backoffSeconds;
-  await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=$4::jsonb,conflict_at=$5,
+  await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=$4::jsonb-'terminalFailure',conflict_at=$5,
       next_attempt_at=$6,lease_token=NULL,last_attempt_failed=false
     WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`,
   [projectionId,anchorLocationId,token,observation ? JSON.stringify(observation) : null,conflict,new Date(+now()+cooldown*1000)]);

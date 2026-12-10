@@ -62,11 +62,12 @@ function interruptedSocket(error: unknown): boolean {
   return ["UND_ERR_SOCKET", "UND_ERR_RES_CONTENT_LENGTH_MISMATCH", "ECONNRESET", "EPIPE"].includes(String(error.cause.code));
 }
 
-class TemporaryViaFreiFailure extends Error {}
+export class TemporaryViaFreiFailure extends Error {}
 
 /** A missing source response and a delivered, contradictory response require different cache treatment. */
-export function groupTransportUnavailable(error: unknown, deadline: AbortSignal): boolean {
-  if (error instanceof TemporaryViaFreiFailure || (deadline.aborted && error === deadline.reason) || interruptedSocket(error)) return true;
+export function viaFreiTransportUnavailable(error: unknown, deadline?: AbortSignal): boolean {
+  if (error instanceof TemporaryViaFreiFailure || (deadline?.aborted && error === deadline.reason) ||
+      (deadline === undefined && error instanceof DOMException && error.name === "TimeoutError") || interruptedSocket(error)) return true;
   if (!(error instanceof TypeError) || !error.cause || typeof error.cause !== "object" || !("code" in error.cause)) return false;
   return ["ECONNREFUSED","ETIMEDOUT","ENETUNREACH","EHOSTUNREACH","ENOTFOUND","EAI_AGAIN",
     "UND_ERR_CONNECT_TIMEOUT","UND_ERR_HEADERS_TIMEOUT","UND_ERR_BODY_TIMEOUT"].includes(String(error.cause.code));

@@ -124,6 +124,8 @@
 "ride.error.route_unavailable" = "Apple Maps could not calculate a driving route to this destination. Check the connection or destination.";
 "ride.error.title" = "The ride could not be prepared";
 "ride.result.availability.complete.format" = "%lld reported available";
+"ride.result.availability.loading" = "Checking availability…";
+"ride.result.availability.updating.format" = "%lld reported available · Checking remaining points…";
 "ride.result.availability.partial.format" = "%lld reported available, %lld unknown";
 "ride.result.availability.stale.format" = "%@ · Older report from %@";
 "ride.result.driving_distance_to_stop.format" = "%lld km to the charging stop";

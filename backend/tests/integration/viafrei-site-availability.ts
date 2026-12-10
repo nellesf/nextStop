@@ -7,6 +7,7 @@ import type { NormalizedLocationObservation } from "../../src/domain/normalized-
 import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { refreshViaFreiSite } from "../../src/persistence/viafrei-cache.js";
+import { AvailabilityContextCodec, CandidateAvailability } from "../../src/application/candidate-availability.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
 import type { ViaFreiObservation, ViaFreiSite } from "../../src/providers/viafrei/client.js";
 
@@ -53,6 +54,37 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     assert.deepEqual((await read(400)).powerGroupSiteIds,[anchor]);
     assert.equal((await read(350)).refreshSiteIds,undefined); // No such public equipment rating.
     assert.equal((await read(150,[jet],"campus",false)).refreshSiteIds,undefined);
+
+    // Exercise the same signed service used by an individual app read, including its
+    // first miss, worker failure, cache-only polls and eventual re-enqueue.
+    const codec = new AvailabilityContextCodec("test-only-cold-site-availability-secret");
+    const signedRequest = { context: codec.encode({ projectionId, candidateKind:"park", minimumPowerKW:150,
+      germanStatusPolicy:"lastReported", expiresAt:+now+3_600_000 }), candidates:[{id:park.id, operatorNames:[jet]}] };
+    let enqueues = 0, downloads = 0;
+    const service = new CandidateAvailability(codec, repo, { signal: () => { enqueues++; return Promise.resolve(true); } }, clock);
+    const offline = { read: () => { downloads++; return Promise.reject(new TypeError("fetch failed", {cause:{code:"ECONNRESET"}})); } };
+    assert.ok((await service.read(signedRequest)).refreshPending);
+    await refreshViaFreiSite(pool,target,offline,clock);
+    const failed = await service.read(signedRequest);
+    assert.equal(failed.candidates[0]?.availability.unknown,2);
+    assert.equal(failed.refreshPending,true); assert.equal(failed.retryAfterSeconds,60);
+    now.setTime(+now+298_500);
+    assert.equal((await service.read(signedRequest)).retryAfterSeconds,2);
+    await refreshViaFreiSite(pool,target,offline,clock);
+    assert.deepEqual([enqueues,downloads],[1,1]);
+    now.setTime(+now+1_500);
+    assert.equal((await service.read(signedRequest)).retryAfterSeconds,2);
+    assert.equal(enqueues,2);
+    await refreshViaFreiSite(pool,target,{read:() => Promise.resolve(null)},clock);
+    assert.equal((await service.read(signedRequest)).refreshPending,false);
+    assert.equal(enqueues,2); // No publication for this site.
+    now.setTime(+now+300_000);
+    await refreshViaFreiSite(pool,target,{read:() => Promise.reject(new Error("inconclusive directory"))},clock);
+    assert.equal((await service.read(signedRequest)).refreshPending,false);
+    assert.equal(enqueues,2);
+    // Reset this fixture before the existing independent lease and chronology cases.
+    await pool.query("DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1 AND anchor_id=$2",[projectionId,anchor]);
+    now.setTime(Date.parse(time));
 
     const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<ViaFreiObservation>();
     let calls = 0;
@@ -131,6 +163,7 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     await refreshViaFreiSite(pool,target,{read: () => Promise.reject(new Error("offline"))},clock);
     assert.deepEqual(await counts(),[1,1,0]); assert.equal((await read(150)).candidates[0]!.availability.staleReportAt,time);
     assert.equal((await read(150)).refreshSiteIds,undefined);
+    assert.equal((await read(150)).siteRetryAt,undefined); // All selected statuses survived the failure.
 
     await pool.query(`INSERT INTO nextstop.availability_snapshots
       (id,provider_id,source_hash,observed_at,fetched_at,status,published_at) VALUES ($1,'ionity_ecomovement',$2,$3,$3,'active',$3)`,[eco,hash,now]);
@@ -195,6 +228,7 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     const noGroupResponse = { ...report, powerGroupsTransportFailed: true as const };
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(noGroupResponse)},clock);
     assert.deepEqual(await counts(400),[1,0,0]); assert.equal((await read(400)).powerGroupSiteIds,undefined);
+    assert.equal((await read(400)).siteRetryAt,undefined);
     const storedGroup = await pool.query<{group: typeof group}>(`SELECT observation->'powerGroups'->0 AS "group"
       FROM nextstop.viafrei_site_cache WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,anchor]);
     assert.deepEqual(storedGroup.rows[0]?.group,{...group,stale:true});
@@ -217,9 +251,13 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(report)},clock);
     assert.deepEqual(await counts(400),[0,0,1]); assert.deepEqual(await counts(),[1,1,0]);
     assert.equal((await read(400)).refreshSiteIds,undefined);
+    assert.equal((await read(400)).siteRetryAt,undefined);
     now.setTime(+now+301_000);
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(noGroupResponse)},clock);
     assert.deepEqual(await counts(400),[0,0,1]); // Only an already visible group can survive a transport error.
+    assert.equal((await read(400)).siteRetryAt?.getTime(),+now+300_000);
+    assert.equal((await read(400)).refreshSiteIds,undefined);
+    assert.equal((await read(150)).siteRetryAt,undefined);
     now.setTime(+now+301_000);
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve({ ...report,
       powerGroups: [{ ...group, knownAvailable: 0, knownUnavailable: 1 }] })},clock);

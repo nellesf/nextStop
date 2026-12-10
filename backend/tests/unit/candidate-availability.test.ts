@@ -64,6 +64,24 @@ void test("each availability read signals at most five distinct public sites", a
   })));
 });
 
+void test("only a missing status at an attempted site retries after ambiguous enqueue", async () => {
+  const ids = Array.from({ length: 7 }, (_, index) => `50000000-0000-4000-8000-00000000000${index}`);
+  const attempts: string[] = [];
+  const due = { candidates: response.candidates, refreshProviders: [], refreshSiteIds: ids };
+  const service = (missingStatusSiteIds: readonly string[], fail: boolean) => new CandidateAvailability(codec, {
+    read: () => Promise.resolve({ ...due, missingStatusSiteIds }),
+  }, { signal: (target) => {
+    assert.ok(typeof target !== "string");
+    attempts.push(target.anchorLocationId);
+    return fail ? Promise.reject(new Error("unacknowledged")) : Promise.resolve(false);
+  } }, () => now);
+  const pending = await service(ids.slice(6), true).read(request);
+  assert.equal(pending.refreshPending,true); assert.equal(pending.retryAfterSeconds,60);
+  assert.deepEqual(attempts,[ids[6],...ids.slice(0,4)]);
+  assert.equal((await service([],true).read(request)).refreshPending,false);
+  assert.equal((await service(ids,false).read(request)).refreshPending,false);
+});
+
 void test("private refresh client has a fixed Docker destination, only provider body and bounded request", async () => { await Promise.resolve();
   let calls = 0;
   const signal = new HTTPRefreshSignal("http://worker:8091/refresh", secret, async (url, options) => { await Promise.resolve();

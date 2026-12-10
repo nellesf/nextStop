@@ -199,13 +199,14 @@ struct CarPlayPresenter {
   func results(
     _ outcome: RideCandidateSearchOutcome,
     criteria: RideCriteria,
+    isLoading: (RouteSearchResult, String) -> Bool = { _, _ in false },
     availability: (RouteSearchResult, String) -> ParkAvailability
   ) -> CarPlayResultsPresentation {
     precondition(outcome.results.count <= SearchConfiguration.maximumResultCount)
     return CarPlayResultsPresentation(
       title: localizer.text("ride.results.screen.title"),
       points: outcome.results.map {
-        result($0, criteria: criteria, availability: availability)
+        result($0, criteria: criteria, isLoading: isLoading, availability: availability)
       },
       coverageMessage: coverageMessage(outcome.coverage),
       attributionMessage: outcome.attributions.isEmpty
@@ -215,13 +216,15 @@ struct CarPlayPresenter {
   }
 
   func operators(
-    for result: RouteSearchResult, availability: (RouteSearchResult, String) -> ParkAvailability
+    for result: RouteSearchResult,
+    isLoading: (RouteSearchResult, String) -> Bool = { _, _ in false },
+    availability: (RouteSearchResult, String) -> ParkAvailability
   ) -> [CarPlayOperatorPresentation] {
     result.operatorChargingPoints.map { chargingOperator in
       let total = chargingPoints(chargingOperator.chargingPointCount)
       let status = LocalizedFormat.availability(
         availability(result, chargingOperator.name), showAllUnknown: true,
-        locale: localizer.locale, localize: localizer.text
+        isLoading: isLoading(result, chargingOperator.name), locale: localizer.locale, localize: localizer.text
       )
       return CarPlayOperatorPresentation(
         name: chargingOperator.name,
@@ -276,6 +279,7 @@ struct CarPlayPresenter {
   private func result(
     _ routeResult: RouteSearchResult,
     criteria: RideCriteria,
+    isLoading: (RouteSearchResult, String) -> Bool,
     availability: (RouteSearchResult, String) -> ParkAvailability
   ) -> CarPlayResultPresentation {
     let candidate = routeResult.candidate
@@ -289,7 +293,7 @@ struct CarPlayPresenter {
       "ride.result.matching_charging_points.format",
       Int64(routeResult.chargingPointCount)
     )
-    let operatorSummary = operators(for: routeResult, availability: availability).map {
+    let operatorSummary = operators(for: routeResult, isLoading: isLoading, availability: availability).map {
       localizer.format("carplay.result.operator.format", $0.name, $0.detail)
     }
     .joined(separator: "\n")

@@ -77,14 +77,18 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
       await Promise.race([operation, new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           try { operation.cancel?.(); } catch { /* Cancellation is best effort. */ }
-          reject(new Error("Live task enqueue timed out."));
+          reject(Object.assign(new Error("Live task enqueue timed out."), { code: 4 }));
         }, cloudLiveRefreshLimits.enqueueMilliseconds);
       })]);
       return true;
     } catch (error) {
       // gRPC ALREADY_EXISTS includes tasks completed recently. Repeated calls
       // must neither create another job nor reveal task metadata to the app.
-      return typeof error === "object" && error !== null && "code" in error && error.code === 6;
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      if (body.providerId === "viafrei" && typeof code === "number" && [1, 2, 4, 8, 10, 13, 14].includes(code)) {
+        throw new Error("Site task acknowledgement temporarily unavailable.", { cause: error });
+      }
+      return code === 6;
     } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 

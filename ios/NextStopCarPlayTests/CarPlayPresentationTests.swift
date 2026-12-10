@@ -380,6 +380,13 @@ final class CarPlayPresentationTests: XCTestCase {
     let readings = ["Aral pulse": aral, "EnBW mobility+": enbw, "IONITY": ionity]
     let availability: (RouteSearchResult, String) -> ParkAvailability = { _, name in readings[name]! }
     let presentation = presenter.results(outcome, criteria: try makeProfile().criteria, availability: availability)
+    let loadingRows = presenter.operators(
+      for: groupedResult, isLoading: { _, name in name != "IONITY" }, availability: availability)
+    XCTAssertEqual(loadingRows.map(\.detail), [
+      "Belegung wird abgefragt … · 3 Ladepunkte",
+      "2 frei gemeldet · Weitere Belegung wird abgefragt … · 3 Ladepunkte",
+      "0 frei gemeldet · 2 Ladepunkte",
+    ])
 
     XCTAssertEqual(presentation.points.count, 1)
     XCTAssertEqual(presentation.points[0].title, "8 Ladepunkte")
@@ -567,6 +574,8 @@ final class CarPlayPresentationTests: XCTestCase {
       "carplay.operator.detail.format": "%@ · %@",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",
+      "ride.result.availability.loading": "Belegung wird abgefragt …",
+      "ride.result.availability.updating.format": "%lld frei gemeldet · Weitere Belegung wird abgefragt …",
       "ride.result.availability.partial.format": "%lld frei gemeldet, %lld unbekannt",
       "ride.results.screen.title": "Passende Ladestopps",
       "carplay.coverage.degraded": "Live-Daten teilweise verfügbar",
