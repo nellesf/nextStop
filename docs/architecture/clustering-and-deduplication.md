@@ -159,3 +159,5 @@ property tests.
   Stuttgart remains six bounded campuses, and zero campus diameters exceed 500 m.
 - Updating or moving one source observation does not double count during an atomic
   projection rebuild.
+
+For a verified German motorway service-area pair, both the fine-park and campus builders keep the two named carriageways separate. The search uses the ordered MapKit line and both authority pins to select the right-hand side before applying the page limit. See [ADR 0022](../adr/0022-german-live-and-park-availability.md#opposite-motorway-service-areas-in-germany).

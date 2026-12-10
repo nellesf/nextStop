@@ -227,7 +227,7 @@ export async function handoff(command, vm, cloud, directory, pin) {
       locked.push(client);
     }
     const sourceLayout = await identify(vm, [15]);
-    guard(equal(sourceLayout, await identify(cloud, [19, 20, 21, 22, 23, 24, 25, 26, 27, 28])), 'Private table schemas differ across endpoints.');
+    guard(equal(sourceLayout, await identify(cloud, [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30])), 'Private table schemas differ across endpoints.');
     let state;
     try {
       state = JSON.parse(await privateFile(path));

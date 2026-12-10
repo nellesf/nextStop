@@ -179,6 +179,182 @@ final class MapKitDrivingDistanceTests: XCTestCase {
     XCTAssertEqual(requests, 2, "Both zero and positive successful distances remain cached")
   }
 
+  func testRepeatedThrottleStopsTheWholeSearchAndANewSearchRecovers() async throws {
+    let (ride, candidates) = try throttleSearchFixture()
+    var date = Date(timeIntervalSince1970: 0)
+    var starts: [TimeInterval] = []
+    let planner = RetryingRoutePlanner(
+      base: RateLimitedRoutePlanner(
+        base: MapKitRoutePlanner { request in
+          starts.append(date.timeIntervalSince1970)
+          if date.timeIntervalSince1970 < 120 { throw MKError(.loadingThrottled) }
+          let destination = try XCTUnwrap(request.destination)
+          let latitude: Double
+          if #available(iOS 26, *) {
+            latitude = destination.location.coordinate.latitude
+          } else {
+            latitude = destination.placemark.coordinate.latitude
+          }
+          let index = Int(((latitude - 50) * 10_000).rounded())
+          return MapKitRouteFixture(distance: Double(110_000 + index), coordinates: [ride.origin])
+        },
+        gate: DirectionsRequestGate(now: { date }, sleep: { date.addTimeInterval($0) })
+      ),
+      retryDelay: .zero
+    )
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: DistanceRegressionPageSearcher(candidates: candidates),
+      enricher: MapKitCandidateEnricher(distanceProvider: planner),
+      resultChecker: ChargingResultCheckerStub()
+    )
+
+    do {
+      _ = try await coordinator.search(preparedRide: ride)
+      XCTFail("A throttled search must not publish incomplete results")
+    } catch let error as RideCandidateSearchError {
+      XCTAssertEqual(error, .drivingDistancesUnavailable)
+    }
+    XCTAssertTrue((1...4).contains(starts.filter { $0 == 0 }.count))
+    XCTAssertEqual(starts.filter { $0 > 0 }, [60], "Exactly one recovery probe may reach MapKit")
+
+    starts = []
+    let recovered = try await coordinator.search(preparedRide: ride)
+    XCTAssertEqual(starts.first, 120)
+    XCTAssertEqual(recovered.results.map(\.id), candidates.prefix(5).map(\.id))
+    XCTAssertEqual(
+      recovered.results.map(\.candidate.actualDrivingDistance.value), Array(110_000...110_004))
+  }
+
+  func testSuccessfulProbeFollowedByANewThrottleInTheSameSearchDoesNotOpenAnotherRetry()
+    async throws
+  {
+    let (ride, candidates) = try throttleSearchFixture()
+    var date = Date(timeIntervalSince1970: 0)
+    var starts: [TimeInterval] = []
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: DistanceRegressionPageSearcher(candidates: candidates),
+      enricher: MapKitCandidateEnricher(
+        distanceProvider: RetryingRoutePlanner(
+          base: RateLimitedRoutePlanner(
+            base: MapKitRoutePlanner { _ in
+              starts.append(date.timeIntervalSince1970)
+              if starts.count != 2 { throw MKError(.loadingThrottled) }
+              return MapKitRouteFixture(distance: 110_000, coordinates: [ride.origin])
+            },
+            gate: DirectionsRequestGate(now: { date }, sleep: { date.addTimeInterval($0) })
+          ), retryDelay: .zero
+        )),
+      resultChecker: ChargingResultCheckerStub(),
+      enrichmentBatchSize: 1
+    )
+
+    do {
+      _ = try await coordinator.search(preparedRide: ride)
+      XCTFail("No partial ranking may escape after the recovery budget is exhausted")
+    } catch let error as RideCandidateSearchError {
+      XCTAssertEqual(error, .drivingDistancesUnavailable)
+    }
+    XCTAssertEqual(starts, [0, 60, 60])
+  }
+
+  func testDestinationRouteAndCancelledDistanceWaitBehindTheSameProbe() async throws {
+    let origin = try Coordinate(latitude: 49, longitude: 11)
+    let destination = try Coordinate(latitude: 50, longitude: 12)
+    var date = Date(timeIntervalSince1970: 0)
+    let probeStarted = expectation(description: "A single request is probing recovery")
+    let pending = expectation(description: "Sibling requests have entered the gate")
+    pending.expectedFulfillmentCount = 2
+    let release = AsyncStream<Void>.makeStream()
+    var starts: [TimeInterval] = []
+    let planner = RetryingRoutePlanner(
+      base: RateLimitedRoutePlanner(
+        base: MapKitRoutePlanner { _ in
+          starts.append(date.timeIntervalSince1970)
+          if starts.count == 1 { throw MKError(.loadingThrottled) }
+          if starts.count == 2 {
+            probeStarted.fulfill()
+            for await _ in release.stream { break }
+          }
+          return MapKitRouteFixture(distance: 105_000, coordinates: [origin, destination])
+        },
+        gate: DirectionsRequestGate(now: { date }, sleep: { date.addTimeInterval($0) })
+      ), retryDelay: .zero
+    )
+
+    let distance = Task {
+      try await planner.automobileDrivingDistance(from: origin, to: destination)
+    }
+    await fulfillment(of: [probeStarted], timeout: 3)
+    let cancelled = Task {
+      pending.fulfill()
+      return try await planner.automobileDrivingDistance(from: origin, to: destination)
+    }
+    let navigation = Task {
+      pending.fulfill()
+      return try await planner.automobileRoute(from: origin, to: destination)
+    }
+    await fulfillment(of: [pending], timeout: 3)
+    XCTAssertEqual(starts, [0, 60])
+    cancelled.cancel()
+    do {
+      _ = try await cancelled.value
+      XCTFail("Cancellation releases the waiter while the independent probe is still pending")
+    } catch is CancellationError {}
+    release.continuation.finish()
+    let measured = try await distance.value
+    let route = try await navigation.value
+    XCTAssertEqual(measured, Meters(105_000))
+    XCTAssertEqual(route.actualDrivingDistance, measured)
+    XCTAssertEqual(starts, [0, 60, 60])
+  }
+
+  func testCancellationDuringCooldownNeverStartsARecoveryRequest() async throws {
+    let waiting = expectation(description: "The public throttle started its cooldown")
+    let gate = DirectionsRequestGate(sleep: { seconds in
+      XCTAssertGreaterThan(seconds, 59)
+      waiting.fulfill()
+      try await Task.sleep(for: .seconds(60))
+    })
+    var starts = 0
+    let task = Task {
+      try await gate.perform { () -> Void in
+        starts += 1
+        throw MKError(.loadingThrottled)
+      }
+    }
+
+    await fulfillment(of: [waiting], timeout: 3)
+    task.cancel()
+    do {
+      try await task.value
+      XCTFail("Waiting for service recovery must be cancellable")
+    } catch is CancellationError {}
+    XCTAssertEqual(starts, 1)
+  }
+
+  private func throttleSearchFixture() throws -> (PreparedRideSearch, [BackendCandidate]) {
+    let origin = try Coordinate(latitude: 49.1, longitude: 11)
+    let end = try Coordinate(latitude: 50.8, longitude: 11)
+    let line = try RoutePolyline(coordinates: [origin, end])
+    let ride = PreparedRideSearch(
+      origin: origin,
+      route: PlannedRoute(
+        polyline: line, actualDrivingDistance: Meters(220_000), expectedTravelTimeSeconds: 7_000),
+      request: RouteSearchRequest(
+        requestID: UUID(), route: line,
+        criteria: RideCriteria(
+          distanceRange: .kilometers100To150, minimumChargingPoints: .eight,
+          minimumPower: .twoHundred, foodChain: nil
+        ))
+    )
+    let candidates = try (0..<24).map { index in
+      try candidate(
+        index: index, coordinate: Coordinate(latitude: 50 + Double(index) / 10_000, longitude: 11),
+        lowerBound: 100_000 + index)
+    }
+    return (ride, candidates)
+  }
+
   private func candidate(index: Int, coordinate: Coordinate, lowerBound: Int) throws
     -> BackendCandidate
   {

@@ -7,13 +7,11 @@ struct NextStopApp: App {
   @UIApplicationDelegateAdaptor(NextStopAppDelegate.self)
   private var appDelegate
   @StateObject private var rideIntentRouter: RideIntentRouter
-  private let directionsRequestGate: DirectionsRequestGate
 
   @MainActor
   init() {
     let router = RideIntentRouter()
     _rideIntentRouter = StateObject(wrappedValue: router)
-    directionsRequestGate = DirectionsRequestGate()
     #if DEBUG && targetEnvironment(simulator)
       // UI tests navigate through the normal root but never register a live
       // MapKit-backed intent dependency.
@@ -45,7 +43,7 @@ struct NextStopApp: App {
   private var profileListView: some View {
     ProfileListView(
       rideIntentRouter: rideIntentRouter,
-      directionsRequestGate: directionsRequestGate,
+      directionsRequestGate: appDelegate.dependencies.directionsRequestGate,
       candidatePageSearcher: appDelegate.candidatePageSearcher,
       diagnosticsStore: appDelegate.diagnosticsStore,
       errorReportSender: appDelegate.errorReportSender,

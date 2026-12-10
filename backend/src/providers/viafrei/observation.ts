@@ -5,9 +5,12 @@ import { digest, list, record, sourceInstant } from "../mobilithek/observations.
 import { registerCCS, reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
 import type { IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
 
+import type { ERoundProof } from "./eround-directory.js";
+
 export interface ViaFreiSite extends GeographicCoordinate {
   readonly operator: ViaFreiOperator;
   readonly registerOperator?: string;
+  readonly eroundProof?: ERoundProof;
   readonly postalCode: string;
   readonly city: string;
   readonly address: string;
@@ -34,6 +37,7 @@ export interface ViaFreiPowerGroup {
 export interface ViaFreiObservation {
   /** Digest of the independent catalogue used to identify an anonymous source site. */
   readonly inventoryHash?: string;
+  readonly catalogueHash?: string;
   /** No response was available for the group request. A delivered, unusable response never sets this flag. */
   readonly powerGroupsTransportFailed?: true;
   /** Directly observed cumulative public hardware groups, keyed by their exact minimum. */

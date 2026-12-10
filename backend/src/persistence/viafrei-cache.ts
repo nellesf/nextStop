@@ -1,3 +1,4 @@
+import { proveERoundClaim } from "./eround-catalogue.js";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { availabilityLimits } from "../application/candidate-availability.js";
@@ -40,7 +41,7 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
   }
   // At an unchanged source instant, an unavailable transfer contributes no evidence against
   // a previously visible group. Keep its original proof and mark that group stale.
-  const sameFull = received.inventoryHash === previous.inventoryHash && received.contentHash === previous.contentHash;
+  const sameFull = received.inventoryHash === previous.inventoryHash && received.catalogueHash === previous.catalogueHash && received.contentHash === previous.contentHash;
   const previousVisible = sameFull ? previous.powerGroups : undefined;
   let visible = received.powerGroups;
   if (received.powerGroupsTransportFailed) visible = previousVisible?.map(group => ({ ...group, stale: true }));
@@ -55,7 +56,7 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
 
 /** Private worker invocation. No cloud task request contains a route, coordinate or provider payload. */
 export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh, "projectionId" | "anchorLocationId" | "includePowerGroups">,
-  client: Pick<ViaFreiClient, "read">, now: () => Date = () => new Date()): Promise<void> {
+  client: Pick<ViaFreiClient, "read">, now: () => Date = () => new Date(), catalogueFetcher: typeof fetch = fetch): Promise<void> {
   const { projectionId, anchorLocationId, includePowerGroups } = target;
   const site = (await pool.query<ViaFreiSite>(viaFreiWorkerSiteSQL, [projectionId, anchorLocationId, eroundDirectoryParameter])).rows[0];
   if (!site) return;
@@ -76,7 +77,9 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     ORDER BY cache.next_attempt_at LIMIT 64 FOR UPDATE OF cache SKIP LOCKED)`,
   [new Date(+start-keepInactiveCacheDays*86_400_000)]);
   let received: ViaFreiObservation | null;
-  try { received = await client.read(includePowerGroups ? { ...site, includePowerGroups } : site); }
+  const input: ViaFreiSite = { ...site, ...(includePowerGroups ? {includePowerGroups} : {}),
+    ...(site.operator === "eround" ? {eroundProof:(claim,signal) => proveERoundClaim(pool,projectionId,site,claim,signal,now,catalogueFetcher)} : {}) };
+  try { received = await client.read(input); }
   catch {
     await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4,lease_token=NULL,last_attempt_failed=true
       WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`,

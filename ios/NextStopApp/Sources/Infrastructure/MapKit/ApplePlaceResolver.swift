@@ -575,12 +575,19 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     guard !lookups.isEmpty else {
       return nil
     }
+    func isOnSelectedCarriageway(_ item: MKMapItem) -> Bool {
+      guard let opposite = park.oppositeServiceAreaCoordinate else { return true }
+      guard let ownDistance = distance(from: item, to: park.navigationCoordinate),
+        let oppositeDistance = distance(from: item, to: opposite)
+      else { return false }
+      return ownDistance < oppositeDistance
+    }
     let cacheKey = chargingPlaceCacheKey(
       resultGroup: resultGroup,
       operatorName: operatorName,
       lookups: lookups
     )
-    if let cachedItem = chargingPlaceCache[cacheKey] {
+    if let cachedItem = chargingPlaceCache[cacheKey], isOnSelectedCarriageway(cachedItem) {
       return cachedItem
     }
 
@@ -598,7 +605,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     for center in centers {
       let items: [MKMapItem]
       do {
-        items = try await searchChargingItems(around: center)
+        items = try await searchChargingItems(around: center).filter(isOnSelectedCarriageway)
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -652,7 +659,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
           items = try await searchChargingItems(
             around: center,
             naturalLanguageQuery: query
-          )
+          ).filter(isOnSelectedCarriageway)
         } catch is CancellationError {
           throw CancellationError()
         } catch {

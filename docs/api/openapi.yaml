@@ -874,6 +874,9 @@ components:
             null.
         coordinate: { $ref: '#/components/schemas/Coordinate' }
         navigationCoordinate: { $ref: '#/components/schemas/Coordinate' }
+        oppositeServiceAreaCoordinate:
+          description: The opposite motorway service area, when both carriageways are individually verified. Used to exclude Apple Maps places across the carriageway.
+          allOf: [{ $ref: '#/components/schemas/Coordinate' }]
         distanceFromRouteMeters:
           type: integer
           minimum: 0

@@ -47,6 +47,7 @@ export interface ChargingParkCandidate {
   readonly name: string;
   readonly coordinate: Coordinate;
   readonly navigationCoordinate: Coordinate;
+  readonly oppositeServiceAreaCoordinate?: Coordinate;
   readonly distanceFromRouteMeters: number;
   readonly preliminaryRouteProgressMeters?: number;
   readonly straightLineLowerBoundMeters: number;

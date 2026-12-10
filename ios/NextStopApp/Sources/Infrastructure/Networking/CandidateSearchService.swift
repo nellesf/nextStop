@@ -578,6 +578,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let name: String
     let coordinate: CoordinateDTO
     let navigationCoordinate: CoordinateDTO
+    let oppositeServiceAreaCoordinate: CoordinateDTO?
     let distanceFromRouteMeters: Int
     let straightLineLowerBoundMeters: Int
     let chargingPoints: Int
@@ -659,6 +660,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
         name: name,
         coordinate: try coordinate.domainCoordinate(),
         navigationCoordinate: try navigationCoordinate.domainCoordinate(),
+        oppositeServiceAreaCoordinate: try oppositeServiceAreaCoordinate?.domainCoordinate(),
         operatorChargingPoints: try operatorChargingPoints.map {
           try OperatorChargingPointSummary(
             name: $0.name,

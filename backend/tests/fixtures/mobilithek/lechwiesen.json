@@ -1,0 +1,212 @@
+[
+  {
+    "id": "317680",
+    "original_id": "IONITY-226",
+    "name": "IONITY GmbH IONITY Lechwiesen Nord",
+    "address": "Rastanlage Lechwiesen Nord, A96",
+    "postal_code": "86899",
+    "city": "Landsberg am Lech",
+    "country": "DEU",
+    "source": "datex2_ecomovement",
+    "publish": true,
+    "operator": {
+      "name": "IONITY"
+    },
+    "owner": {
+      "name": "IONITY"
+    },
+    "coordinates": {
+      "latitude": 48.059266,
+      "longitude": 10.846791
+    },
+    "charging_pool": [
+      {
+        "evses": [
+          {
+            "evse_id": "DE*IOY*E212204",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212202",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212206",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212201",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212205",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212203",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "319349",
+    "original_id": "IONITY-227",
+    "name": "IONITY GmbH IONITY Lechwiesen Süd",
+    "address": "Rastanlage Lechwiesen Süd, A96",
+    "postal_code": "86899",
+    "city": "Landsberg am Lech",
+    "country": "DEU",
+    "source": "datex2_ecomovement",
+    "publish": true,
+    "operator": {
+      "name": "IONITY"
+    },
+    "owner": {
+      "name": "IONITY"
+    },
+    "coordinates": {
+      "latitude": 48.058328,
+      "longitude": 10.847694
+    },
+    "charging_pool": [
+      {
+        "evses": [
+          {
+            "evse_id": "DE*IOY*E212303",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212304",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212301",
+            "presence": "PRESENT",
+            "status": "CHARGING",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212305",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212302",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          },
+          {
+            "evse_id": "DE*IOY*E212306",
+            "presence": "PRESENT",
+            "status": "AVAILABLE",
+            "connectors": [
+              {
+                "standard": "IEC_62196_T2_COMBO",
+                "format": "CABLE",
+                "power_type": "DC",
+                "max_electric_power": 350000
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

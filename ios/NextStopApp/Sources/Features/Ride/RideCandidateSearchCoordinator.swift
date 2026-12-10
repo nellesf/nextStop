@@ -94,11 +94,13 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
 
   func search(preparedRide: PreparedRideSearch) async throws -> RideCandidateSearchOutcome {
     resultChecker.beginSearch()
-    do {
-      return try await searchOnce(preparedRide: preparedRide)
-    } catch RideCandidateSearchError.candidateSnapshotExpired {
-      try Task.checkCancellation()
-      return try await searchOnce(preparedRide: preparedRide)
+    return try await DirectionsRequestGate.withSearchRecovery {
+      do {
+        return try await searchOnce(preparedRide: preparedRide)
+      } catch RideCandidateSearchError.candidateSnapshotExpired {
+        try Task.checkCancellation()
+        return try await searchOnce(preparedRide: preparedRide)
+      }
     }
   }
 
@@ -520,6 +522,8 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
           criteria: criteria
         )
       )
+    } catch is DirectionsThrottled {
+      throw RideCandidateSearchError.drivingDistancesUnavailable
     } catch CandidateEnrichmentError.drivingRouteUnavailable {
       return .routingFailure(candidate.straightLineLowerBound)
     } catch is CancellationError {

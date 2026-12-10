@@ -1,3 +1,4 @@
+import type { MotorwayAnchor, MotorwayServiceArea } from "./motorway-service-areas.js";
 import type { QualityTier } from "./candidate-search.js";
 
 export type AvailabilityState =
@@ -70,6 +71,8 @@ export interface NormalizedChargingPoint {
 }
 
 export interface NormalizedChargingLocation {
+  readonly motorwayAnchor?: MotorwayAnchor;
+  readonly motorwaySide?: MotorwayServiceArea;
   readonly id: string;
   readonly name: string;
   readonly operatorName: string;
@@ -106,6 +109,7 @@ export interface OperatorChargingPointCount {
 }
 
 export interface ChargingParkProjection {
+  readonly motorwaySides?: readonly MotorwayServiceArea[];
   readonly id: string;
   readonly name: string;
   readonly centroid: Readonly<{

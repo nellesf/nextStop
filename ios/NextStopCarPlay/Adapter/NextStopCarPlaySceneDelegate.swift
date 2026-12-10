@@ -654,6 +654,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     return CarPlayRideSearchService(
       candidatePageSearcher: dependencies.candidatePageSearcher,
       placeChecker: resolver,
+      directionsRequestGate: dependencies.directionsRequestGate,
       diagnostics: dependencies.diagnostics
     )
   }

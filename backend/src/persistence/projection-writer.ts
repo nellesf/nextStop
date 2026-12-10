@@ -180,7 +180,7 @@ export class ProjectionWriter {
          member_location_ids, operators, operator_charging_point_counts, charging_point_count,
          known_available_count, known_unavailable_count, unknown_count,
          availability_complete, last_live_observation_at, maximum_power_kw,
-         source_summaries, data_updated_at
+         source_summaries, data_updated_at, motorway_side
        )
        SELECT $1,
               park_id,
@@ -198,7 +198,7 @@ export class ProjectionWriter {
               last_live_observation_at,
               maximum_power_kw,
               source_summaries,
-              data_updated_at
+              data_updated_at, motorway_side
        FROM jsonb_to_recordset($2::jsonb) AS item(
          park_id uuid,
          name text,
@@ -217,7 +217,7 @@ export class ProjectionWriter {
          last_live_observation_at timestamptz,
          maximum_power_kw integer,
          source_summaries jsonb,
-         data_updated_at timestamptz
+         data_updated_at timestamptz, motorway_side jsonb
        )`,
       [projectionId, JSON.stringify(parks.map(storedPark))],
     );
@@ -237,7 +237,7 @@ export class ProjectionWriter {
          operator_charging_point_counts, charging_point_count,
          known_available_count, known_unavailable_count, unknown_count,
          availability_complete, last_live_observation_at, maximum_power_kw,
-         source_summaries, data_updated_at
+         source_summaries, data_updated_at, motorway_side
        )
        SELECT $1,
               campus_id,
@@ -256,7 +256,7 @@ export class ProjectionWriter {
               last_live_observation_at,
               maximum_power_kw,
               source_summaries,
-              data_updated_at
+              data_updated_at, motorway_side
        FROM jsonb_to_recordset($2::jsonb) AS item(
          campus_id uuid,
          name text,
@@ -276,7 +276,7 @@ export class ProjectionWriter {
          last_live_observation_at timestamptz,
          maximum_power_kw integer,
          source_summaries jsonb,
-         data_updated_at timestamptz
+         data_updated_at timestamptz, motorway_side jsonb
        )`,
       [projectionId, JSON.stringify(campuses.map(storedCampus))],
     );
@@ -544,9 +544,16 @@ export class ProjectionWriter {
 
 }
 
+function storedMotorwaySide(candidate: ChargingParkProjection) {
+  const primary = candidate.motorwaySides?.[0];
+  if (!primary) return undefined;
+  return { own:primary.own, opposite:primary.opposite, operatorSites:candidate.motorwaySides };
+}
+
 function storedPark(park: ChargingParkProjection): Readonly<Record<string, unknown>> {
   return {
     park_id: park.id,
+    motorway_side: storedMotorwaySide(park),
     name: park.name,
     centroid_latitude: park.centroid.latitude,
     centroid_longitude: park.centroid.longitude,
@@ -570,6 +577,7 @@ function storedPark(park: ChargingParkProjection): Readonly<Record<string, unkno
 function storedCampus(campus: ChargingCampusProjection): Readonly<Record<string, unknown>> {
   return {
     campus_id: campus.id,
+    motorway_side: storedMotorwaySide(campus),
     name: campus.name,
     centroid_latitude: campus.centroid.latitude,
     centroid_longitude: campus.centroid.longitude,

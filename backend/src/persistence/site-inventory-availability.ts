@@ -1,3 +1,4 @@
+import { motorwayInventorySQL } from "./motorway-site-availability.js";
 import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanRetailBrands, sharedRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
@@ -45,7 +46,6 @@ const matchesAnchoredName = (location: string) => `EXISTS (SELECT FROM named_sit
 // maximum separate so a lower-rated second cable cannot establish that maximum.
 const connectorProfile = (connectors: string, maximumKW: string) => `SELECT
   array_agg(plug->>'sourceValue' ORDER BY plug->>'sourceValue') AS standards,
-  jsonb_agg(jsonb_build_array(plug->>'sourceValue',plug->'maximumPowerKW') ORDER BY plug->>'sourceValue') AS equipment,
   array_agg(plug->>'sourceValue') FILTER (WHERE plug->'maximumPowerKW'=to_jsonb(${maximumKW})) AS strongest,
   count(*)>0 AND count(*)=count(DISTINCT plug->>'sourceValue') AND bool_and((
     jsonb_typeof(plug->'sourceValue')='string' AND plug->>'sourceValue'<>''
@@ -153,8 +153,6 @@ pending_site_locations AS MATERIALIZED (
       ELSE array_agg(jsonb_build_array(p.maximum_power_kw,p.standards) ORDER BY p.maximum_power_kw,p.standards)
       = (SELECT array_agg(jsonb_build_array(u."powerKW",u.standards) ORDER BY u."powerKW",u.standards)
          FROM upstream u HAVING count(*)=count(DISTINCT u."evseKey") AND bool_and(u.valid AND u.strongest IS NOT NULL))
-      AND (NOT scope.geographic OR array_agg(p.equipment ORDER BY p.equipment) =
-        (SELECT array_agg(u.equipment ORDER BY u.equipment) FROM upstream u))
       AND count(p.canonical_evse_identity)=count(DISTINCT p.canonical_evse_identity)
       AND bool_and((p.valid AND p.strongest IS NOT NULL AND p.member AND p.verified_operator AND p.operator_name=scope.operator_name
         AND p.provider_id='${register}' AND (
@@ -164,7 +162,10 @@ pending_site_locations AS MATERIALIZED (
           OR (p.identity_decision='unresolved' AND p.native_identity IS NULL AND p.provider_evse_key IS NULL
             AND p.canonical_evse_identity IS NULL AND NOT EXISTS (
               SELECT FROM upstream u WHERE u."powerKW"=p.maximum_power_kw AND u.standards=p.standards
-                AND NOT (u.strongest && p.strongest)))
+                AND NOT (u.strongest && p.strongest) AND NOT EXISTS (
+                  -- An exact identity already assigns this source outlet to another register EVSE.
+                  SELECT FROM registry pinned WHERE pinned.identity_decision='exact'
+                    AND pinned.canonical_evse_identity=u."evseKey" AND pinned.provider_evse_key=u."evseKey")))
           OR (SELECT verified FROM former_mblty_ids) OR (SELECT verified FROM former_ewe_site))) IS TRUE) END
   ) registry
   WHERE NOT EXISTS (
@@ -172,8 +173,12 @@ pending_site_locations AS MATERIALIZED (
       ON l.projection_id=$1 AND l.location_id=member.location_id
     WHERE member.id=scope.id AND l.active AND l.operator_name=scope.operator_name
       AND (${addressMatches("l","s")} OR ${matchesAnchoredName("l")}) AND NOT ${withinSite("l","s")})
-), verified_inventories AS MATERIALIZED (
+), ${motorwayInventorySQL}, verified_inventories AS MATERIALIZED (
+  SELECT * FROM motorway_matches
+  UNION ALL
   SELECT s.* FROM matched_inventories s WHERE NOT EXISTS (
+    SELECT FROM motorway_pairs paired WHERE paired.id=s.id AND paired.operator_name=s.operator_name)
+  AND NOT EXISTS (
     SELECT FROM jsonb_to_recordset(s.points) AS point("evseKey" text, "circleKCabinet" jsonb)
     CROSS JOIN LATERAL (VALUES (point."evseKey"),(point."circleKCabinet"#>>'{alternate,evseKey}')) e("evseKey")
     WHERE e."evseKey" IS NOT NULL AND (EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1

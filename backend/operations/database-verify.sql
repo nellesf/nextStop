@@ -45,6 +45,10 @@ BEGIN
   IF NOT has_table_privilege(
     'nextstop_api', 'nextstop.projection_versions', 'SELECT'
   ) OR NOT has_table_privilege(
+    'nextstop_api', 'nextstop.eround_catalogue', 'SELECT'
+  ) OR has_table_privilege(
+    'nextstop_api', 'nextstop.eround_catalogue', 'INSERT,UPDATE,DELETE,TRUNCATE'
+  ) OR NOT has_table_privilege(
     'nextstop_api', 'nextstop.viafrei_site_cache', 'SELECT'
   ) OR has_table_privilege(
     'nextstop_api', 'nextstop.viafrei_site_cache', 'INSERT,UPDATE,DELETE,TRUNCATE'
@@ -102,6 +106,7 @@ BEGIN
     SELECT FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS required(privilege)
     WHERE NOT has_table_privilege('nextstop_worker','nextstop.german_site_inventories',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.viafrei_site_cache',required.privilege)
+       OR NOT has_table_privilege('nextstop_worker','nextstop.eround_catalogue',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.german_geographic_catalogues',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.german_site_claims',required.privilege)
   ) OR NOT has_table_privilege(
@@ -137,6 +142,7 @@ BEGIN
   IF NOT has_table_privilege('nextstop_backup','nextstop.app_attest_keys','SELECT')
      OR NOT has_table_privilege('nextstop_backup','nextstop.german_site_inventories','SELECT')
      OR NOT has_table_privilege('nextstop_backup','nextstop.viafrei_site_cache','SELECT')
+     OR NOT has_table_privilege('nextstop_backup','nextstop.eround_catalogue','SELECT')
      OR NOT has_table_privilege('nextstop_backup','nextstop.german_geographic_catalogues','SELECT')
      OR NOT has_table_privilege('nextstop_backup','nextstop.german_site_claims','SELECT')
      OR NOT has_table_privilege('nextstop_backup','nextstop.german_live_refresh_control','SELECT')

@@ -21,6 +21,10 @@ export const formerEweInventorySQL = `former_ewe_site AS MATERIALIZED (
         AND a.register_address->>'houseNumber' NOT IN ('','0')
         AND ${normalizedSiteText("a.register_address->>'city'")}=${normalizedSiteText("s.city")}
         AND ${normalizedSiteAddress("(a.register_address->>'street') || ' ' || (a.register_address->>'houseNumber')")}=${normalizedSiteAddress("s.address")})
+      -- The retired issuer has no individual crosswalk. Every source outlet in the same
+      -- connector/power group must share at least one maximum-rated standard with this EVSE.
+      AND NOT EXISTS (SELECT FROM upstream u WHERE u."powerKW"=r.maximum_power_kw
+        AND u.standards=r.standards AND NOT (u.strongest && r.strongest))
       AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points other WHERE other.projection_id=$1
         AND other.canonical_evse_identity=r.canonical_evse_identity AND other.charging_point_id<>r.charging_point_id)
       AND NOT EXISTS (SELECT FROM nextstop.german_site_inventories owner

@@ -147,7 +147,9 @@ class RestrictedBootstrapTests(unittest.TestCase):
           (SELECT indisvalid AND indisready FROM pg_index
            WHERE indexrelid = 'nextstop.charging_park_food_matches_park_lookup'::regclass)""", database=target)
         self.assertEqual(result.stdout.strip(), f"{len(migrations)}|1|0|t|t")
-        self.assertEqual(self.sql("nextstop_app", spatial_read, database=target).stdout, expected_park)
+        restored_park = json.loads(self.sql("nextstop_app", spatial_read, database=target).stdout)
+        self.assertIsNone(restored_park.pop("motorway_side"))
+        self.assertEqual(restored_park, json.loads(expected_park))
         self.assertEqual(self.sql("nextstop_app", spatial_read, database=source).stdout, expected_park)
 
     def test_all_runtime_isolation_and_worker_session_features(self):
@@ -161,7 +163,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
         for role, expected in (("nextstop_worker", "t|t|t|t"), ("nextstop_api", "t|f|f|f"),
                                ("nextstop_backup", "t|f|f|f"), ("nextstop_support", "f|f|f|f"),
                                ("nextstop_auth", "f|f|f|f")):
-            for table in ("german_site_inventories", "viafrei_site_cache", "german_geographic_catalogues", "german_site_claims"):
+            for table in ("german_site_inventories", "viafrei_site_cache", "eround_catalogue", "german_geographic_catalogues", "german_site_claims"):
                 grants = ", ".join(f"has_table_privilege(current_user,'nextstop.{table}','{privilege}')"
                                    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"))
                 self.assertEqual(self.sql(role, "SELECT " + grants).stdout.strip(), expected, (role, table))

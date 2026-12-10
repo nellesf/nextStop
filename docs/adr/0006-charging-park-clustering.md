@@ -109,3 +109,5 @@ edge-order and input-order determinism, the inclusive 500 m campus cap, stable v
 IDs, campus-wide EVSE deduplication and aggregation, selection of the candidate
 unit before filtering/pagination, the Wertheim regression, the Stuttgart split,
 and the snapshot totals above.
+
+The owner approved a physical separation for verified opposite motorway service areas on 2026-12-09. Each named side forms its own fine park and campus. Both search modes apply the direction test documented in [ADR 0022](0022-german-live-and-park-availability.md#opposite-motorway-service-areas-in-germany).

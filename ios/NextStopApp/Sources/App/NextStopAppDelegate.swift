@@ -5,6 +5,7 @@ import UIKit
 final class NextStopSceneDependencies {
   let candidatePageSearcher: any CandidatePageSearching
   let diagnostics: any AppDiagnosticRecording
+  let directionsRequestGate = DirectionsRequestGate()
 
   init(
     candidatePageSearcher: any CandidatePageSearching,

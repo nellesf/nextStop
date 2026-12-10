@@ -7,6 +7,48 @@ import XCTest
 
 @MainActor
 final class RideCandidateSearchCoordinatorTests: XCTestCase {
+  @available(iOS 26.0, *)
+  func testConfirmedServiceAreaRejectsAnApplePlaceOnTheOppositeCarriageway() async throws {
+    let north = try Coordinate(latitude: 48.059266, longitude: 10.846791)
+    let south = try Coordinate(latitude: 48.058328, longitude: 10.847694)
+    for (own, opposite) in [(north, south), (south, north)] {
+      let lookup = try ChargingLocationLookup(
+        id: UUID(), operatorName: "IONITY", coordinate: own,
+        address: ChargingLocationAddress(
+          street: "Stadtwaldstraße", houseNumber: "1", postalCode: "86899", city: "Landsberg am Lech"))
+      let park = try ChargingPark(
+        id: UUID(), name: "IONITY", coordinate: own, navigationCoordinate: own,
+        oppositeServiceAreaCoordinate: opposite,
+        operatorChargingPoints: [OperatorChargingPointSummary(name: "IONITY", chargingPointCount: 6)],
+        chargingPointCount: 6,
+        availability: ParkAvailability(knownAvailableCount: 6, knownUnavailableCount: 0, unknownCount: 0, totalCount: 6),
+        maximumPower: Kilowatts(350), sourceReferences: [], locationLookups: [lookup])
+      let group = AppleChargingPlaceResultGroup(
+        id: park.id.uuidString, kind: .noFoodCampus, evidenceLocations: [lookup],
+        searchCoordinates: [own], restaurantCoordinate: nil)
+      func item(_ coordinate: Coordinate) -> MKMapItem {
+        let item = MKMapItem(
+          location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude),
+          address: MKAddress(fullAddress: "Stadtwaldstraße 1, 86899 Landsberg am Lech", shortAddress: nil))
+        item.name = "IONITY"
+        item.pointOfInterestCategory = .evCharger
+        return item
+      }
+      let wrong = item(opposite), right = item(own)
+      let wrongSideOnly = MapKitApplePlaceResolver(performSearch: { _ in [wrong] })
+      let rejected = try await wrongSideOnly.checkChargingPlace(
+        park: park, operatorName: "IONITY", relatedLocations: [lookup], resultGroup: group)
+      XCTAssertNil(rejected, "Even the same operator and full civic address cannot move the navigation target across the motorway")
+      let resolver = MapKitApplePlaceResolver(performSearch: { _ in [wrong, right] })
+      let confirmed = try await resolver.checkChargingPlace(
+        park: park, operatorName: "IONITY", relatedLocations: [lookup], resultGroup: group)
+      XCTAssertTrue(confirmed === right)
+      let navigation = await resolver.resolveChargingPlace(
+        park: park, operatorName: "IONITY", relatedLocations: [lookup], resultGroup: group)
+      XCTAssertTrue(navigation === confirmed)
+    }
+  }
+
   func testIngolstadtSearchCountsTheTwoRegisterOperatorsAndKeepsUnknownAvailability() async throws {
     try await assertIngolstadtSearch(minimumPower: .threeHundred, hasDirectCUBOSPlace: false)
   }

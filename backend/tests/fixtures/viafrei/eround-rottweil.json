@@ -1,0 +1,66 @@
+{
+  "place": "48.157, 8.634",
+  "radiusKm": 1,
+  "sites": [
+    {
+      "name": "Telekom (öffentlicher Ladestandort), Steig 27, 78628 Rottweil",
+      "operator": null,
+      "distanceM": 0,
+      "lat": 48.15678,
+      "lon": 8.63446,
+      "maxPowerKw": 200,
+      "siteId": "1fb754d66c3b1d4d2026b80f6db79871",
+      "siteIds": [
+        "1fb754d66c3b1d4d2026b80f6db79871"
+      ],
+      "address": {
+        "street": "Steig",
+        "number": "27",
+        "postcode": "78628",
+        "city": "Rottweil"
+      },
+      "connectors": [
+        {
+          "type": "CCS2",
+          "powerKw": 200,
+          "count": 2
+        }
+      ],
+      "price": {
+        "amount": 0.47,
+        "basis": "gross",
+        "currency": "EUR"
+      },
+      "status": {
+        "free": 2,
+        "occupied": 0,
+        "outOfOrder": 0,
+        "total": 2,
+        "observedAt": "2026-12-10T03:23:33.921Z",
+        "stale": true
+      },
+      "fromRegister": false
+    }
+  ],
+  "asOf": "2026-12-10T04:53:20.264Z",
+  "attribution": "Ladepunkt-Verfügbarkeit: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961629419076456448; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladepunkte: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961625658278940672; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)",
+  "license": "CC0 1.0",
+  "metadata": {
+    "attribution": "Ladepunkt-Verfügbarkeit: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961629419076456448; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/) · Ladepunkte: Hamburger Energienetze GmbH (eRound) via Mobilithek, CC0 1.0 (https://mobilithek.info/offers/961625658278940672; Lizenz: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/)",
+    "license": "CC0 1.0",
+    "licenses": {
+      "afir_eround_dyn": "CC0 1.0",
+      "afir_eround_stat": "CC0 1.0"
+    },
+    "asOf": "2026-12-10T04:53:20.264Z",
+    "asOfLocal": "10.12.2026, 05:53",
+    "sources": [
+      "afir_eround_dyn",
+      "afir_eround_stat"
+    ],
+    "registerSources": [
+      "afir_eround_dyn",
+      "afir_eround_stat"
+    ]
+  }
+}

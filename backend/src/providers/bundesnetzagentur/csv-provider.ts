@@ -1,3 +1,4 @@
+import { registerMotorwayAnchor } from "../../domain/motorway-service-areas.js";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -166,7 +167,9 @@ function mapRecord(
     };
   }
 
+  const motorwayAnchor = registerMotorwayAnchor(record.Standortbezeichnung,record.Adresszusatz);
   const location: NormalizedChargingLocation = {
+    ...(motorwayAnchor && { motorwayAnchor }),
     id: stableId("charging-location", [bundesnetzagenturDescriptor.id, sourceRecordId]),
     name: firstNonEmpty(
       record["Anzeigename (Karte)"],

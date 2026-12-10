@@ -179,7 +179,15 @@ cabinet. At Dortmund, Schleefstraße, the complete register lists four cabinets,
 two at 150 kW and two at 300 kW. The expected denominators are eight at 150 kW
 and four at 300 kW. Store the original register identifiers on their EVSEs.
 
-Apply migrations through 0028 and the matching role grants before rolling out the
+The geographic aggregate compares the full connector-type multiset and EVSE rating
+per location. A weaker secondary cable can have a different rating when both
+inventories still share a maximum-rated connector on every possible EVSE pairing.
+At Fastned Hildesheim the four 300 kW CCS points include two CHAdeMO cables rated
+300 kW by the register and 50 kW by the relay. At Dinslaken the register lists two
+different postal codes for one pin, which prevents applying that rule to all eight
+points. Missing or competing evidence keeps anonymous outlets unknown.
+
+Apply migrations through 0030 and the matching role grants before rolling out the
 candidate API and worker. The worker writes `nextstop.german_site_inventories`;
 the candidate API and filtered backup role read this table. The active German snapshot records its register projection,
 last complete baseline and relay cursor. EWE, EnBW and Eco-Movement lease rows live in
@@ -254,7 +262,20 @@ To update it, run `python3 backend/src/providers/viafrei/build-eround-directory.
 from the repository root and verify the source timestamp, hash and scope in the
 result. The worker reads live status only for the selected public site. Each
 cached eRound observation carries the static publication's SHA-256 digest in
-`inventoryHash`. The API accepts it while that publication is in use.
+`inventoryHash`. For an alternative installation number, verify each EVSE and
+power and check that the disputed number is absent nationwide. At Rösrath,
+Hanns-Martin-Schleyer-Straße 1, check eight CCS points at 150 kW and four at
+300 kW. An address difference also requires a fresh geographic receipt. The
+private worker issues a HEAD to eRound's public static offer at most once per
+24 hours on successful demand, then checks the dated filename before reading
+a changed version. The body is streamed with a 32 MiB wire limit and 192 MiB
+decoded limit. Check `nextstop.eround_catalogue` for `known_version`,
+`verified_version`, `published_at`, `checked_at`, and `body_hash`. Its site
+entries retain possible competing pins. A transfer failure backs off for five
+minutes. Replaced evidence and publications older than 48 hours cannot certify
+a different address. The cached site's `catalogueHash` binds its reported counts
+to the verified version. Other register-aligned sites continue to use their
+pinned publication.
 
 Migration 0025 creates `nextstop.viafrei_site_cache`, keyed by projection and
 register location. Check `observation` for the source ID, counts, source time,

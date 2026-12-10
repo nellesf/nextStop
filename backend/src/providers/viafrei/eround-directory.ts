@@ -1,13 +1,21 @@
-import { geodesicDistanceMeters } from "../../domain/geodesy.js";
+import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { verifiedPowerInventory, type IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
+import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
+import { eroundSites, type ERoundSite, type Neighbours } from "./eround-publication.js";
 import directory from "./eround-directory.generated.json" with { type: "json" };
 import type { DirectoryTarget, SiteRow, ViaFreiSite } from "./observation.js";
 import { registerCCS, type RegisterSitePoint } from "./reviewed-site-addresses.js";
 
-type SourceSite = (typeof directory.sites)[number];
-type Station = SourceSite["stations"][number];
+type Station = ERoundSite["stations"][number];
+export interface ERoundClaim {
+  readonly source: ERoundSite;
+  readonly sourceOnlyInstallationIds: readonly string[];
+  readonly differentAddress: boolean;
+}
+export type ERoundProof = (claim: ERoundClaim, signal: AbortSignal) => Promise<{catalogueHash?:string} | null>;
 
 export interface ERoundDirectoryTarget extends DirectoryTarget {
+  readonly catalogueHash?: string;
   readonly verifiedOutlets?: readonly IdentifiedOutlet[];
   readonly address: string;
   readonly city: string;
@@ -18,7 +26,9 @@ export interface ERoundDirectoryTarget extends DirectoryTarget {
 // The extraction checks each installation and native EVSE identity against the entire static offer.
 const installationSites = new Map(directory.sites.flatMap(site =>
   site.stations.map(station => [station.id, site] as const)));
-export const eroundOperatorNames: readonly string[] = Object.freeze([...new Set(directory.sites.map(site => site.operator))].sort());
+const outletSites = new Map(eroundSites.flatMap(site => site.stations.flatMap(station => station.points.map(point => [point.evse, site] as const))));
+export const eroundOutletIds: readonly string[] = Object.freeze([...outletSites.keys()].sort());
+export const eroundOperatorNames: readonly string[] = Object.freeze([...new Set(eroundSites.map(site => site.operator))].sort());
 export const eroundInstallationIds: readonly string[] = Object.freeze([...installationSites.keys()].sort());
 export const eroundInventoryHash: string = directory.sourceSHA256;
 
@@ -61,7 +71,9 @@ function matchesStation(station: Station, points: readonly RegisterSitePoint[]):
 /** Resolve a public register location through the pinned eRound static publication. No network request is made. */
 export function eroundDirectoryTarget(site: ViaFreiSite, signal: AbortSignal): Promise<ERoundDirectoryTarget | null> {
   signal.throwIfAborted();
-  return Promise.resolve(resolveDirectoryTarget(site));
+  const existing = resolveDirectoryTarget(site);
+  if (existing || !site.eroundProof) return Promise.resolve(existing);
+  return resolveIdentifiedTarget(site, site.eroundProof, signal);
 }
 
 function resolveDirectoryTarget(site: ViaFreiSite): ERoundDirectoryTarget | null {
@@ -92,6 +104,44 @@ function resolveDirectoryTarget(site: ViaFreiSite): ERoundDirectoryTarget | null
           !points.every(point => Boolean(point.evseKey))) return null;
     }
   }
+  return makeTarget(points, source);
+}
+
+export function nearERoundCompetitor(source: ERoundSite, points: readonly GeographicCoordinate[], neighbours: readonly GeographicCoordinate[]): boolean {
+  return neighbours.some(other => [...source.stations,...points].some(p => geodesicDistanceMeters(other,p) <= germanLiveSiteMatchRadiusMeters));
+}
+
+async function resolveIdentifiedTarget(site: ViaFreiSite, prove: ERoundProof, signal: AbortSignal): Promise<ERoundDirectoryTarget | null> {
+  const points = site.registerPoints;
+  if (site.operator !== "eround" || !points?.length || points.length !== site.total || !points[0]?.evseKey) return null;
+  const compact = (value: string) => value.toUpperCase().replaceAll("*", "");
+  const source = outletSites.get(compact(points[0].evseKey));
+  if (!source || source.operator !== site.registerOperator || source.postalCode !== site.postalCode ||
+    !Number.isFinite(site.latitude) || !Number.isFinite(site.longitude) || geodesicDistanceMeters(site,source.stations[0]!) > germanGeographicMatchRadiusMeters) return null;
+  const inventory = verifiedPowerInventory(points.map(p => [p.evseKey,p.powerKW]), source.stations.flatMap(s => s.points.map(p => [p.evse,p.kw] as const)));
+  if (!inventory) return null;
+  const grouped = Map.groupBy(points,p => p.installationId);
+  const sitePoints = new Map(points.map(p => [compact(p.evseKey!),p]));
+  const reported = new Set<string>();
+  if (grouped.size !== source.stations.length || !source.stations.every(st => {
+    const matched = st.points.map(p => sitePoints.get(p.evse)!);
+    const id = matched[0]!.installationId;
+    if (st.id && st.id !== id) reported.add(st.id);
+    return grouped.get(id)?.length === matched.length && matched.every(p => p.installationId === id &&
+      Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && geodesicDistanceMeters(p,st) <= germanGeographicMatchRadiusMeters &&
+      p.connectors.length === 1 && p.connectors[0]?.sourceValue === registerCCS && p.connectors[0].maximumPowerKW === p.powerKW);
+  })) return null;
+  const differentAddress = spelling(site.address) !== spelling(source.street + " " + source.houseNumber) || spelling(site.city) !== spelling(source.city);
+  const pinned: Neighbours = directory.neighbours;
+  if (!differentAddress && nearERoundCompetitor(source, points, pinned[source.id] ?? [])) return null;
+  const proof = await prove({source, sourceOnlyInstallationIds:[...reported], differentAddress}, signal);
+  if (!proof || (differentAddress && !proof.catalogueHash)) return null;
+  return {...makeTarget(points,source),...proof};
+}
+
+function makeTarget(points: readonly RegisterSitePoint[], source: ERoundSite): ERoundDirectoryTarget {
+  const anchor = source.stations[0]!;
+  const address = `${source.street} ${source.houseNumber}`;
   const peak = Math.max(...points.map(point => point.powerKW));
   const verifiedOutlets = verifiedPowerInventory(points.map(p => [p.evseKey, p.powerKW]),
     source.stations.flatMap(s => s.points.map(p => [p.evse, p.kw] as const)));

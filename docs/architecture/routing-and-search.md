@@ -126,9 +126,13 @@ campus, so the shortcut remains correct after confirmation and count rechecking.
 Straight-line origin-to-candidate-navigation distance is a safe lower bound for
 road distance. Preliminary route progress is useful for batching but is not, by
 itself, a proof
-of actual driving distance. The iPhone process keeps all ride-preparation and
-candidate `MKDirections` requests below Apple's observed short-window throttle;
-retries consume the same shared request budget.
+of actual driving distance. iPhone and CarPlay share one rolling request budget for
+ride preparation, candidate distances, and their retries. When MapKit reports
+`MKError.loadingThrottled`, the gate pauses new directions requests for its
+60-second window. One waiting request then tests recovery. The others resume
+when MapKit stops reporting the throttle. A second throttle fails the affected search so the
+driver never sees an incomplete ranking. Cancelling a search also cancels its
+wait. Later searches can retry after the cooldown.
 
 ## PostGIS strategy
 

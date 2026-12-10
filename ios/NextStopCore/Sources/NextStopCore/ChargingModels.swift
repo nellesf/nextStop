@@ -269,6 +269,7 @@ public struct ChargingPark: Identifiable, Hashable, Codable, Sendable {
   public let name: String
   public let coordinate: Coordinate
   public let navigationCoordinate: Coordinate
+  public let oppositeServiceAreaCoordinate: Coordinate?
   public let operatorChargingPoints: [OperatorChargingPointSummary]
   public let chargingPointCount: Int
   public let availability: ParkAvailability
@@ -281,6 +282,7 @@ public struct ChargingPark: Identifiable, Hashable, Codable, Sendable {
     name: String,
     coordinate: Coordinate,
     navigationCoordinate: Coordinate,
+    oppositeServiceAreaCoordinate: Coordinate? = nil,
     operatorChargingPoints: [OperatorChargingPointSummary],
     chargingPointCount: Int,
     availability: ParkAvailability,
@@ -322,6 +324,7 @@ public struct ChargingPark: Identifiable, Hashable, Codable, Sendable {
     self.name = name
     self.coordinate = coordinate
     self.navigationCoordinate = navigationCoordinate
+    self.oppositeServiceAreaCoordinate = oppositeServiceAreaCoordinate
     self.operatorChargingPoints = operatorChargingPoints.sorted { $0.name < $1.name }
     self.chargingPointCount = chargingPointCount
     self.availability = availability

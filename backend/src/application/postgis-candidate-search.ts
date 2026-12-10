@@ -63,6 +63,7 @@ interface CandidateRow {
   readonly centroidLongitude: number;
   readonly navigationLatitude: number;
   readonly navigationLongitude: number;
+  readonly oppositeServiceAreaCoordinate: ChargingParkCandidate["oppositeServiceAreaCoordinate"] | null;
   readonly distanceFromRouteMeters: number;
   readonly straightLineLowerBoundMeters: number;
   readonly chargingPoints: number;
@@ -318,6 +319,21 @@ export class PostGISCandidateSearch implements CandidateSearching {
   }
 }
 
+// The segment from the opposite installation to this installation must cross the actual
+// forward route exactly once, ending on its right (right-hand traffic in Germany).
+// Parallel local roads, touch points and routes visiting both directions cannot prove a side.
+function motorwayPin(side: string, label: "own" | "opposite"): string {
+  return `ST_SetSRID(ST_MakePoint((${side}#>>'{${label},longitude}')::float8,
+    (${side}#>>'{${label},latitude}')::float8),4326)`;
+}
+
+function motorwaySideOnRoute(side: string, route: string, target = motorwayPin(side,"own")): string {
+  return `(${side} IS NULL OR EXISTS (SELECT FROM
+    (SELECT ST_MakeLine(${motorwayPin(side,"opposite")},${target}) AS divider) axis
+    WHERE ST_LineCrossingDirection(${route}::geometry,axis.divider)=1
+      AND ST_GeometryType(ST_Intersection(${route}::geometry,axis.divider))='ST_Point'))`;
+}
+
 const candidateQuery = `
 WITH parameters AS (
   SELECT ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)::geography AS route,
@@ -336,6 +352,11 @@ WITH parameters AS (
          power.maximum_power_kw,
          power.operators,
          power.operator_charging_point_counts,
+         park.motorway_side,
+         park.motorway_side#>>'{own,name}' AS service_area_name,
+         CASE WHEN park.motorway_side IS NOT NULL THEN jsonb_build_object(
+           'latitude', park.motorway_side#>'{opposite,latitude}', 'longitude', park.motorway_side#>'{opposite,longitude}'
+         ) END AS opposite_pin,
          park.source_summaries,
          park.data_updated_at,
          round(ST_Distance(
@@ -352,6 +373,7 @@ WITH parameters AS (
    AND park.park_id = power.park_id
   CROSS JOIN parameters
   WHERE $13::text IS NOT NULL
+    AND ${motorwaySideOnRoute("park.motorway_side", "parameters.route")}
     AND power.projection_id = $1
     AND power.minimum_power_kw = $6
     AND power.charging_point_count >= $5
@@ -371,6 +393,11 @@ WITH parameters AS (
          power.maximum_power_kw,
          power.operators,
          power.operator_charging_point_counts,
+         campus.motorway_side,
+         campus.motorway_side#>>'{own,name}' AS service_area_name,
+         CASE WHEN campus.motorway_side IS NOT NULL THEN jsonb_build_object(
+           'latitude', campus.motorway_side#>'{opposite,latitude}', 'longitude', campus.motorway_side#>'{opposite,longitude}'
+         ) END AS opposite_pin,
          campus.source_summaries,
          campus.data_updated_at,
          round(ST_Distance(
@@ -387,6 +414,7 @@ WITH parameters AS (
    AND campus.campus_id = power.campus_id
   CROSS JOIN parameters
   WHERE $13::text IS NULL
+    AND ${motorwaySideOnRoute("campus.motorway_side", "parameters.route")}
     AND power.projection_id = $1
     AND power.minimum_power_kw = $6
     AND power.charging_point_count >= $5
@@ -419,6 +447,7 @@ WITH parameters AS (
       AND match.food_projection_id = $12::uuid
       AND match.park_id = base.candidate_id
       AND poi.chain = $13::text
+      AND ${motorwaySideOnRoute("base.motorway_side", "(SELECT route FROM parameters)", "poi.coordinate::geometry")}
       AND ST_DWithin(
         poi.coordinate,
         base.navigation_coordinate,
@@ -574,11 +603,12 @@ WITH parameters AS (
   LEFT JOIN live_aggregates AS live USING (candidate_id)
 )
 SELECT candidate_id AS id,
-       CASE cardinality(operators)
+       coalesce(service_area_name, CASE cardinality(operators)
          WHEN 1 THEN operators[1]
          WHEN 2 THEN operators[1] || ' & ' || operators[2]
          ELSE operators[1] || ' + ' || (cardinality(operators) - 1)::text
-       END AS name,
+       END) AS name,
+       opposite_pin AS "oppositeServiceAreaCoordinate",
        ST_Y(centroid::geometry) AS "centroidLatitude",
        ST_X(centroid::geometry) AS "centroidLongitude",
        ST_Y(navigation_coordinate::geometry) AS "navigationLatitude",
@@ -696,6 +726,7 @@ function mapCandidate(
       latitude: row.navigationLatitude,
       longitude: row.navigationLongitude,
     },
+    ...(row.oppositeServiceAreaCoordinate && { oppositeServiceAreaCoordinate: row.oppositeServiceAreaCoordinate }),
     distanceFromRouteMeters: row.distanceFromRouteMeters,
     straightLineLowerBoundMeters: row.straightLineLowerBoundMeters,
     chargingPoints: row.chargingPoints,

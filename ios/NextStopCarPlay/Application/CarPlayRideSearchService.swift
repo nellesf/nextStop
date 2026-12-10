@@ -58,12 +58,13 @@ final class CarPlayRideSearchService: CarPlayRideSearchExecuting {
   convenience init(
     candidatePageSearcher: any CandidatePageSearching,
     placeChecker: any AppleChargingPlaceChecking,
+    directionsRequestGate: DirectionsRequestGate,
     diagnostics: any AppDiagnosticRecording = NoopAppDiagnostics()
   ) {
     let routePlanner = RetryingRoutePlanner(
       base: RateLimitedRoutePlanner(
         base: MapKitRoutePlanner(diagnostics: diagnostics),
-        gate: DirectionsRequestGate()
+        gate: directionsRequestGate
       )
     )
     self.init(

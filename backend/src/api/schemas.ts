@@ -254,6 +254,7 @@ const candidateSchema = {
     name: { type: "string", minLength: 1, maxLength: 200 },
     coordinate: coordinateSchema,
     navigationCoordinate: coordinateSchema,
+    oppositeServiceAreaCoordinate: coordinateSchema,
     distanceFromRouteMeters: { type: "integer", minimum: 0, maximum: 5_000 },
     preliminaryRouteProgressMeters: { type: "integer", minimum: 0 },
     straightLineLowerBoundMeters: { type: "integer", minimum: 0 },

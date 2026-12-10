@@ -113,6 +113,8 @@ final class MapKitCandidateEnricher: CandidateEnriching {
         )
       } catch is CancellationError {
         throw CancellationError()
+      } catch let error as DirectionsThrottled {
+        throw error
       } catch {
         throw CandidateEnrichmentError.drivingRouteUnavailable
       }

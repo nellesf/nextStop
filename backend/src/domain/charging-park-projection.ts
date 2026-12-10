@@ -1,3 +1,4 @@
+import { sameCarriageway } from "./motorway-service-areas.js";
 import {
   earthCenteredCoordinate,
   geodesicDistanceMeters,
@@ -281,6 +282,7 @@ function completeLinkDistance(
   first: readonly NormalizedChargingLocation[],
   second: readonly NormalizedChargingLocation[],
 ): number | undefined {
+  if (!sameCarriageway(first[0]?.motorwaySide, second[0]?.motorwaySide)) return undefined;
   let maximumDistance = 0;
   for (const firstLocation of first) {
     for (const secondLocation of second) {
@@ -374,6 +376,7 @@ function canMergeCampusClusters(
   first: readonly NormalizedChargingLocation[],
   second: readonly NormalizedChargingLocation[],
 ): boolean {
+  if (!sameCarriageway(first[0]?.motorwaySide, second[0]?.motorwaySide)) return false;
   for (const firstLocation of first) {
     for (const secondLocation of second) {
       if (
@@ -419,9 +422,11 @@ function aggregatePark(
   const operatorChargingPointCounts = aggregateOperatorChargingPointCounts(pointMemberships);
   const operators = operatorChargingPointCounts.map(({ operatorName }) => operatorName);
 
+  const motorwaySides = [...new Set(sortedMembers.flatMap(member => member.motorwaySide ? [member.motorwaySide] : []))];
   return {
+    ...(motorwaySides.length > 0 && { motorwaySides }),
     id: stableId("charging-park-v1", memberLocationIds),
-    name: names.length === 1 ? (names[0] ?? "Ladepark") : composeParkName(operators),
+    name: motorwaySides[0]?.own.name ?? (names.length === 1 ? (names[0] ?? "Ladepark") : composeParkName(operators)),
     centroid: centroid(sortedMembers),
     navigationCoordinate: medoid(sortedMembers).coordinate,
     memberLocationIds,

@@ -58,7 +58,7 @@ def evidence(sites):
                 if point:
                     point_ids[point['idG']] += 1
                     native_keys.update(key(value) for value in ids(point, 'evseId'))
-    result = []
+    result, identified = [], []
     for site in sites:
         try:
             site_id = site['idG']
@@ -71,9 +71,13 @@ def evidence(sites):
             require(len(owners) == 1)
             owner = owners.pop()
             require(len(owner) <= 256 and not any(ord(ch) < 32 for ch in owner))
+            indexed = True
             for station in stations:
-                install, = ids(station, 'stationIdBNetzA')
-                require(re.fullmatch('[1-9][0-9]{0,15}', install) and station_ids[install] == 1)
+                reported = ids(station, 'stationIdBNetzA')
+                require(len(reported) <= 1)
+                install = reported[0] if reported else ''
+                require(isinstance(install, str) and (not install or re.fullmatch('[1-9][0-9]{0,15}', install)))
+                indexed = indexed and bool(install and station_ids[install] == 1)
                 location = station['locationReference']['locAreaLocation']
                 geo = location['coordinatesForDisplay']
                 lat, lon = geo['latitude'], geo['longitude']
@@ -102,10 +106,40 @@ def evidence(sites):
             require(sum(len(station['points']) for station in equipment) <= 256)
             postal, city, street, house = site_address
             # ViaFrei anchors the site on its first published station. Preserve that order.
-            result.append({'id': site_id, 'operator': owner, 'postalCode': postal, 'city': city, 'street': street, 'houseNumber': house, 'stations': equipment})
+            (result if indexed else identified).append({'id': site_id, 'operator': owner, 'postalCode': postal, 'city': city, 'street': street, 'houseNumber': house, 'stations': equipment})
         except (ValueError, KeyError, TypeError):
             continue
-    return sorted(result, key=lambda s: s['id'])
+    return tuple(sorted(group, key=lambda s: s['id']) for group in (result, identified))
+
+
+def neighbouring_pins(sites, candidates):
+    # Keep a superset of the 200 m competition radius at German latitudes.
+    # The worker calculates the exact geodesic distance to both sets of pins.
+    def legal(value):
+        words = re.sub(r'[^\w]+', ' ', value.lower()).strip()
+        return re.sub(r'( (gmbh|mbh|ag|co|kg|kgaa|und|inc|llc|ltd))+$', '', words)
+    claims = []
+    for site in sites:
+        require(site['energyInfrastructureStation'] and not site.get('energyInfrastructureStationByReference'))
+        for station in site['energyInfrastructureStation']:
+            geo = station['locationReference']['locAreaLocation']['coordinatesForDisplay']
+            lat, lon = geo['latitude'], geo['longitude']
+            require(math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180)
+            owner = legal(german(station['operator']['afacAnOrganisation']['name']))
+            claims.append((site['idG'], owner, lat, lon))
+    result = {}
+    for site in candidates:
+        owner = legal(site['operator'])
+        near = set()
+        for source_id, other, lat, lon in claims:
+            if source_id == site['id'] or not (other in ('', 'unknown', 'unbekannt', owner) or
+                    other.startswith(owner + ' ') or owner.startswith(other + ' ')):
+                continue
+            if any(abs(st['latitude'] - lat) < 0.003 and abs(st['longitude'] - lon) < 0.006 for st in site['stations']):
+                near.add((lat, lon))
+        if near:
+            result[site['id']] = [{'latitude': lat, 'longitude': lon} for lat, lon in sorted(near)]
+    return result
 
 
 def main():
@@ -128,15 +162,21 @@ def main():
     require(publication['publicationCreator'] == {'country': 'DE', 'nationalIdentifier': 'DE-NAP-eRound'})
     require(publication['headerInformation']['informationStatus']['value'] == 'real')
     require(publication['headerInformation']['confidentiality']['value'] == 'noRestriction')
-    sites = [s for table in publication['energyInfrastructureTable'] for s in table['energyInfrastructureSite']]
+    tables = publication['energyInfrastructureTable']
+    table_ids = sorted(t['idG'] for t in tables)
+    require(table_ids and len(set(table_ids)) == len(tables) and not publication.get('energyInfrastructureTableByReference'))
+    require(all(not t.get('energyInfrastructureSiteByReference') for t in tables))
+    sites = [s for table in tables for s in table['energyInfrastructureSite']]
     require(0 < len(sites) <= 100_000)
-    directory = evidence(sites)
+    directory, identified = evidence(sites)
     require(directory)
     metadata = {'source': URL, 'license': 'CC0-1.0', 'publishedAt': publication['publicationTime'],
-                'sourceSHA256': hashlib.sha256(data).hexdigest()}
+                'sourceSHA256': hashlib.sha256(data).hexdigest(), 'tableIds': table_ids}
     # One row per site keeps reviews and subsequent source updates small.
     compact = lambda x: json.dumps(x, separators=(',', ':'), ensure_ascii=False)
-    contents = compact(metadata)[:-1] + ',"sites":[\n' + ',\n'.join(map(compact, directory)) + '\n]}\n'
+    contents = compact(metadata)[:-1] + ',"sites":[\n' + ',\n'.join(map(compact, directory)) + '\n],"identifiedSites":[\n'
+    contents += ',\n'.join(map(compact, identified)) + '\n],"neighbours":'
+    contents += compact(neighbouring_pins(sites, directory + identified)) + '}\n'
     args.output.write_text(contents, encoding='utf-8')
 
 

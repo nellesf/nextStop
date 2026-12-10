@@ -1,9 +1,12 @@
+import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
+import { verifyMotorwayServiceAreas } from "./motorway-service-areas.js";
 import assert from "node:assert/strict";
 import { verifyGermanLiveAvailability } from "./german-live-regression.js";
 import { verifyGermanStateWriter } from "./german-state-writer.js";
 import { verifyReviewedGermanSite } from "./reviewed-german-site.js";
 import { verifyAugsburgNamedSite } from "./augsburg-named-site.js";
 import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
+import { verifyIdentifiedERoundSites } from "./eround-identified-sites.js";
 import { verifyERoundSiteAvailability } from "./eround-site-availability.js";
 import { verifyChargePointOutletIdentity } from "./chargepoint-identity.js";
 import { verifyAllegoOutletIdentity } from "./allego-identity.js";
@@ -114,6 +117,12 @@ void test(
     await context.test("reviewed operator inventory counts require a complete matching selection", async () => {
       await verifyReviewedGermanSite(pool);
     });
+    await context.test("geographic matching preserves maximum power on every possible connector pairing", async () => {
+      await verifySecondaryConnectorPower(pool);
+    });
+    await context.test("each signed motorway direction has its own search result and complete operator inventory", async () => {
+      await verifyMotorwayServiceAreas(pool);
+    });
     await context.test("named motorway sites require independent EVSE anchors and a complete local inventory", async () => {
       await verifyAugsburgNamedSite(pool);
     });
@@ -122,6 +131,9 @@ void test(
     });
     await context.test("Ingolstadt eRound status requires a current inventory proof for the complete register site", async () => {
       await verifyERoundSiteAvailability(pool);
+    });
+    await context.test("exact eRound outlets validate Rösrath and Rottweil with bounded catalogue refresh",async () => {
+      await verifyIdentifiedERoundSites(pool);
     });
     await context.test("a ChargePoint outlet with an omitted type token requires exact cabinet and outlet evidence", async () => {
       await verifyChargePointOutletIdentity(pool);

@@ -90,7 +90,13 @@ per physical EVSE, the EVSE maximum power, and a common connector type that
 reaches that maximum in both inventories. This supports the EVSE-wide minimum
 power even if sources disagree on a weaker cable's rating. For anonymous points
 the proof must hold for every possible pairing in the same equipment group.
-One EVSE identifier carries one status regardless of the number of its cables.
+On 2026-12-10 the owner approved the same comparison for all operators, including
+uniquely proven 50 m geographic matches across differing civic addresses. Exact IDs
+must match their own EVSE maximum, complete standard set and a common maximum-rated
+standard. Remove these uniquely bound outlets before testing every possible anonymous
+pair in the remaining group. A missing neighbourhood receipt, a competing site or a
+conflicting address group still prevents a geographic merge. One EVSE identifier
+carries one status regardless of the number of its cables.
 Separate identifiers reported per cable still require evidence that they share
 one physical outlet.
 
@@ -99,6 +105,32 @@ publishes each provider's site evidence atomically with its status snapshot.
 Search checks that evidence locally, using the existing signed availability
 context. Swiss per-EVSE matching and the park-wide minimum retain their existing
 semantics.
+
+### Opposite motorway service areas in Germany
+
+The owner approved independent availability counts and travel-direction filtering for
+paired service areas on 2026-12-09. Each side must have its own complementary official
+site name, motorway number, distinct location and at least two nationally unique register
+EVSE IDs. The authority may repeat the motorway number on just one installation at the
+same named pin and civic address. Anonymous records must name that side in the register,
+share its operator, municipality and postal code, lie within 200 m of that anchor,
+and be nearer to it than to the opposite anchor. Both source pins must corroborate
+their respective authority anchors within 50 m.
+A second operator may join the same carriageway when its official location or street
+names that side in the same locality, within 200 m and nearer to its own anchor. Each
+operator retains its independent inventory evidence. Fine parks and campuses preserve
+these memberships before all power, EVSE and restaurant filters. Germany's right-hand traffic determines which side a route can use.
+The directed MapKit line must cross the segment between the opposite and selected pins
+once towards its right. Ambiguous intersections and off-motorway routes yield no paired
+candidate. Eligible restaurants must also lie on the selected side of that route. Apple place confirmation and navigation exclude items closer to the opposite
+side or equally distant from both pins.
+
+Counting anonymous outlets additionally requires both complete operator inventories,
+distinct source site IDs and EVSEs, the corresponding directional addresses, matching
+connector ratings on every outlet and every available register identity. Both published
+content hashes and neighbourhood receipts must still be current. A third plausible claim,
+a conflicting key or a changed opposite inventory withdraws the group evidence. The
+immutable register still identifies the two physical sides when live evidence is missing.
 
 ### Plenitude connector identities in Germany
 
@@ -254,3 +286,21 @@ Use isolated single-publisher status, the matching address and coordinates,
 complete EVSE counts and compatible equipment. Preserve the source timestamp
 and the publisher’s stale flag. Disjoint, individually proven site totals at
 different addresses may contribute to the same campus and operator.
+
+For eRound the owner approved the complete individual EVSE inventory as an
+alternative when a published installation number is missing or absent from the
+pinned German register. Verify every EVSE ID, its CCS equipment and power,
+its installation membership, legal operator, postcode, and both sets of pins
+within 50 m. Check every disputed number across the nationwide projection and
+its quarantined records. Exclude competing register or publisher sites within
+200 m of either set of pins, including an incomplete nearby claim. In Rösrath,
+eRound reports 2778 for four installations. Eight distinct matching EVSEs
+identify the site, including four 400 kW points qualifying at 300 kW.
+
+For a differing civic address, revalidate the complete eRound static offer on
+first demand for such a candidate. Share the dated publication and its SHA-256
+across workers, check its version on demand after 24 hours, and download the
+body once for a changed version. Read all locations to exclude competitors.
+A changed version immediately retires evidence from the previous publication.
+Geographic evidence expires after 48 hours. A qualifying request then reads
+only the identified operator site's live counts from ViaFrei.

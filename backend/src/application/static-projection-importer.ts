@@ -1,3 +1,4 @@
+import { assignMotorwayServiceAreas } from "../domain/motorway-service-areas.js";
 import { createHash, randomUUID } from "node:crypto";
 
 import type { Pool } from "pg";
@@ -24,7 +25,7 @@ import { staticInputFingerprint, type ParsedStaticProviderDataset } from "./stat
 
 const writeBatchSize = 250;
 const projectionPolicyVersion =
-  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1`;
+  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v2`;
 
 export type StaticProviderRecordResult =
   | Readonly<{ kind: "observation"; observation: NormalizedLocationObservation }>
@@ -129,7 +130,9 @@ export async function importStaticProjection(
     const effectiveLocations = sites.length > 0
       ? await applyConfirmedOperatorInventories(pool, projectionId, locations, sites, asOf)
       : locations;
-    const { parks, campuses, conflicts } = buildPassengerCarChargingProjection(effectiveLocations);
+    const { parks, campuses, conflicts } = buildPassengerCarChargingProjection(
+      assignMotorwayServiceAreas(effectiveLocations,sites,bundesnetzagenturDescriptor.id),
+    );
     for (let offset = 0; offset < parks.length; offset += writeBatchSize) {
       await writer.writeParks(projectionId, parks.slice(offset, offset + writeBatchSize));
     }

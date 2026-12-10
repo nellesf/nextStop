@@ -1,11 +1,11 @@
-import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames } from "../providers/viafrei/eround-directory.js";
+import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames, eroundOutletIds } from "../providers/viafrei/eround-directory.js";
 import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { registerCCS } from "../providers/viafrei/reviewed-site-addresses.js";
 
 const register = bundesnetzagenturDescriptor.id;
 // The compact source index is bound as a parameter. Missing register installations cannot enqueue work.
-export const eroundDirectoryParameter = JSON.stringify({operators: eroundOperatorNames, installations: eroundInstallationIds, inventoryHash: eroundInventoryHash});
+export const eroundDirectoryParameter = JSON.stringify({operators: eroundOperatorNames, installations: eroundInstallationIds, outlets:Object.fromEntries(eroundOutletIds.map(id => [id, true])), inventoryHash: eroundInventoryHash});
 const sourceDirectory = (parameter: string) => `eround_directory AS MATERIALIZED (SELECT ${parameter}::jsonb AS evidence)`;
 const inDirectory = (field: string, value: string) => `(SELECT evidence->'${field}' FROM eround_directory) ? (${value})`;
 export const viaFreiOperatorSQL = (name: string) => `CASE
@@ -40,7 +40,8 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
   HAVING count(*) BETWEEN 1 AND 256 AND bool_and((
     l.source_reference->>'providerId'='${register}' AND p.provider_id='${register}' AND ${siteAddress("l")}=${siteAddress("a")}
     AND p.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'
-    AND (${viaFreiOperatorSQL("a.operator_name")} <> 'eround' OR ${inDirectory("installations","l.source_reference->>'sourceRecordId'")})
+    AND (${viaFreiOperatorSQL("a.operator_name")} <> 'eround' OR ${inDirectory("installations","l.source_reference->>'sourceRecordId'")}
+      OR ${inDirectory("outlets","p.canonical_evse_identity")})
     AND ((p.identity_decision='unresolved' AND p.native_identity IS NULL AND p.provider_evse_key IS NULL
         AND p.canonical_evse_identity IS NULL) OR
       (p.identity_decision='exact' AND p.canonical_evse_identity=p.provider_evse_key
@@ -120,6 +121,9 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
   CROSS JOIN LATERAL (SELECT CASE WHEN (cache.observation->>'total')::integer=inv.total
     AND cache.observation->>'operator'=${viaFreiOperatorSQL("a.operator_name")}
     AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory))
+    AND (cache.observation->>'catalogueHash' IS NULL OR EXISTS (SELECT FROM nextstop.eround_catalogue c
+      WHERE c.seed_hash=(SELECT evidence->>'inventoryHash' FROM eround_directory) AND c.body_hash=cache.observation->>'catalogueHash'
+        AND c.verified_version=c.known_version AND c.checked_at <= $7 AND c.published_at BETWEEN $7::timestamptz-interval '48 hours' AND $7))
     AND cache.conflict_at IS NULL
     AND (cache.observation->>'fetchedAt')::timestamptz <= $7
     AND NOT EXISTS (SELECT FROM nextstop.viafrei_site_cache rival

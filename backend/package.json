@@ -30,6 +30,7 @@
   "dependencies": {
     "@google-cloud/storage": "8.2.0",
     "@google-cloud/tasks": "6.3.0",
+    "@streamparser/json": "0.0.26",
     "cbor": "10.0.12",
     "csv-parse": "^7.0.2",
     "fastify": "5.12.7",

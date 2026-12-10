@@ -1,0 +1,91 @@
+{
+  "id": "317835",
+  "name": "Fastned Hildesheim",
+  "original_id": "Fastned-49007",
+  "source": "datex2_ecomovement",
+  "publish": true,
+  "country": "DEU",
+  "postal_code": "31135",
+  "city": "Hildesheim",
+  "address": "Albert-Einstein-Strasse 2",
+  "coordinates": {
+    "latitude": 52.16083,
+    "longitude": 9.99676
+  },
+  "operator": {
+    "name": "Fastned"
+  },
+  "owner": {
+    "name": "Fastned"
+  },
+  "charging_pool": [
+    {
+      "evses": [
+        {
+          "evse_id": "DEFASE4900702",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            },
+            {
+              "standard": "CHADEMO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 50000
+            }
+          ]
+        },
+        {
+          "evse_id": "DEFASE4900701",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            }
+          ]
+        },
+        {
+          "evse_id": "DEFASE4900703",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            }
+          ]
+        },
+        {
+          "evse_id": "DEFASE4900704",
+          "presence": "PRESENT",
+          "status": "AVAILABLE",
+          "connectors": [
+            {
+              "standard": "CHADEMO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 50000
+            },
+            {
+              "standard": "IEC_62196_T2_COMBO",
+              "format": "CABLE",
+              "power_type": "DC",
+              "max_electric_power": 300000
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

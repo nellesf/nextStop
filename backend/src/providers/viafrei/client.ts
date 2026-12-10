@@ -29,10 +29,10 @@ export class ViaFreiClient {
     this.active++;
     this.started.push(now);
     try {
-      const deadline = AbortSignal.timeout(12_000);
       if (site.operator === "eround") {
-        const target = await eroundDirectoryTarget(site, deadline);
+        const target = await eroundDirectoryTarget(site, AbortSignal.timeout(28_000));
         if (!target) return null;
+        const deadline = AbortSignal.timeout(12_000);
         const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode };
         const result = await this.transport.search(target, 1, deadline);
         const rows = searchRows(result);
@@ -40,10 +40,11 @@ export class ViaFreiClient {
         if (!row || !identifiesTarget(row, target) || !target.matchesEquipment(row)) return null;
         const observation = readObservation(verifiedSite, row, result, this.now().toISOString());
         if (!observation) return null;
-        const full = { ...observation, inventoryHash: eroundInventoryHash };
+        const full = { ...observation, inventoryHash: eroundInventoryHash, ...(target.catalogueHash ? {catalogueHash:target.catalogueHash} : {}) };
         if (!site.includePowerGroups) return full;
         return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now, target.verifiedOutlets);
       }
+      const deadline = AbortSignal.timeout(12_000);
       if (site.operator === "vaylens") {
         const directory = await this.transport.search(site, candidateLimit, deadline, "LEW");
         const target = namedDirectoryTarget(directory, site);

@@ -10,7 +10,7 @@ export const formerMbltyInventorySQL = `former_mblty_ids AS MATERIALIZED (
   SELECT count(*)>0 AND count(*)=count(DISTINCT r.canonical_evse_identity) AND bool_and((
     ${formerMbltyIdSQL("r")}
     AND EXISTS (SELECT FROM upstream u WHERE u."evseKey"='DEMBTE'||substr(r.canonical_evse_identity,7)
-      AND u."powerKW"=r.maximum_power_kw AND u.equipment=r.equipment)
+      AND u."powerKW"=r.maximum_power_kw AND u.standards=r.standards AND u.strongest && r.strongest)
     AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points other
       WHERE other.projection_id=$1 AND other.charging_point_id<>r.charging_point_id
         AND other.canonical_evse_identity IN (r.canonical_evse_identity,'DEMBTE'||substr(r.canonical_evse_identity,7)))
