@@ -9,6 +9,8 @@ export type ERoundSite = (typeof directory.sites)[number];
 export const eroundSites = [...directory.sites, ...directory.identifiedSites];
 const seeds = new Map(eroundSites.map(site => [site.id, site]));
 const offer = directory.source;
+export const eroundRegisterCheckMilliseconds = 28_000;
+export const eroundCatalogueTransferMilliseconds = 90_000;
 const limitWire = 32 * 1024 * 1024;
 const limitDecoded = 192 * 1024 * 1024;
 export type Neighbours = Readonly<Record<string, readonly GeographicCoordinate[]>>;
@@ -71,7 +73,7 @@ function sameStation(station: unknown, index: number, seed: ERoundSite): boolean
 }
 
 /** Read metadata and one DATEX site at a time; even ineligible sites can disprove a neighbour match. */
-export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now: Date): Promise<ERoundPublication> {
+export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now: Date, signal?: AbortSignal): Promise<ERoundPublication> {
   const root = "$.payload.aegiEnergyInfrastructureTablePublication";
   const parser = new JSONParser({keepStack:false, paths:[root+".publicationTime",root+".publicationCreator",root+".headerInformation",
     root+".energyInfrastructureTable.*.energyInfrastructureSite.*",root+".energyInfrastructureTableByReference",
@@ -112,6 +114,7 @@ export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now
   };
   const hash = createHash("sha256"); let size = 0;
   for await (const chunk of body) {
+    signal?.throwIfAborted();
     size += chunk.length; check(size <= limitDecoded); hash.update(chunk); parser.write(chunk);
   }
   if (!parser.isEnded) parser.end();
@@ -130,6 +133,7 @@ export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now
       seed.stations.some(st => Math.abs(st.latitude - other.position.latitude) < 0.003 &&
         geodesicDistanceMeters(st,other.position) <= radius)).map(other => other.position);
   }
+  signal?.throwIfAborted();
   return {hash:hash.digest("hex"),publishedAt,neighbours};
 }
 

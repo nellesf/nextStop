@@ -269,7 +269,10 @@ Hanns-Martin-Schleyer-Straße 1, check eight CCS points at 150 kW and four at
 private worker issues a HEAD to eRound's public static offer at most once per
 24 hours on successful demand, then checks the dated filename before reading
 a changed version. The body is streamed with a 32 MiB wire limit and 192 MiB
-decoded limit. Check `nextstop.eround_catalogue` for `known_version`,
+decoded limit. The register check has 28 seconds. The shared catalogue check
+has up to 90 more seconds for HEAD, GET and validation, with a 105-second
+catalogue lease. The subsequent individual status read retains its 12-second
+deadline. Check `nextstop.eround_catalogue` for `known_version`,
 `verified_version`, `published_at`, `checked_at`, and `body_hash`. Its site
 entries retain possible competing pins. A transfer failure backs off for five
 minutes. Replaced evidence and publications older than 48 hours cannot certify
@@ -280,7 +283,9 @@ pinned publication.
 Migration 0025 creates `nextstop.viafrei_site_cache`, keyed by projection and
 register location. Check `observation` for the source ID, counts, source time,
 fetch time, source stale flag, hash and credits. A 45-second fenced lease
-coalesces site reads. A successful count has a 60-second cooldown. On a
+coalesces site reads. A site requiring the shared eRound catalogue extends
+its own lease to 135 seconds before checking the alternative address.
+A successful count has a 60-second cooldown. On a
 transport or validation error the worker retains the previous observation,
 marks the failed attempt and waits five minutes before retrying on demand.
 

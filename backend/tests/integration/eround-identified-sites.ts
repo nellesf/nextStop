@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Pool } from "pg";
 import { buildChargingCampusProjection, buildChargingParkProjection } from "../../src/domain/charging-park-projection.js";
@@ -52,10 +53,10 @@ export async function verifyIdentifiedERoundSites(pool: Pool): Promise<void> {
       "content-length":String(Buffer.byteLength(body)),"content-disposition":`attachment; filename="961625658278940672-${revision}.json"`}}));
   };
   const reset = () => pool.query("DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1",[projectionId]);
-  const refresh = async (operator:string, minimum:150|300) => {
+  const refresh = async (operator:string, minimum:150|300, catalogueFetcher = catalogue) => {
     const before = await read(operator,minimum);
     assert.equal(before.refreshSiteIds?.length,1); const anchorLocationId = before.refreshSiteIds[0]!;
-    await refreshViaFreiSite(pool,{projectionId,anchorLocationId,...(before.powerGroupSiteIds?.length ? {includePowerGroups:true} : {})},statusClient,()=>now,catalogue);
+    await refreshViaFreiSite(pool,{projectionId,anchorLocationId,...(before.powerGroupSiteIds?.length ? {includePowerGroups:true} : {})},statusClient,()=>now,catalogueFetcher);
     return (await read(operator,minimum)).candidates[0]!.availability;
   };
   try {
@@ -75,7 +76,56 @@ export async function verifyIdentifiedERoundSites(pool: Pool): Promise<void> {
     assert.equal((await refresh(owner,300)).unknown,4); assert.deepEqual(requests,[]);
     await pool.query("DELETE FROM nextstop.provider_quarantine WHERE projection_id=$1",[projectionId]);
     // Rottweil uses a genuinely different street. A fresh complete static offer is required before calling ViaFrei.
-    assert.equal((await refresh(other,150)).knownAvailable,2); assert.deepEqual(transfers,["HEAD","GET"]);
+    const anchor = (await read(other,150)).refreshSiteIds![0]!;
+    const deadlines: { expiresAt: number; controller: AbortController }[] = [];
+    const timeout = mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+      const controller = new AbortController();
+      deadlines.push({expiresAt: +now + milliseconds, controller});
+      return controller.signal;
+    });
+    const advance = (milliseconds: number) => {
+      now.setTime(+now + milliseconds);
+      for (const deadline of deadlines) if (deadline.expiresAt <= +now) deadline.controller.abort();
+    };
+    let duplicateSiteReads = 0;
+    try {
+      const slowCatalogue: typeof fetch = async (url, options) => {
+        if (options?.method === "GET") {
+          advance(60_000);
+          options.signal!.throwIfAborted();
+          const shared = await pool.query<{ held: boolean }>(
+            "SELECT lease_token IS NOT NULL AND next_attempt_at>$1 AS held FROM nextstop.eround_catalogue WHERE singleton", [now]);
+          assert.equal(shared.rows[0]?.held, true);
+          await refreshViaFreiSite(pool, {projectionId, anchorLocationId: anchor}, {
+            read: () => { duplicateSiteReads++; return Promise.resolve(null); },
+          }, () => now, catalogue);
+        }
+        return catalogue(url, options);
+      };
+      assert.equal((await refresh(other,150,slowCatalogue)).knownAvailable,2);
+      assert.equal(duplicateSiteReads, 0);
+      assert.deepEqual(transfers,["HEAD","GET"]);
+
+      // Discard a slow, incomplete transfer even if the HTTP implementation returns its body after abort.
+      await pool.query("DELETE FROM nextstop.eround_catalogue WHERE singleton");
+      await reset();
+      const expiredCatalogue: typeof fetch = (url, options) => {
+        if (options?.method === "GET") {
+          advance(95_000);
+          assert.equal(options.signal!.aborted, true);
+        }
+        return catalogue(url, options);
+      };
+      assert.equal((await refresh(other,150,expiredCatalogue)).unknown,2);
+      const failed = await pool.query<{ backed_off: boolean }>(`SELECT body_hash IS NULL AND
+        lease_token IS NULL AND next_attempt_at>$1 AS backed_off FROM nextstop.eround_catalogue WHERE singleton`, [now]);
+      assert.equal(failed.rows[0]?.backed_off, true);
+      assert.deepEqual(transfers,["HEAD","GET","HEAD","GET"]);
+    } finally { timeout.mock.restore(); }
+    // Restore the verified snapshot for the unchanged- and replaced-version paths below.
+    transfers.length = 0;
+    await pool.query("DELETE FROM nextstop.eround_catalogue WHERE singleton");
+    await reset(); assert.equal((await refresh(other,150)).knownAvailable,2);
     await reset(); assert.equal((await refresh(other,150)).knownAvailable,2); assert.deepEqual(transfers,["HEAD","GET"]);
     await pool.query("UPDATE nextstop.eround_catalogue SET next_attempt_at=$1,checked_at=$1",[new Date(+now-25*3_600_000)]);
     await reset(); assert.equal((await refresh(other,150)).knownAvailable,2); assert.deepEqual(transfers,["HEAD","GET","HEAD"]);

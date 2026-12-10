@@ -7,6 +7,8 @@ import { availabilityLimits } from "../application/candidate-availability.js";
 import type { ViaFreiRefresh } from "../application/live-refresh-request.js";
 import type { ViaFreiClient, ViaFreiObservation, ViaFreiPowerGroup, ViaFreiSite } from "../providers/viafrei/client.js";
 import { eroundDirectoryParameter, viaFreiRefreshDueSQL, viaFreiWorkerSiteSQL } from "./viafrei-targets.js";
+import { eroundCatalogueTransferMilliseconds } from "../providers/viafrei/eround-publication.js";
+import type { ERoundProof } from "../providers/viafrei/eround-directory.js";
 
 // A lease outlives the provider timeout; delayed responses are fenced by token.
 const leaseSeconds = 45;
@@ -96,8 +98,18 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     verifiedPin = {latitude: source.latitude, longitude: source.longitude};
     return true;
   };
+  const eroundProof: ERoundProof = async (claim, signal) => {
+    if (claim.differentAddress) {
+      // Only a site requiring the shared catalogue can outlive an ordinary site lease.
+      const leaseExpiresAt = new Date(+now() + leaseSeconds * 1000 + eroundCatalogueTransferMilliseconds);
+      const extended = await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4
+        WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`, [projectionId, anchorLocationId, token, leaseExpiresAt]);
+      if (!extended.rowCount) return null;
+    }
+    return proveERoundClaim(pool, projectionId, site, claim, signal, now, catalogueFetcher);
+  };
   const input: ViaFreiSite = { ...site, ...(missingNumber ? {verifyGeographicSite} : {}), ...(includePowerGroups ? {includePowerGroups} : {}),
-    ...(site.operator === "eround" ? {eroundProof:(claim,signal) => proveERoundClaim(pool,projectionId,site,claim,signal,now,catalogueFetcher)} : {}) };
+    ...(site.operator === "eround" ? {eroundProof} : {}) };
   try {
     received = await client.read(input);
     if (received?.geographicSite && (!verifiedPin || received.geographicSite.latitude !== verifiedPin.latitude ||

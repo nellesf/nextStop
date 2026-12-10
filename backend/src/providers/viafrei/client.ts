@@ -1,5 +1,6 @@
 import { needsGeographicProof, readGeographicSite } from "./geographic-site.js";
 import { eroundDirectoryTarget, eroundInventoryHash } from "./eround-directory.js";
+import { eroundCatalogueTransferMilliseconds, eroundRegisterCheckMilliseconds } from "./eround-publication.js";
 import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, namedDirectoryTarget, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { readPowerGroups } from "./power-groups.js";
@@ -31,7 +32,8 @@ export class ViaFreiClient {
     this.started.push(now);
     try {
       if (site.operator === "eround") {
-        const target = await eroundDirectoryTarget(site, AbortSignal.timeout(28_000));
+        const proofDeadline = AbortSignal.timeout(eroundRegisterCheckMilliseconds + eroundCatalogueTransferMilliseconds);
+        const target = await eroundDirectoryTarget(site, proofDeadline);
         if (!target) return null;
         const deadline = AbortSignal.timeout(12_000);
         const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode };

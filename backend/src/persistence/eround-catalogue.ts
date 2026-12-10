@@ -4,7 +4,7 @@ import { germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { eroundInventoryHash, nearERoundCompetitor, type ERoundClaim } from "../providers/viafrei/eround-directory.js";
 import { registerCCS } from "../providers/viafrei/reviewed-site-addresses.js";
-import { eroundFile, readERoundPublication } from "../providers/viafrei/eround-publication.js";
+import { eroundCatalogueTransferMilliseconds, eroundFile, eroundRegisterCheckMilliseconds, readERoundPublication } from "../providers/viafrei/eround-publication.js";
 import type { ViaFreiSite } from "../providers/viafrei/observation.js";
 import type { GeographicCoordinate } from "../domain/geodesy.js";
 import { normalizedSiteOperator as operator, sameSiteOperator } from "./german-site-matching.js";
@@ -49,13 +49,16 @@ async function checkedReceipt(pool: Pool, siteId: string, fetcher: typeof fetch,
   const previous = await read();
   if (previous && +previous.checked_at > +start-24*hours) return previous;
   const token = randomUUID();
+  const leaseExpiresAt = new Date(+start + eroundCatalogueTransferMilliseconds + 15_000);
   const prior = (await pool.query<{seed_hash:string|null;verified_version:Date|null;known_version:Date|null}>(`INSERT INTO nextstop.eround_catalogue AS c
     (singleton,next_attempt_at,lease_token,attempt_seed_hash) VALUES (true,$1,$2,$4) ON CONFLICT(singleton) DO UPDATE SET lease_token=$2,next_attempt_at=$1,attempt_seed_hash=$4
     WHERE c.next_attempt_at <= $3 OR (c.attempt_seed_hash IS DISTINCT FROM $4 AND c.lease_token IS NULL)
-    RETURNING seed_hash,verified_version,known_version`,[new Date(+start+45_000),token,start,eroundInventoryHash])).rows[0];
+    RETURNING seed_hash,verified_version,known_version`,[leaseExpiresAt,token,start,eroundInventoryHash])).rows[0];
   if (!prior) return read();
   try {
-    const {version} = await eroundFile("HEAD",fetcher,signal);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(eroundCatalogueTransferMilliseconds)]);
+    const {version} = await eroundFile("HEAD",fetcher,deadline);
+    deadline.throwIfAborted();
     const timestamp = Date.parse(version);
     if (!Number.isFinite(timestamp) || timestamp > +now() || (prior.known_version && timestamp < +prior.known_version)) throw new Error("Invalid eRound publication version.");
     // Retire replaced evidence before attempting a new transfer. Other workers may only use the current version.
@@ -70,9 +73,9 @@ async function checkedReceipt(pool: Pool, siteId: string, fetcher: typeof fetch,
       await pool.query(`UPDATE nextstop.eround_catalogue SET checked_at=$1,next_attempt_at=$2,lease_token=NULL WHERE singleton AND lease_token=$3`,
         [now(),new Date(+now()+24*hours),token]);
     } else {
-      const file = await eroundFile("GET",fetcher,signal);
+      const file = await eroundFile("GET",fetcher,deadline);
       if (file.version !== version || !file.response.body) { await file.response.body?.cancel(); throw new Error("eRound publication changed during transfer."); }
-      const published = await readERoundPublication(file.response.body as AsyncIterable<Uint8Array>,now());
+      const published = await readERoundPublication(file.response.body as AsyncIterable<Uint8Array>,now(),deadline);
       if (Date.parse(published.publishedAt) < +now()-48*hours || Math.abs(Date.parse(published.publishedAt)-timestamp) > hours) throw new Error("eRound publication time disagrees with its version.");
       await pool.query(`UPDATE nextstop.eround_catalogue SET verified_version=known_version,checked_at=$1,next_attempt_at=$2,lease_token=NULL,
         seed_hash=$4,published_at=$5,body_hash=$6,neighbours=$7::jsonb WHERE singleton AND lease_token=$3 AND known_version=$8`,
@@ -93,8 +96,10 @@ export async function proveERoundClaim(pool: Pool, projection: string, site: Via
   const ratings = claim.source.stations.flatMap(station => station.points.map(p => [p.evse,p.kw] as const))
     .sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
   const keys = ratings.map(([id]) => id);
+  const registerDeadline = AbortSignal.any([signal, AbortSignal.timeout(eroundRegisterCheckMilliseconds)]);
   const checked = await pool.query<{eligible:boolean}>(registerCheck,[projection,[...new Set(points.map(p => p.installationId))],
     site.registerOperator,keys,JSON.stringify(pins),claim.sourceOnlyInstallationIds,JSON.stringify(ratings),claim.source.postalCode]);
+  registerDeadline.throwIfAborted();
   if (checked.rows[0]?.eligible !== true) return null;
   if (!claim.differentAddress) return {};
   const receipt = await checkedReceipt(pool,claim.source.id,fetcher,signal,now);
