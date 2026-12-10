@@ -52,7 +52,6 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
   JOIN nextstop.normalized_charging_points point ON point.projection_id=l.projection_id AND point.location_id=l.location_id
   JOIN nextstop.german_site_inventories s ON s.points @> jsonb_build_array(jsonb_build_object('evseKey',point.canonical_evse_identity))
     AND s.geographic_unique AND s.postal_code=pending.address->>'postalCode'
-    AND ${normalizedSiteText("s.city")}=${normalizedSiteText("pending.address->>'city'")}
     AND ${close("pending.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
   WHERE pending.address->>'houseNumber'='0' AND point.provider_id='${register}' AND ${exactGermanPointSQL}
     AND point.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'

@@ -74,6 +74,14 @@ export async function verifyRegisterSiteNames(owner: Pool, api: Pool = owner): P
     }
     const north=sites.find(s=>s.locationId==="325790")!,south=sites.find(s=>s.locationId==="325169")!;
     assert.notEqual(ids(north).campus,ids(south).campus);
+    // At Spessart Nord the source uses the district Rohrbrunn while the register uses Weibersbrunn.
+    await owner.query("UPDATE nextstop.german_site_inventories SET city=$2 WHERE location_id=$1 AND provider_id=$3",
+      [north.locationId,"A different district",eco]);
+    assert.deepEqual(await counts(north,"campus"),[1,5,0], "a district name does not override the verified register pins, postcode and EVSE IDs");
+    await owner.query("UPDATE nextstop.german_site_inventories SET postal_code='99999' WHERE location_id=$1 AND provider_id=$2",[north.locationId,eco]);
+    assert.deepEqual(await counts(north,"campus"),[1,1,4], "a conflicting postcode still excludes the four anonymous points");
+    await owner.query("UPDATE nextstop.german_site_inventories SET city=$2,postal_code=$3 WHERE location_id=$1 AND provider_id=$4",
+      [north.locationId,north.city,north.postalCode,eco]);
     const key="1120909", southLocation="1120920", alias="1039422";
     const relation = async (label: string) => (await api.query<{ok:boolean}>(`SELECT nextstop.register_site_name_matches($1,
       (SELECT location_id FROM nextstop.normalized_charging_locations WHERE projection_id=$1 AND source_reference->>'sourceRecordId'=$2),
