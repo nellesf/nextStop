@@ -75,6 +75,45 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
       const a = (await read(minimum)).candidates[0]!.availability;
       return [a.knownAvailable,a.knownUnavailable,a.unknown];
     };
+    // A worker can finish after the request clock is sampled and before PostgreSQL reads
+    // its snapshot. The client should reread the cache without starting another worker.
+    const stored = await pool.query<{ observation: ViaFreiObservation; next_attempt_at: Date }>(
+      "SELECT observation,next_attempt_at FROM nextstop.viafrei_site_cache WHERE projection_id=$1 AND anchor_id=$2", [projectionId,anchor]);
+    const original = stored.rows[0]; assert.ok(original);
+    const dbClock = await pool.query<{ fetched: Date }>("SELECT statement_timestamp() - interval '100 milliseconds' AS fetched");
+    const fetched = dbClock.rows[0]!.fetched, requestClock = now.getTime();
+    const cacheState = async (observation: ViaFreiObservation, nextAttempt: Date, conflict: Date | null = null) => {
+      await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=$3, next_attempt_at=$4, conflict_at=$5
+        WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,anchor,observation,nextAttempt,conflict]);
+    };
+    const recent = { ...report, fetchedAt: fetched.toISOString(), observedAt: new Date(+fetched - 1_000).toISOString() };
+    const cooldown = new Date(+fetched + 60_000);
+    await cacheState(recent,cooldown);
+    now.setTime(+fetched - 1);
+    const justReceived = await read(150);
+    assert.equal(justReceived.candidates[0]?.availability.unknown,2);
+    assert.equal(justReceived.siteRefreshPending,true);
+    assert.equal(justReceived.refreshSiteIds,undefined);
+    assert.deepEqual(justReceived.refreshProviders,[]);
+    assert.equal((await read(300)).siteRefreshPending,undefined); // Insufficient reported power.
+    now.setTime(+fetched);
+    assert.deepEqual(await counts(),[1,1,0]);
+    assert.equal((await read(150)).siteRefreshPending,undefined);
+
+    now.setTime(+fetched - 1);
+    await cacheState(recent,cooldown,fetched);
+    assert.equal((await read(150)).siteRefreshPending,undefined);
+    await cacheState({ ...recent, knownAvailable: 0, knownUnavailable: 0, unknown: 2 },cooldown);
+    assert.equal((await read(150)).siteRefreshPending,undefined);
+    await cacheState(recent,new Date(+fetched - 2));
+    assert.equal((await read(150)).siteRefreshPending,undefined);
+    await cacheState({ ...recent, fetchedAt: new Date(+fetched + 45_000).toISOString() },cooldown);
+    assert.equal((await read(150)).siteRefreshPending,undefined); // Ahead of the database snapshot.
+    await cacheState(recent,cooldown);
+    now.setTime(+fetched - 61_000);
+    assert.equal((await read(150)).siteRefreshPending,undefined); // Outside one request's lifetime.
+    now.setTime(requestClock);
+    await cacheState(original.observation,original.next_attempt_at);
     assert.deepEqual(await counts(),[1,1,0]); assert.deepEqual(await counts(300),[0,0,2]); // Source minimum is 200.
     const combined = (await read(150,[jet,"Unrelated GmbH"],"campus")).candidates[0]!.availability;
     assert.deepEqual([combined.knownAvailable,combined.knownUnavailable,combined.unknown],[1,1,1]);

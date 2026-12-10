@@ -1,3 +1,4 @@
+import { availabilityLimits } from "../application/candidate-availability.js";
 import { viaFreiCachedPin, viaFreiGeographicSiteSQL } from "./viafrei-geographic-site.js";
 import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames, eroundOutletIds } from "../providers/viafrei/eround-directory.js";
 import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
@@ -65,7 +66,7 @@ const anchorValid = (at: string) => `a.active AND a.source_reference->>'provider
     ELSE ${geography('NULL::geography',at)} END`;
 const storedPin = viaFreiCachedPin("(cache.observation->'geographicSite')");
 const cacheIdentity = `CASE WHEN cache.observation ? 'geographicSite' THEN
-    ${missingNumber} AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'$7',"(cache.observation->'distantRegisterPinIds')")}
+    ${missingNumber} AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'receipt.proof_at',"(cache.observation->'distantRegisterPinIds')")}
   WHEN ${missingNumber} THEN ${operatorForAnchor}='eround' AND cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory)
   ELSE TRUE END`;
 
@@ -116,13 +117,19 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     (report.value->>'observedAt')::timestamptz AS observed_at,
     (report.value IS NOT NULL AND ((report.value->>'stale')::boolean OR
       (cache.observation->>'stale')::boolean OR cache.last_attempt_failed)) AS reported_stale,
-    (cache.lease_token IS NOT NULL AND cache.next_attempt_at > $7) AS refresh_pending,
+    ((cache.lease_token IS NOT NULL AND cache.next_attempt_at > $7) OR report.ready_for_reread) AS refresh_pending,
     inv.total > scope.total AS requires_group,
-    ${viaFreiRefreshDueSQL("inv.total > scope.total", "$7::timestamptz")} AS needs_refresh
+    (NOT report.ready_for_reread AND ${viaFreiRefreshDueSQL("inv.total > scope.total", "$7::timestamptz")}) AS needs_refresh
   FROM viafrei_anchors scope JOIN nextstop.normalized_charging_locations a
     ON a.projection_id=$1 AND a.location_id=scope.member_ids[1]
   CROSS JOIN LATERAL (${registerSite(selectionInventory)}) inv
   LEFT JOIN nextstop.viafrei_site_cache cache ON cache.projection_id=a.projection_id AND cache.anchor_id=a.location_id
+  -- generatedAt is captured before PostgreSQL acquires this statement's snapshot. A worker
+  -- may finish in between. Check its evidence at the snapshot, bounded by one refresh cycle.
+  CROSS JOIN LATERAL (SELECT (cache.observation->>'fetchedAt')::timestamptz AS fetched_at) received
+  CROSS JOIN LATERAL (SELECT CASE WHEN received.fetched_at > $7 THEN
+    least(statement_timestamp(), $7::timestamptz + interval '${availabilityLimits.refreshAfterSeconds} seconds')
+    ELSE $7 END AS proof_at) receipt
   LEFT JOIN LATERAL (
     SELECT (array_agg(g))[1] AS value FROM jsonb_array_elements(cache.observation->'powerGroups') g
     WHERE ((g->>'minimumPowerKW')::numeric=$3 OR ((g->>'minimumPowerKW')::numeric>$3
@@ -136,17 +143,21 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory))
     AND (cache.observation->>'catalogueHash' IS NULL OR EXISTS (SELECT FROM nextstop.eround_catalogue c
       WHERE c.seed_hash=(SELECT evidence->>'inventoryHash' FROM eround_directory) AND c.body_hash=cache.observation->>'catalogueHash'
-        AND c.verified_version=c.known_version AND c.checked_at <= $7 AND c.published_at BETWEEN $7::timestamptz-interval '48 hours' AND $7))
+        AND c.verified_version=c.known_version AND c.checked_at <= receipt.proof_at AND c.published_at BETWEEN receipt.proof_at-interval '48 hours' AND receipt.proof_at))
     AND cache.conflict_at IS NULL AND ${cacheIdentity}
-    AND (cache.observation->>'fetchedAt')::timestamptz <= $7
+    AND received.fetched_at <= receipt.proof_at
     AND NOT EXISTS (SELECT FROM nextstop.viafrei_site_cache rival
       WHERE rival.projection_id=cache.projection_id AND rival.anchor_id<>cache.anchor_id
         AND rival.observation->>'operator'=cache.observation->>'operator'
         AND rival.observation->>'sourceRecordId'=cache.observation->>'sourceRecordId'
-        AND (rival.observation->>'fetchedAt')::timestamptz <= $7
+        AND (rival.observation->>'fetchedAt')::timestamptz <= receipt.proof_at
         AND (rival.observation->>'operator'<>'eround' OR rival.observation->>'inventoryHash'=cache.observation->>'inventoryHash'))
     THEN CASE WHEN inv.total=scope.total AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
-      THEN cache.observation ELSE subgroup.value END END AS value) report
+      THEN cache.observation ELSE subgroup.value END END AS value) eligible
+  CROSS JOIN LATERAL (SELECT CASE WHEN received.fetched_at <= $7 THEN eligible.value END AS value,
+    (received.fetched_at > $7 AND cache.lease_token IS NULL AND NOT cache.last_attempt_failed
+      AND cache.next_attempt_at > receipt.proof_at AND
+      ((eligible.value->>'knownAvailable')::int + (eligible.value->>'knownUnavailable')::int) > 0) IS TRUE AS ready_for_reread) report
   WHERE ${anchorValid('$7')} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
     AND (inv.total=scope.total OR (inv.single_outlet_groups AND (inv.has_threshold OR
       (inv.fully_identified AND ${inDirectory("operators","a.operator_name")}))))
