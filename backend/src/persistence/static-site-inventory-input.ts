@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import type { MotorwayClaim, MotorwayOperatorInventory } from "../domain/motorway-operator-neighbours.js";
 import { confirmedSiteReviewParameter } from "../providers/mobilithek/confirmed-site-reviews.js";
 import { maximumStaticImportAgeMs } from "../providers/mobilithek/site-inventories.js";
+import { meteredPairSites, type ERoundStaticReceipt } from "../providers/viafrei/eround-metered-pairs.js";
 
 type SiteRow = Omit<MotorwayOperatorInventory, "observedAt" | "fetchedAt"> & { observedAt: Date; fetchedAt: Date };
 
@@ -39,8 +40,11 @@ export async function readStaticMotorwayInput(pool: Pool, asOf: Date) {
       SELECT provider_id AS "providerId", location_id AS "locationId", operator_names AS "operatorNames",
              ST_Y(coordinate::geometry) AS latitude, ST_X(coordinate::geometry) AS longitude
       FROM nextstop.german_site_claims ORDER BY provider_id COLLATE "C", location_id COLLATE "C"`);
+    const { rows: receipts } = await client.query<ERoundStaticReceipt>(`
+      SELECT known_version AS "knownVersion", verified_version AS "verifiedVersion",
+             seed_hash AS "seedHash", body_hash AS "bodyHash", neighbours FROM nextstop.eround_catalogue WHERE singleton`);
     await client.query("COMMIT");
-    return { sites, claims };
+    return { sites, claims, meteredSites: meteredPairSites(asOf, receipts[0]) };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

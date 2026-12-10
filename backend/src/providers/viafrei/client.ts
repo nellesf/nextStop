@@ -43,7 +43,7 @@ export class ViaFreiClient {
         if (!row || !identifiesTarget(row, target) || !target.matchesEquipment(row)) return null;
         const observation = readObservation(verifiedSite, row, result, this.now().toISOString());
         if (!observation) return null;
-        const full = { ...observation, inventoryHash: eroundInventoryHash, ...(target.catalogueHash ? {catalogueHash:target.catalogueHash} : {}) };
+        const full = { ...observation, ...(site.meteredPair ? {meteredPair: site.meteredPair} : {}), inventoryHash: eroundInventoryHash, ...(target.catalogueHash ? {catalogueHash:target.catalogueHash} : {}) };
         if (!site.includePowerGroups) return full;
         return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now, target.verifiedOutlets);
       }

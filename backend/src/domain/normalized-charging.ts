@@ -10,6 +10,17 @@ export type AvailabilityState =
 
 export type IdentityDecision = "exact" | "unresolved";
 
+/** Evidence for the complete two-slot installation, shared by both register slots. */
+export interface ERoundMeteredPair {
+  readonly siteId: string;
+  readonly registerEVSEKey: string;
+  readonly sourceEVSEKeys: readonly string[];
+  readonly inventoryHash: string;
+  readonly meterKeyHashes: readonly string[];
+  readonly sourceUrl: string;
+  readonly observedAt: string;
+}
+
 export interface ConfirmedOperatorInventory {
   readonly providerId: string;
   readonly sourceRecordId: string;
@@ -25,6 +36,7 @@ export interface ConfirmedOperatorInventory {
 }
 
 export interface SourceReference {
+  readonly eroundMeteredPair?: ERoundMeteredPair;
   /** Distinct, nationally unique operator cable IDs, in the order of the connectors on this register EVSE. */
   readonly plenitudeCableKeys?: readonly string[];
   readonly confirmedOperatorInventory?: ConfirmedOperatorInventory;

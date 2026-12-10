@@ -28,6 +28,27 @@ void test("eRound excludes disputed IDs, changed equipment and incomplete public
   await assert.rejects(readERoundPublication(Readable.from([Buffer.from(JSON.stringify(fixture).slice(0,-15))]),now));
 });
 
+void test("a second site claiming the official installation number invalidates a current metered-pair receipt nationwide", async () => {
+  const rottweil = "1fb754d66c3b1d4d2026b80f6db79871";
+  const evidence = "metered-pair:" + rottweil;
+  assert.deepEqual((await publish(fixture)).neighbours[evidence],[]);
+  const altered = structuredClone(fixture);
+  const sites = altered.payload.aegiEnergyInfrastructureTablePublication.energyInfrastructureTable[0]!.energyInfrastructureSite;
+  const rival = structuredClone(sites.find(s => s.idG === rottweil)!);
+  rival.idG = "9".repeat(32);
+  for (const station of rival.energyInfrastructureStation) {
+    station.locationReference.locAreaLocation.coordinatesForDisplay.latitude += 1;
+    for (const refill of station.refillPoint) {
+      refill.aegiElectricChargingPoint.idG += "-other";
+      for (const identifier of refill.aegiElectricChargingPoint.externalIdentifier) identifier.identifier += "X";
+    }
+  }
+  sites.push(rival);
+  const receipt = await publish(altered);
+  assert.deepEqual(receipt.neighbours[rottweil],[]);
+  assert.equal(receipt.neighbours[evidence],undefined);
+});
+
 void test("static version checks require the fixed offer, filename, media type and bounded content length", async () => {
   const good = {"content-type":"application/octet-stream","content-length":"8400000","content-disposition":'attachment; filename="961625658278940672-2026-12-10T00:00:27.json"'};
   const checked = (headers: Record<string,string>) => eroundFile("HEAD",(_url,init) => {

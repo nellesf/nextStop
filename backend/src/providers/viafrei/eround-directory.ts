@@ -11,6 +11,7 @@ export interface ERoundClaim {
   readonly source: ERoundSite;
   readonly sourceOnlyInstallationIds: readonly string[];
   readonly differentAddress: boolean;
+  readonly meteredPair?: true;
 }
 export type ERoundProof = (claim: ERoundClaim, signal: AbortSignal) => Promise<{catalogueHash?:string} | null>;
 
@@ -71,9 +72,36 @@ function matchesStation(station: Station, points: readonly RegisterSitePoint[]):
 /** Resolve a public register location through the pinned eRound static publication. No network request is made. */
 export function eroundDirectoryTarget(site: ViaFreiSite, signal: AbortSignal): Promise<ERoundDirectoryTarget | null> {
   signal.throwIfAborted();
+  if (site.meteredPair != null) return resolveMeteredPair(site, signal);
   const existing = resolveDirectoryTarget(site);
   if (existing || !site.eroundProof) return Promise.resolve(existing);
   return resolveIdentifiedTarget(site, site.eroundProof, signal);
+}
+
+// A repeated register EVSE ID cannot identify either of the two physical outlets.
+// Only a current, independently verified complete site can supply their joint status.
+async function resolveMeteredPair(site: ViaFreiSite, signal: AbortSignal): Promise<ERoundDirectoryTarget | null> {
+  const marker = site.meteredPair!;
+  const points = site.registerPoints;
+  const first = points?.[0];
+  if (site.operator !== "eround" || !site.eroundProof || site.total !== 2 || points?.length !== 2 || !first ||
+      marker.inventoryHash !== eroundInventoryHash || marker.sourceUrl !== directory.source || marker.observedAt !== directory.publishedAt ||
+      !Array.isArray(marker.meterKeyHashes) || marker.meterKeyHashes.length !== 2 ||
+      !marker.meterKeyHashes.every(key => typeof key === "string" && /^[a-f0-9]{64}$/u.test(key)) ||
+      marker.meterKeyHashes[0] === marker.meterKeyHashes[1]) return null;
+  const source = installationSites.get(first.installationId);
+  const station = source?.stations[0];
+  if (!source || !station || source.stations.length !== 1 || station.points.length !== 2 ||
+      source.id !== marker.siteId || source.operator !== site.registerOperator || source.postalCode !== site.postalCode ||
+      site.latitude !== station.latitude || site.longitude !== station.longitude ||
+      !Array.isArray(marker.sourceEVSEKeys) || marker.sourceEVSEKeys.length !== 2 ||
+      !station.points.every((p,i) => p.evse === marker.sourceEVSEKeys[i] && p.kw === first.powerKW) ||
+      !marker.sourceEVSEKeys.includes(marker.registerEVSEKey) || station.points[0]!.evse === station.points[1]!.evse ||
+      !points.every(p => p.installationId === station.id && p.evseKey == null && p.powerKW === first.powerKW &&
+        p.latitude === station.latitude && p.longitude === station.longitude && p.connectors.length === 1 &&
+        p.connectors[0]?.sourceValue === registerCCS && p.connectors[0].maximumPowerKW === p.powerKW)) return null;
+  const proof = await site.eroundProof({source, sourceOnlyInstallationIds: [], differentAddress: false, meteredPair:true}, signal);
+  return proof?.catalogueHash ? {...makeTarget(points, source), catalogueHash:proof.catalogueHash} : null;
 }
 
 function resolveDirectoryTarget(site: ViaFreiSite): ERoundDirectoryTarget | null {
@@ -108,7 +136,9 @@ function resolveDirectoryTarget(site: ViaFreiSite): ERoundDirectoryTarget | null
 }
 
 export function nearERoundCompetitor(source: ERoundSite, points: readonly GeographicCoordinate[], neighbours: readonly GeographicCoordinate[]): boolean {
-  return neighbours.some(other => [...source.stations,...points].some(p => geodesicDistanceMeters(other,p) <= germanLiveSiteMatchRadiusMeters));
+  return neighbours.some(other => !Number.isFinite(other?.latitude) || Math.abs(other.latitude)>90 ||
+    !Number.isFinite(other.longitude) || Math.abs(other.longitude)>180 ||
+    [...source.stations,...points].some(p => geodesicDistanceMeters(other,p) <= germanLiveSiteMatchRadiusMeters));
 }
 
 async function resolveIdentifiedTarget(site: ViaFreiSite, prove: ERoundProof, signal: AbortSignal): Promise<ERoundDirectoryTarget | null> {

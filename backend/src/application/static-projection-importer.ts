@@ -8,6 +8,7 @@ import {
 } from "../domain/passenger-car-charging-projection.js";
 import { passengerCarAccessPolicyVersion } from "../domain/passenger-car-access.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
+import { distinguishMeteredPairs, meteredPairInventoryFingerprint } from "../providers/viafrei/eround-metered-pairs.js";
 import { applyConfirmedOperatorInventories } from "../persistence/apply-confirmed-operator-inventories.js";
 import { readStaticMotorwayInput, staticSiteInventoryFingerprint } from "../persistence/static-site-inventory-input.js";
 import type {
@@ -60,8 +61,10 @@ export async function importStaticProjection(
   const sortedUnavailableSources = [...new Set(unavailableSources)].toSorted();
   const asOf = now();
   const register = datasets.find(dataset => dataset.providerId === bundesnetzagenturDescriptor.id);
-  const { sites, claims } = register ? await readStaticMotorwayInput(pool, asOf) : { sites: [], claims: [] };
-  const inventoryHash = staticSiteInventoryFingerprint(sites, asOf, register?.observedAt, claims);
+  const input = register ? await readStaticMotorwayInput(pool, asOf) : undefined;
+  const sites = input?.sites ?? [], claims = input?.claims ?? [], meteredSites = input?.meteredSites;
+  const siteHash = staticSiteInventoryFingerprint(sites, asOf, register?.observedAt, claims);
+  const inventoryHash = meteredSites ? siteHash + ":" + meteredPairInventoryFingerprint(meteredSites) : siteHash;
   const sourceDatasetHash = combinedDatasetHash(datasets, sortedUnavailableSources, inventoryHash);
   const writer = new ProjectionWriter(pool, observe);
   const activeProjectionId = await writer.activeProjectionIdForHash(sourceDatasetHash);
@@ -73,7 +76,10 @@ export async function importStaticProjection(
   for (const dataset of datasets) {
     const records: StaticProviderRecordResult[] = [];
     for await (const record of dataset.records) records.push(record);
-    parsedDatasets.push({ ...dataset, records });
+    const reconciled = dataset === register && meteredSites?.size
+      ? distinguishMeteredPairs(records, meteredSites, sites, claims)
+      : records;
+    parsedDatasets.push({ ...dataset, records: reconciled });
   }
   const inputContentHash = staticInputFingerprint(
     parsedDatasets, sortedUnavailableSources, `${projectionPolicyVersion}:${inventoryHash}`,

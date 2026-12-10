@@ -1,3 +1,4 @@
+import { meteredPairInventoriesAgree } from "./eround-metered-pair-availability.js";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
@@ -38,12 +39,13 @@ const registerCheck = `WITH pins AS MATERIALIZED (SELECT DISTINCT ST_SetSRID(ST_
     (cardinality(s.operator_names)=0 OR EXISTS (SELECT FROM unnest(s.operator_names) n WHERE ${nameMatches("n")}))
     AND NOT EXISTS (SELECT FROM corroboration c WHERE (c.provider_id,c.location_id)=(s.provider_id,s.location_id))) AS eligible`;
 
-interface Receipt { body_hash:string; neighbours:GeographicCoordinate[] | null; checked_at:Date }
+interface Receipt { body_hash:string; neighbours:GeographicCoordinate[] | null; checked_at:Date; unique_installation:boolean }
 const hours = 3_600_000;
 
 async function checkedReceipt(pool: Pool, siteId: string, fetcher: typeof fetch, signal: AbortSignal, now: () => Date): Promise<Receipt | undefined> {
   const start = now();
-  const read = async () => (await pool.query<Receipt>(`SELECT body_hash,neighbours->$1 AS neighbours,checked_at
+  const read = async () => (await pool.query<Receipt>(`SELECT body_hash,neighbours->$1 AS neighbours,checked_at,
+      (body_hash=seed_hash OR neighbours->('metered-pair:'||$1)='[]'::jsonb) AS unique_installation
     FROM nextstop.eround_catalogue WHERE singleton AND seed_hash=$2 AND known_version=verified_version
       AND checked_at <= $3 AND published_at BETWEEN $3::timestamptz-interval '48 hours' AND $3`,[siteId,eroundInventoryHash,now()])).rows[0];
   const previous = await read();
@@ -101,7 +103,19 @@ export async function proveERoundClaim(pool: Pool, projection: string, site: Via
     site.registerOperator,keys,JSON.stringify(pins),claim.sourceOnlyInstallationIds,JSON.stringify(ratings),claim.source.postalCode]);
   registerDeadline.throwIfAborted();
   if (checked.rows[0]?.eligible !== true) return null;
-  if (!claim.differentAddress) return {};
+  if (claim.meteredPair) {
+    // The static projection binds both slots to one installation. Check other register
+    // locations even where a conflicting native identifier was retained as unresolved.
+    const rival = await pool.query(`SELECT 1 WHERE EXISTS (SELECT FROM nextstop.normalized_charging_points p
+      WHERE p.projection_id=$1 AND p.provider_id=$2 AND p.source_reference->>'sourceRecordId'<>$3
+        AND upper(replace(p.native_identity,'*',''))=ANY($4::text[])) OR NOT
+      ${meteredPairInventoriesAgree("ST_SetSRID(ST_MakePoint($5,$6),4326)::geography","$7::text","$8::text","$9::jsonb","$10::int")}`,
+    [projection,bundesnetzagenturDescriptor.id,points[0]!.installationId,keys,site.longitude,site.latitude,
+      site.registerOperator,site.postalCode,JSON.stringify(keys),points[0]!.powerKW]);
+    registerDeadline.throwIfAborted();
+    if (rival.rowCount) return null;
+  } else if (!claim.differentAddress) return {};
   const receipt = await checkedReceipt(pool,claim.source.id,fetcher,signal,now);
+  if (claim.meteredPair && (!receipt?.unique_installation || +receipt.checked_at <= +now()-24*hours)) return null;
   return receipt?.neighbours && !nearERoundCompetitor(claim.source,points,receipt.neighbours) ? {catalogueHash:receipt.body_hash} : null;
 }

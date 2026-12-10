@@ -1,3 +1,5 @@
+import { meteredPairCacheSQL, pairMarker } from "./eround-metered-pair-availability.js";
+import { germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { availabilityLimits } from "../application/candidate-availability.js";
 import { viaFreiCachedPin, viaFreiGeographicSiteSQL } from "./viafrei-geographic-site.js";
 import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames, eroundOutletIds } from "../providers/viafrei/eround-directory.js";
@@ -32,7 +34,8 @@ const simpleCCS = `p.maximum_power_kw > 0 AND jsonb_array_length(p.connectors)=1
   AND p.connectors->0->>'sourceValue'='${registerCCS}'
   AND (p.connectors->0->>'maximumPowerKW')::numeric=p.maximum_power_kw`;
 const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(p.maximum_power_kw) AS min_power,
-    array_agg(DISTINCT l.location_id ORDER BY l.location_id) AS location_ids${extraColumns}
+    array_agg(DISTINCT l.location_id ORDER BY l.location_id) AS location_ids,
+    (array_agg(${pairMarker}) FILTER (WHERE ${pairMarker} IS NOT NULL))[1] AS metered_pair${extraColumns}
   FROM nextstop.normalized_charging_locations l
   LEFT JOIN nextstop.normalized_charging_points p ON p.projection_id=l.projection_id AND p.location_id=l.location_id
   WHERE l.projection_id=a.projection_id AND l.active AND l.operator_name=a.operator_name
@@ -44,17 +47,24 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
     AND p.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'
     AND (${viaFreiOperatorSQL("a.operator_name")} <> 'eround' OR ${inDirectory("installations","l.source_reference->>'sourceRecordId'")}
       OR ${inDirectory("outlets","p.canonical_evse_identity")})
-    AND ((p.identity_decision='unresolved' AND p.native_identity IS NULL AND p.provider_evse_key IS NULL
+    AND ((p.identity_decision='unresolved' AND (p.native_identity IS NULL OR
+        (${pairMarker} IS NOT NULL AND upper(replace(p.native_identity,'*',''))=${pairMarker}->>'registerEVSEKey'
+          AND ${pairMarker}->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory)
+          AND ${inDirectory("installations","l.source_reference->>'sourceRecordId'")})) AND p.provider_evse_key IS NULL
         AND p.canonical_evse_identity IS NULL) OR
       (p.identity_decision='exact' AND p.canonical_evse_identity=p.provider_evse_key
         AND p.provider_evse_key=upper(replace(p.native_identity,'*',''))
         AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points duplicate WHERE duplicate.projection_id=l.projection_id
           AND duplicate.canonical_evse_identity=p.canonical_evse_identity AND duplicate.charging_point_id<>p.charging_point_id)))
   ) IS TRUE)
+    AND (count(${pairMarker})=0 OR (count(*)=2 AND count(${pairMarker})=2 AND count(DISTINCT ${pairMarker})=1
+      AND count(DISTINCT l.location_id)=1 AND count(DISTINCT p.maximum_power_kw)=1
+      AND bool_and((${simpleCCS}) AND p.identity_decision='unresolved' AND p.native_identity IS NOT NULL AND p.provider_evse_key IS NULL
+        AND p.canonical_evse_identity IS NULL)))
     AND (${viaFreiOperatorSQL("a.operator_name")} <> 'vaylens' OR
       (count(DISTINCT p.maximum_power_kw)=1 AND bool_and((${simpleCCS}) IS TRUE)))`;
 const missingNumber = `coalesce(trim(a.address->>'houseNumber'),'') IN ('','0')`;
-const operatorForAnchor = viaFreiOperatorSQL('a.operator_name');
+const operatorForAnchor = `CASE WHEN inv.metered_pair IS NOT NULL THEN 'eround' ELSE ${viaFreiOperatorSQL('a.operator_name')} END`;
 const geography = (pin: string, at: string, distantRegisterIds?: string) =>
   viaFreiGeographicSiteSQL('a.projection_id','inv.location_ids','a.operator_name',operatorForAnchor,pin,at,distantRegisterIds);
 const anchorValid = (at: string) => `a.active AND a.source_reference->>'providerId'='${register}'
@@ -139,11 +149,18 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     HAVING count(*)=1
   ) subgroup ON inv.total>scope.total
   CROSS JOIN LATERAL (SELECT CASE WHEN (cache.observation->>'total')::integer=inv.total
-    AND cache.observation->>'operator'=${viaFreiOperatorSQL("a.operator_name")}
+    AND cache.observation->>'operator'=${operatorForAnchor}
+    AND (${meteredPairCacheSQL})
     AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory))
     AND (cache.observation->>'catalogueHash' IS NULL OR EXISTS (SELECT FROM nextstop.eround_catalogue c
       WHERE c.seed_hash=(SELECT evidence->>'inventoryHash' FROM eround_directory) AND c.body_hash=cache.observation->>'catalogueHash'
-        AND c.verified_version=c.known_version AND c.checked_at <= receipt.proof_at AND c.published_at BETWEEN receipt.proof_at-interval '48 hours' AND receipt.proof_at))
+        AND c.verified_version=c.known_version AND c.checked_at <= receipt.proof_at
+        AND (inv.metered_pair IS NULL OR (c.checked_at > receipt.proof_at-interval '24 hours'
+          AND CASE WHEN jsonb_typeof(c.neighbours->(inv.metered_pair->>'siteId'))='array' THEN NOT EXISTS (
+            SELECT FROM jsonb_array_elements(c.neighbours->(inv.metered_pair->>'siteId')) n(pin)
+            CROSS JOIN LATERAL (SELECT ${viaFreiCachedPin("n.pin")} AS coordinate) rival
+            WHERE rival.coordinate IS NULL OR ST_DWithin(a.coordinate,rival.coordinate,${germanLiveSiteMatchRadiusMeters})) ELSE false END
+          AND (c.body_hash=c.seed_hash OR c.neighbours->('metered-pair:'||(inv.metered_pair->>'siteId'))='[]'::jsonb))) AND c.published_at BETWEEN receipt.proof_at-interval '48 hours' AND receipt.proof_at))
     AND cache.conflict_at IS NULL AND ${cacheIdentity}
     AND received.fetched_at <= receipt.proof_at
     AND NOT EXISTS (SELECT FROM nextstop.viafrei_site_cache rival
@@ -163,7 +180,7 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
       (inv.fully_identified AND ${inDirectory("operators","a.operator_name")}))))
 )`;
 
-export const viaFreiWorkerSiteSQL = `WITH ${sourceDirectory("$3")} SELECT ${viaFreiOperatorSQL("a.operator_name")} AS operator,a.operator_name AS "registerOperator",
+export const viaFreiWorkerSiteSQL = `WITH ${sourceDirectory("$3")} SELECT ${operatorForAnchor} AS operator,inv.metered_pair AS "meteredPair",a.operator_name AS "registerOperator",
     ST_Y(a.coordinate::geometry) AS latitude, ST_X(a.coordinate::geometry) AS longitude,
     a.address->>'postalCode' AS "postalCode",a.address->>'city' AS city,a.address->>'houseNumber' AS "registerHouseNumber",
     inv.location_ids AS "registerLocationIds",

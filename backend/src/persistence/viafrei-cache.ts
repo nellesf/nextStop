@@ -102,7 +102,7 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     return true;
   };
   const eroundProof: ERoundProof = async (claim, signal) => {
-    if (claim.differentAddress) {
+    if (claim.differentAddress || claim.meteredPair) {
       // Only a site requiring the shared catalogue can outlive an ordinary site lease.
       const leaseExpiresAt = new Date(+now() + leaseSeconds * 1000 + eroundCatalogueTransferMilliseconds);
       const extended = await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4

@@ -100,6 +100,7 @@ export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now
     for (const st of stations) {
       const station = record(st), name = german(path(station,"operator","afacAnOrganisation","name"));
       claims.push({id,owner:operatorName(name),position:pin(station)});
+      for (const installation of external(station,"stationIdBNetzA")) claim("installation:"+installation);
       check(!list(station.refillPointByReference).length && claims.length <= 200_000);
       for (const refill of list(station.refillPoint)) {
         const point = record(refill).aegiElectricChargingPoint;
@@ -127,6 +128,10 @@ export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now
     const seed = seeds.get(id)!;
     if (repeated.has("site:"+id) || nativePoints.some(key => repeated.has(key)) || seed.stations.some(st =>
       st.points.some(p => repeated.has("evse:"+p.evse) || !occurrences.has("evse:"+p.evse)))) continue;
+    const station = seed.stations[0]!;
+    if (seed.stations.length === 1 && station.points.length === 2 && station.id && !repeated.has("installation:"+station.id)) {
+      neighbours["metered-pair:"+id] = [];
+    }
     const owner = operatorName(seed.operator);
     const radius = germanLiveSiteMatchRadiusMeters + germanGeographicMatchRadiusMeters;
     neighbours[id] = claims.filter(other => other.id !== id && possiblySameOperator(owner,other.owner) &&

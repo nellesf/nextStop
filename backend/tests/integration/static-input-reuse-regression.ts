@@ -97,7 +97,9 @@ export async function verifyStaticInputReuse(pool: Pool): Promise<void> {
         throw new Error("An already validated raw snapshot must not be parsed again.");
       },
     };
-    assert.deepEqual(await importStaticProjection(pool, [mustNotParse], []), reused);
+    // Keep the independent inventory publications identical to the validated input.
+    assert.deepEqual(await importStaticProjection(pool, [mustNotParse], [],
+      () => new Date("2026-09-02T00:00:00Z")), reused);
     assert.deepEqual(await rowCounts(pool), initialCounts);
 
     const changedRecord: typeof record = {

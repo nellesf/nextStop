@@ -5,12 +5,14 @@ import { digest, list, record, sourceInstant } from "../mobilithek/observations.
 import { registerCCS, reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
 import type { IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
 
+import type { ERoundMeteredPair } from "../../domain/normalized-charging.js";
 import type { ERoundProof } from "./eround-directory.js";
 
 export interface ViaFreiSite extends GeographicCoordinate {
   readonly operator: ViaFreiOperator;
   readonly registerOperator?: string;
   readonly eroundProof?: ERoundProof;
+  readonly meteredPair?: ERoundMeteredPair | null;
   readonly registerHouseNumber?: string | null;
   readonly verifyGeographicSite?: (source: GeographicCoordinate, signal: AbortSignal, registerPinIds?: readonly string[]) => Promise<boolean>;
   readonly postalCode: string;
@@ -37,6 +39,7 @@ export interface ViaFreiPowerGroup {
 }
 
 export interface ViaFreiObservation {
+  readonly meteredPair?: ERoundMeteredPair;
   readonly geographicSite?: GeographicCoordinate;
   /** Digest of the independent catalogue used to identify an anonymous source site. */
   readonly inventoryHash?: string;

@@ -257,6 +257,15 @@ the register and the source disagree on power. A campus can span both addresses.
 Evaluate each separately against its own source report. For eRound, require the
 same published operator and complete physical inventory,
 matching point ratings, and all available register and outlet identifiers.
+For a register installation with a repeated EVSE ID, check the two distinct
+meter keys, the official installation number, the exact source pin and both
+publisher EVSE IDs. Check the full equipment, operator and postcode, competing
+sites and conflicting identity claims before counting two outlets. Verify the
+current catalogue and the status for that complete site separately. A mismatch
+or an ambiguous individual status cannot establish a two-outlet live count.
+The December 2026 register and eRound directory provide test cases at
+Schutterwälder Straße in Offenburg, Rissener Busch in Hamburg and Bahnhofstraße
+in Stadthagen.
 The reviewed static directory derives its eligible operators from the source.
 To update it, run `python3 backend/src/providers/viafrei/build-eround-directory.py`
 from the repository root and verify the source timestamp, hash and scope in the

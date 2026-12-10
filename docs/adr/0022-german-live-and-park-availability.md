@@ -339,3 +339,17 @@ body once for a changed version. Read all locations to exclude competitors.
 A changed version immediately retires evidence from the previous publication.
 Geographic evidence expires after 48 hours. A qualifying request then reads
 only the identified operator site's live counts from ViaFrei.
+
+On 2026-12-10 the owner approved counting the two physical outlets of an
+installation even when the register repeats its EVSE ID on both slots. Each
+slot must carry a different valid meter public key. An independent operator
+inventory must identify the same single official installation at the same pin,
+with the same legal operator, postcode, two CCS outlets and power on each
+outlet. It must supply two distinct EVSE IDs, one matching the repeated ID.
+Exclude competing installations within 200 m and conflicting installation,
+outlet or meter identifiers, including quarantined register records. At
+Offenburg the register lists both 200 kW outlets under the same ID while
+eRound identifies the complete two-outlet installation. The accepted evidence
+supports a two-outlet site total. It cannot attribute an individual source
+EVSE ID to either of the two register slots. Revalidate the inventory for a
+live count and preserve the original register and publisher evidence.
