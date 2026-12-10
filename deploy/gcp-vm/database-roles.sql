@@ -107,7 +107,7 @@ GRANT SELECT ON TABLE
   nextstop.charging_park_projection,
   nextstop.availability_snapshots,
   nextstop.availability_observations,
-  nextstop.german_site_inventories, nextstop.viafrei_site_cache,
+  nextstop.german_site_inventories, nextstop.viafrei_site_cache, nextstop.eround_catalogue,
   nextstop.german_geographic_catalogues, nextstop.german_site_claims,
   nextstop.food_poi_projection_versions,
   nextstop.food_poi_projection,
@@ -140,7 +140,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   nextstop.charging_park_projection,
   nextstop.availability_snapshots,
   nextstop.availability_observations,
-  nextstop.german_site_inventories, nextstop.viafrei_site_cache,
+  nextstop.german_site_inventories, nextstop.viafrei_site_cache, nextstop.eround_catalogue,
   nextstop.german_geographic_catalogues, nextstop.german_site_claims,
   nextstop.food_poi_projection_versions,
   nextstop.food_poi_projection,
@@ -221,6 +221,10 @@ BEGIN
   IF NOT has_table_privilege(
     'nextstop_api', 'nextstop.projection_versions', 'SELECT'
   ) OR NOT has_table_privilege(
+    'nextstop_api', 'nextstop.eround_catalogue', 'SELECT'
+  ) OR has_table_privilege(
+    'nextstop_api', 'nextstop.eround_catalogue', 'INSERT,UPDATE,DELETE,TRUNCATE'
+  ) OR NOT has_table_privilege(
     'nextstop_api', 'nextstop.viafrei_site_cache', 'SELECT'
   ) OR has_table_privilege(
     'nextstop_api', 'nextstop.viafrei_site_cache', 'INSERT,UPDATE,DELETE,TRUNCATE'
@@ -277,6 +281,7 @@ BEGIN
     SELECT FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS required(privilege)
     WHERE NOT has_table_privilege('nextstop_worker','nextstop.german_site_inventories',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.viafrei_site_cache',required.privilege)
+       OR NOT has_table_privilege('nextstop_worker','nextstop.eround_catalogue',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.german_geographic_catalogues',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.german_site_claims',required.privilege)
   ) OR has_table_privilege(
