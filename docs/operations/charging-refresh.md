@@ -289,6 +289,12 @@ A successful count has a 60-second cooldown. On a
 transport or validation error the worker retains the previous observation,
 marks the failed attempt and waits five minutes before retrying on demand.
 
+At Harburger Berge Ost, Ampeco site 1853 has four 300 kW CCS points. For the
+folded register group on the west side, check both official positions against
+the stored `distantRegisterPinIds`. They lie 221 and 233 m from the east
+site. Each must still belong to the same active register operator and have no
+conflicting quarantined entry at that position.
+
 For a ViaFrei result at a register site without a house number, compare both
 pins, postal codes, the complete EVSE and connector inventory, and each
 available register EVSE ID. Check the original publisher on the isolated

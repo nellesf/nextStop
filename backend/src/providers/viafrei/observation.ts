@@ -12,7 +12,7 @@ export interface ViaFreiSite extends GeographicCoordinate {
   readonly registerOperator?: string;
   readonly eroundProof?: ERoundProof;
   readonly registerHouseNumber?: string | null;
-  readonly verifyGeographicSite?: (source: GeographicCoordinate, signal: AbortSignal) => Promise<boolean>;
+  readonly verifyGeographicSite?: (source: GeographicCoordinate, signal: AbortSignal, registerPinIds?: readonly string[]) => Promise<boolean>;
   readonly postalCode: string;
   readonly city: string;
   readonly address: string;

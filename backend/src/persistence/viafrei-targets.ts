@@ -54,7 +54,8 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
       (count(DISTINCT p.maximum_power_kw)=1 AND bool_and((${simpleCCS}) IS TRUE)))`;
 const missingNumber = `coalesce(trim(a.address->>'houseNumber'),'') IN ('','0')`;
 const operatorForAnchor = viaFreiOperatorSQL('a.operator_name');
-const geography = (pin: string, at: string) => viaFreiGeographicSiteSQL('a.projection_id','inv.location_ids','a.operator_name',operatorForAnchor,pin,at);
+const geography = (pin: string, at: string, distantRegisterIds?: string) =>
+  viaFreiGeographicSiteSQL('a.projection_id','inv.location_ids','a.operator_name',operatorForAnchor,pin,at,distantRegisterIds);
 const anchorValid = (at: string) => `a.active AND a.source_reference->>'providerId'='${register}'
   AND a.address->>'postalCode' ~ '^[0-9]{5}$' AND length(trim(a.address->>'city')) > 0
   AND length(trim(a.address->>'street')) > 0 AND CASE
@@ -64,7 +65,7 @@ const anchorValid = (at: string) => `a.active AND a.source_reference->>'provider
     ELSE ${geography('NULL::geography',at)} END`;
 const storedPin = viaFreiCachedPin("(cache.observation->'geographicSite')");
 const cacheIdentity = `CASE WHEN cache.observation ? 'geographicSite' THEN
-    ${missingNumber} AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'$7')}
+    ${missingNumber} AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'$7',"(cache.observation->'distantRegisterPinIds')")}
   WHEN ${missingNumber} THEN ${operatorForAnchor}='eround' AND cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory)
   ELSE TRUE END`;
 

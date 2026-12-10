@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
 import { list, record } from "../mobilithek/observations.js";
@@ -17,13 +18,39 @@ export function needsGeographicProof(site: ViaFreiSite): boolean {
 }
 
 function ownRegisterRow(row: SiteRow, pins: readonly GeographicCoordinate[]): boolean {
-  const ids = list(row.siteIds);
+  if (!Array.isArray(row.siteIds)) return false;
+  const ids: unknown[] = row.siteIds;
   return typeof row.siteId === "string" && ids.includes(row.siteId) && new Set(ids).size === ids.length && ids.every(id => {
     const match = typeof id === "string" && /^(?:bnetza_lsr:)?(-?\d{1,2}\.\d{6}),(-?\d{1,3}\.\d{6}):[a-f0-9]{12}$/u.exec(id);
     if (!match) return false;
     const pin = {latitude:Number(match[1]), longitude:Number(match[2])};
     return pins.some(point => geodesicDistanceMeters(point, pin) <= 1);
   });
+}
+
+// The ViaFrei directory lists every record of a folded place in siteIds. Its
+// register keys encode a six-decimal pin and a digest of the register operator.
+function distantRegisterMembers(row: SiteRow, site: ViaFreiSite, ownPins: readonly GeographicCoordinate[]): string[] | null {
+  if (row.fromRegister !== true || row.status !== null || !site.registerOperator ||
+      typeof row.operator !== "string" || !matchesOperatorLabel(row.operator, site) ||
+      !Array.isArray(row.siteIds) || row.siteIds.length < 2 || row.siteIds.length > 256 || !row.siteIds.includes(row.siteId)) return null;
+  const representative = coordinate(row);
+  const suffix = createHash("sha256").update(site.registerOperator.trim().toLowerCase()).digest("hex").slice(0, 12);
+  const members = new Set<string>();
+  for (const id of row.siteIds) {
+    if (typeof id !== "string") return null;
+    const key = id.replace(/^bnetza_lsr:/u, "");
+    const match = /^(\d{2}\.\d{6}),(\d{1,2}\.\d{6}):([a-f0-9]{12})$/u.exec(key);
+    if (!match || match[3] !== suffix || members.has(key)) return null;
+    const pin = {latitude: Number(match[1]), longitude: Number(match[2])};
+    if (pin.latitude < 47 || pin.latitude > 56 || pin.longitude < 5 || pin.longitude > 16 ||
+        `${pin.latitude.toFixed(6)},${pin.longitude.toFixed(6)}:${suffix}` !== key ||
+        geodesicDistanceMeters(pin, representative) > foldedGroupDiameterM ||
+        ownPins.some(own => geodesicDistanceMeters(own, pin) <= germanLiveSiteMatchRadiusMeters)) return null;
+    members.add(key);
+  }
+  const representativeId = `${representative.latitude.toFixed(6)},${representative.longitude.toFixed(6)}:${suffix}`;
+  return typeof row.siteId === "string" && row.siteId.replace(/^bnetza_lsr:/u, "") === representativeId ? [...members] : null;
 }
 
 function candidate(row: SiteRow, site: ViaFreiSite, powerKW: number): row is SiteRow & { siteId: string } {
@@ -55,10 +82,11 @@ export async function readGeographicSite(site: ViaFreiSite, rows: readonly SiteR
   const target = matches[0];
   if (matches.length !== 1 || !target || typeof target.siteId !== "string") return null;
   const source = coordinate(target);
-  const clearNeighbourhood = (sourcePin: GeographicCoordinate): boolean => {
+  const clearNeighbourhood = (sourcePin: GeographicCoordinate): string[] | null => {
+    const registerPinIds = new Set<string>();
     const pins = [site, ...points, sourcePin];
     const radius = germanLiveSiteMatchRadiusMeters + Math.max(...pins.map(p => geodesicDistanceMeters(p, site)));
-    if (rows.length >= candidateLimit && !rows.some(row => geodesicDistanceMeters(site, coordinate(row)) > radius + foldedGroupDiameterM)) return false;
+    if (rows.length >= candidateLimit && !rows.some(row => geodesicDistanceMeters(site, coordinate(row)) > radius + foldedGroupDiameterM)) return null;
     for (const other of rows) {
       if (other === target) continue;
       const ids = Array.isArray(other.siteIds) ? other.siteIds : [];
@@ -71,12 +99,20 @@ export async function readGeographicSite(site: ViaFreiSite, rows: readonly SiteR
       if (resolved && (other.fromRegister === true || other.fromRegister === false) &&
           typeof other.operator === "string" && other.operator.trim() &&
           !matchesOperatorLabel(other.operator, site)) continue;
-      return false;
+      const explicitMembers = distantRegisterMembers(other, site, pins);
+      if (!explicitMembers) return null;
+      for (const id of explicitMembers) {
+        if (registerPinIds.has(id) || registerPinIds.size >= 256) return null;
+        registerPinIds.add(id);
+      }
     }
-    return true;
+    return [...registerPinIds].sort();
   };
-  if (!clearNeighbourhood(source)) return null;
-  if (!await site.verifyGeographicSite(source, deadline)) return null;
+  const confirmedNeighbourhood = async (pin: GeographicCoordinate) => {
+    const ids = clearNeighbourhood(pin);
+    return ids !== null && await site.verifyGeographicSite!(pin, deadline, ids.length ? ids : undefined);
+  };
+  if (!await confirmedNeighbourhood(source)) return null;
 
   // The unfiltered row reports a maximum per connector standard. Isolate the same
   // site at the exact public hardware rating: unchanged count proves every EVSE
@@ -94,6 +130,6 @@ export async function readGeographicSite(site: ViaFreiSite, rows: readonly SiteR
   const confirmed = coordinate(row);
   if ((source.longitude !== confirmed.longitude || source.latitude !== confirmed.latitude) &&
       (![site, ...points].every(p => geodesicDistanceMeters(p, confirmed) <= germanGeographicMatchRadiusMeters) ||
-      !clearNeighbourhood(confirmed) || !await site.verifyGeographicSite(confirmed, deadline))) return null;
+      !await confirmedNeighbourhood(confirmed))) return null;
   return {...observation, geographicSite:confirmed};
 }

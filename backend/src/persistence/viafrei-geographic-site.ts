@@ -21,6 +21,26 @@ export function viaFreiCachedPin(value: string): string {
     THEN ${point(`(${lon})::double precision`, `(${lat})::double precision`)} END)`;
 }
 
+// The public register key includes the operator hash and rounded WGS84 coordinates.
+// A grouped ViaFrei row may stand for several such pins. Recheck them against the
+// active version both on admission and when serving a cached geographic observation.
+function distantRegisterPinsSQL(ids: string, projection: string, legalOperator: string): string {
+  const pin = point("member.longitude", "member.latitude");
+  return `CASE WHEN ${ids} IS NULL THEN true WHEN jsonb_typeof(${ids})='array' THEN EXISTS (
+    WITH parsed AS MATERIALIZED (SELECT id,regexp_match(id,'^([0-9]{2}[.][0-9]{6}),([0-9]{1,2}[.][0-9]{6}):([a-f0-9]{12})$') AS fields
+      FROM jsonb_array_elements_text(${ids}) AS value(id)),
+    members AS MATERIALIZED (SELECT id,fields[1]::numeric AS latitude,fields[2]::numeric AS longitude,fields[3] AS suffix FROM parsed),
+    verified AS (SELECT member.id FROM members member WHERE member.latitude BETWEEN 47 AND 56 AND member.longitude BETWEEN 5 AND 16
+      AND member.suffix=left(encode(sha256(convert_to(lower(trim(${legalOperator})), 'UTF8')), 'hex'),12)
+      AND EXISTS (SELECT FROM nextstop.normalized_charging_locations l WHERE l.projection_id=${projection} AND l.active
+        AND l.source_reference->>'providerId'='${register}' AND l.operator_name=${legalOperator} AND ST_DWithin(l.coordinate,${pin},1)
+        AND round(ST_Y(l.coordinate::geometry)::numeric,6)=member.latitude AND round(ST_X(l.coordinate::geometry)::numeric,6)=member.longitude)
+      AND NOT EXISTS (SELECT FROM pins WHERE ST_DWithin(pins.coordinate,${pin},${siteRadius}))
+      AND NOT EXISTS (SELECT FROM nextstop.register_quarantine_locations(${projection}) q WHERE q.latitude IS NOT NULL AND q.longitude IS NOT NULL
+        AND ST_DWithin(${point("q.longitude", "q.latitude")},${pin},1)))
+    SELECT FROM verified HAVING count(DISTINCT id) BETWEEN 2 AND 256 AND count(DISTINCT id)=(SELECT count(*) FROM parsed)) ELSE false END`;
+}
+
 /** With a null pin this is a register preflight. A verified source pin additionally bounds every installation. */
 export function viaFreiGeographicSiteSQL(
   projection: string,
@@ -29,6 +49,7 @@ export function viaFreiGeographicSiteSQL(
   publisher: string,
   sourcePin: string,
   at: string,
+  distantRegisterIds?: string,
 ): string {
   const agrees = (name: string) => {
     const normalized = normalizedSiteOperator(name);
@@ -73,6 +94,7 @@ export function viaFreiGeographicSiteSQL(
   SELECT FROM keys WHERE (SELECT count(*) FROM group_locations)=cardinality(${members}) AND cardinality(${members})>0
     AND (${sourcePin} IS NULL OR NOT EXISTS (SELECT FROM group_locations g WHERE NOT ST_DWithin(g.coordinate,${sourcePin},${exactPinRadius})))
     AND (keys.ids IS NULL OR NOT nextstop.register_quarantine_key_conflict(${projection},keys.ids))
+    ${distantRegisterIds ? `AND (${distantRegisterPinsSQL(distantRegisterIds, projection, legalOperator)})` : ""}
     AND NOT EXISTS (SELECT FROM pins JOIN nextstop.normalized_charging_locations other ON ST_DWithin(other.coordinate,pins.coordinate,${siteRadius})
       WHERE other.projection_id=${projection} AND other.source_reference->>'providerId'='${register}'
         AND other.location_id<>ALL(${members}) AND ${agrees("other.operator_name")})

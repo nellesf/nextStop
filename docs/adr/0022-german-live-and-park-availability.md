@@ -187,7 +187,11 @@ EVSE ID needs independent corroboration. A site total alone cannot corroborate
 an individual ID. Exclude a second plausible site within 200 m of either pin
 in the register, including quarantined claims, and in the available publications.
 An incomplete neighbourhood or a folded source row with ambiguous membership
-cannot establish uniqueness. Apply each publisher's existing identity and
+cannot establish uniqueness. For a register-only group the ViaFrei directory
+lists every member in `siteIds`. Each canonical pin must match its register
+operator digest and an active installation at the same six-decimal coordinates.
+Every member must be outside 200 m of all candidate and source pins. A disputed
+register location also blocks this evidence. Apply each publisher's existing identity and
 licence checks. Use only its site total for the verified operator.
 
 At Berlin AVUS, the register lists two anonymous 300 kW CCS points at

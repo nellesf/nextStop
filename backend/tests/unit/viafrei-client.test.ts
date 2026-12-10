@@ -440,6 +440,37 @@ void test("the LEW directory distinguishes adjacent 150 and 22 kW installations 
   }
 });
 
+void test("the Harburger Berge west register group is outside the eastward site only when every official pin is verified", async () => {
+  const { observations } = JSON.parse(readFileSync(new URL("../fixtures/viafrei/edri-geographic-sites.json", import.meta.url), "utf8")) as {
+    observations: { Hamburg: {siteId:string;siteIds:string[];lat:number;lon:number}[] };
+  };
+  const rows = observations.Hamburg;
+  const west = rows.find(row => row.siteIds.length === 2)!;
+  const east = rows.find(row => row.siteId === "1853")!;
+  const point = {latitude:east.lat, longitude:east.lon, installationId:"1132577", powerKW:300,
+    evseKey:null, connectors:[{sourceValue:registerCCS,maximumPowerKW:300}]};
+  const observed = new Date("2026-12-10T07:15:00Z");
+  const site: ViaFreiSite = {...point, operator:"edri",registerOperator:"E.ON Drive Infrastructure GmbH",registerHouseNumber:"0",
+    city:"Hamburg",postalCode:"21077",address:"Raststätte Harburger Berge Ost 0",total:4,registerPoints:[point,point,{...point,installationId:"1132580"},{...point,installationId:"1132580"}],
+    verifyGeographicSite: (_source,_signal,ids) => Promise.resolve(JSON.stringify(ids)===JSON.stringify(west.siteIds))};
+  const status = result([east],edriAttribution);
+  assert.equal((await mock([result(rows),status],observed).client.read(site))?.knownAvailable,4);
+  const second = west.siteIds[1]!;
+  for (const ambiguous of [
+    {...west,siteIds:[west.siteId,"53.424101,9.963550:cf9c2355284c"]}, // one member inside 200 m
+    {...west,siteIds:[west.siteId,second.replace("cf9c2355284c","000000000000")]},
+    {...west,siteIds:[west.siteId,"unknown"]}, {...west,siteIds:[west.siteId,west.siteId]},
+    {...west,siteId:"missing"}, {...west,siteIds:undefined}, {...west,lon:west.lon+0.000002},
+    {...west,operator:"Another CPO"}, {...west,fromRegister:false}, {...west,status:{total:1}},
+  ]) {
+    let checked = false;
+    const testSite = {...site,verifyGeographicSite:() => { checked=true; return Promise.resolve(true); }};
+    assert.equal(await mock([result(rows.map(row => row===west ? ambiguous : row))],observed).client.read(testSite),null);
+    assert.equal(checked,false);
+  }
+  assert.equal(await mock([result(rows)],observed).client.read({...site,verifyGeographicSite:()=>Promise.resolve(false)}),null);
+});
+
 void test("an anonymous ViaFrei register site needs an isolated source, complete rating and two neighbourhood proofs", async () => {
   const pin = {latitude:52.501791, longitude:13.277195};
   const point = {...pin, installationId:"1134814", evseKey:null, powerKW:300,

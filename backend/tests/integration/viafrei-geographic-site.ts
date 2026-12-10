@@ -29,7 +29,7 @@ function provider(city: keyof typeof fixtures, now: Date): ViaFreiClient {
       const rpc = JSON.parse(options.body) as {
         id: number;
         method: string;
-        params?: { arguments: { limit: number } };
+        params?: { arguments: { limit: number; lat: number; lon: number } };
       };
       if (rpc.method === "initialize")
         return Promise.resolve(
@@ -41,7 +41,8 @@ function provider(city: keyof typeof fixtures, now: Date): ViaFreiClient {
       if (rpc.method === "notifications/initialized")
         return Promise.resolve(new Response(null, { status: 202 }));
       const selected =
-        rpc.params?.arguments.limit === 1 ? rows.filter((r) => !r.fromRegister).slice(0, 1) : rows;
+        rpc.params?.arguments.limit === 1 ? rows.filter(r => !r.fromRegister &&
+          r.lat === rpc.params!.arguments.lat && r.lon === rpc.params!.arguments.lon) : rows;
       const result = {
         attribution: publicSites.attribution,
         license: "CC0 1.0, LICENSE_FREE_USE_OPEN_DATA",
@@ -143,6 +144,25 @@ export async function verifyViaFreiGeographicSite(pool: Pool): Promise<void> {
       assert.ok(v.total >= 2);
       assert.equal(v.unknown, v.total, city);
     }
+    const east = await getCity("Hamburg", "1132577");
+    const eastAvailability = async () => (await east()).candidates[0]!.availability;
+    assert.equal((await eastAvailability()).knownAvailable, 4, "the two westbound register pins are 221 and 233 m away");
+    const westId = "1049522";
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET active=false
+      WHERE projection_id=$1 AND source_reference->>'sourceRecordId'=$2`, [projectionId, westId]);
+    assert.equal((await eastAvailability()).unknown, 4, "every grouped register pin must still exist in the active inventory");
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET active=true,operator_name='Unrelated test operator'
+      WHERE projection_id=$1 AND source_reference->>'sourceRecordId'=$2`, [projectionId, westId]);
+    assert.equal((await eastAvailability()).unknown, 4, "coordinates alone do not identify the registered operator");
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET operator_name=$3
+      WHERE projection_id=$1 AND source_reference->>'sourceRecordId'=$2`, [projectionId, westId, operator]);
+    await pool.query(`INSERT INTO nextstop.provider_quarantine(projection_id,provider_id,row_number,source_record_id,issue_codes,raw_payload)
+      VALUES ($1,$2,998,'disputed-west',ARRAY['fixture'],$3::jsonb)`, [projectionId, register, JSON.stringify({
+        Betreiber:operator,Breitengrad:"53,423998",Längengrad:"9,962849","Ladeeinrichtungs-ID":"disputed-west"
+      })]);
+    assert.equal((await eastAvailability()).unknown, 4, "an unresolved register claim at a grouped pin blocks its use");
+    await pool.query("DELETE FROM nextstop.provider_quarantine WHERE projection_id=$1 AND row_number=998", [projectionId]);
+    assert.equal((await eastAvailability()).knownAvailable, 4);
     await pool.query(
       "UPDATE nextstop.german_site_claims SET issuer_evidence=NULL WHERE provider_id=$1 AND location_id=$2",
       [eco, claim.locationId],

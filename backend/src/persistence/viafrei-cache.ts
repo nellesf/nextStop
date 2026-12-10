@@ -16,6 +16,7 @@ const backoffSeconds = 300;
 const keepInactiveCacheDays = 7;
 
 type StoredObservation = ViaFreiObservation & {
+  readonly distantRegisterPinIds?: readonly string[];
   readonly powerGroupsCheckedAt?: string;
   readonly powerGroupsConflictAt?: string;
   /** Same-instant evidence retained for conflict detection only. The signed query never reads it. */
@@ -60,7 +61,7 @@ function mergeGroupsAtSameInstant(previous: StoredObservation, received: ViaFrei
 }
 
 const geographicProof = `SELECT ${viaFreiGeographicSiteSQL('$1::uuid','$2::uuid[]','$3::text','$4::text',
-  'ST_SetSRID(ST_MakePoint($5::double precision,$6::double precision),4326)::geography','$7')} AS verified`;
+  'ST_SetSRID(ST_MakePoint($5::double precision,$6::double precision),4326)::geography','$7','$8::jsonb')} AS verified`;
 
 /** Private worker invocation. No cloud task request contains a route, coordinate or provider payload. */
 export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh, "projectionId" | "anchorLocationId" | "includePowerGroups">,
@@ -86,15 +87,17 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     WHERE cache.next_attempt_at<$1 AND (v.id IS NULL OR v.search_pruned_at IS NOT NULL)
     ORDER BY cache.next_attempt_at LIMIT 64 FOR UPDATE OF cache SKIP LOCKED)`,
   [new Date(+start-keepInactiveCacheDays*86_400_000)]);
-  let received: ViaFreiObservation | null;
+  let received: StoredObservation | null;
   const missingNumber = !site.registerHouseNumber?.trim() || site.registerHouseNumber.trim() === '0';
   let verifiedPin: GeographicCoordinate | undefined;
-  const verifyGeographicSite = async (source: GeographicCoordinate, signal: AbortSignal): Promise<boolean> => {
+  let distantRegisterPinIds: readonly string[] | undefined;
+  const verifyGeographicSite = async (source: GeographicCoordinate, signal: AbortSignal, ids?: readonly string[]): Promise<boolean> => {
     if (signal.aborted || !Number.isFinite(source.latitude) || !Number.isFinite(source.longitude) ||
       source.latitude < 47 || source.latitude > 56 || source.longitude < 5 || source.longitude > 16) return false;
     const check = await pool.query<{ verified: boolean }>(geographicProof,
-      [projectionId,registerLocationIds,site.registerOperator,site.operator,source.longitude,source.latitude,now()]);
+      [projectionId,registerLocationIds,site.registerOperator,site.operator,source.longitude,source.latitude,now(),ids ? JSON.stringify(ids) : null]);
     if (signal.aborted || !check.rows[0]?.verified) return false;
+    distantRegisterPinIds = ids;
     verifiedPin = {latitude: source.latitude, longitude: source.longitude};
     return true;
   };
@@ -122,6 +125,7 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     [projectionId,anchorLocationId,token,new Date(+now()+backoffSeconds*1000)]);
     return;
   }
+  if (received?.geographicSite && distantRegisterPinIds) received = {...received, distantRegisterPinIds};
   const checkedAt = includePowerGroups ? now().toISOString() : undefined;
   let observation: StoredObservation | null = received && checkedAt ? { ...received, powerGroupsCheckedAt: checkedAt } : received;
   let conflict = previous.conflict_at;
