@@ -1,3 +1,4 @@
+import { dedicatedGermanOperatorLabels } from "../domain/german-operator-labels.js";
 import { shellCabinetIdSQL } from "./shell-cabinet-availability.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
 import { ewePartySQL, formerEweIdSQL } from "./ewe-site-availability.js";
@@ -23,8 +24,7 @@ const legalName = (column: string) => `regexp_replace(${operator(column)}, ' (de
 // those labels to the dedicated feed and every EVSE issuer before using them
 // as evidence for an otherwise differently addressed register installation.
 const dedicatedParty = `EXISTS (SELECT FROM (VALUES
-  ('ewe_go','DE*EWE','DEEWEE','EWE Go GmbH'),
-  ('enbw','ENBW','DEEBWE','EnBW mobility+ AG und Co.KG')
+  ${dedicatedGermanOperatorLabels.map(r => `('${r.provider}','${r.label}','${r.issuer}','${r.registered}')`).join(',')}
 ) party(provider,label,issuer,registered) WHERE s.provider_id=party.provider AND
     s.operator_name=party.label AND a.operator_name=party.registered AND NOT EXISTS
     (SELECT FROM jsonb_array_elements(s.points) outlet WHERE left(outlet->>'evseKey',6) IS DISTINCT FROM party.issuer))`;

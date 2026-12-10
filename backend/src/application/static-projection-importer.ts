@@ -9,7 +9,7 @@ import {
 import { passengerCarAccessPolicyVersion } from "../domain/passenger-car-access.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { applyConfirmedOperatorInventories } from "../persistence/apply-confirmed-operator-inventories.js";
-import { readStaticSiteInventories, staticSiteInventoryFingerprint } from "../persistence/static-site-inventory-input.js";
+import { readStaticMotorwayInput, staticSiteInventoryFingerprint } from "../persistence/static-site-inventory-input.js";
 import type {
   NormalizedChargingLocation,
   NormalizedLocationObservation,
@@ -25,7 +25,7 @@ import { staticInputFingerprint, type ParsedStaticProviderDataset } from "./stat
 
 const writeBatchSize = 250;
 const projectionPolicyVersion =
-  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v2`;
+  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v3`;
 
 export type StaticProviderRecordResult =
   | Readonly<{ kind: "observation"; observation: NormalizedLocationObservation }>
@@ -60,8 +60,8 @@ export async function importStaticProjection(
   const sortedUnavailableSources = [...new Set(unavailableSources)].toSorted();
   const asOf = now();
   const register = datasets.find(dataset => dataset.providerId === bundesnetzagenturDescriptor.id);
-  const sites = register ? await readStaticSiteInventories(pool, asOf) : [];
-  const inventoryHash = staticSiteInventoryFingerprint(sites, asOf, register?.observedAt);
+  const { sites, claims } = register ? await readStaticMotorwayInput(pool, asOf) : { sites: [], claims: [] };
+  const inventoryHash = staticSiteInventoryFingerprint(sites, asOf, register?.observedAt, claims);
   const sourceDatasetHash = combinedDatasetHash(datasets, sortedUnavailableSources, inventoryHash);
   const writer = new ProjectionWriter(pool, observe);
   const activeProjectionId = await writer.activeProjectionIdForHash(sourceDatasetHash);
@@ -130,8 +130,22 @@ export async function importStaticProjection(
     const effectiveLocations = sites.length > 0
       ? await applyConfirmedOperatorInventories(pool, projectionId, locations, sites, asOf)
       : locations;
+    if (register && quarantineCount > 0) {
+      const { rows } = await pool.query<{ operator_name: string | null; latitude: number | null; longitude: number | null }>(
+        "SELECT operator_name, latitude, longitude FROM nextstop.register_quarantine_locations($1)", [projectionId],
+      );
+      for (const row of rows) {
+        claims.push({
+          providerId: register.providerId,
+          locationId: "",
+          operatorNames: row.operator_name ? [row.operator_name] : [],
+          latitude: row.latitude,
+          longitude: row.longitude,
+        });
+      }
+    }
     const { parks, campuses, conflicts } = buildPassengerCarChargingProjection(
-      assignMotorwayServiceAreas(effectiveLocations,sites,bundesnetzagenturDescriptor.id),
+      assignMotorwayServiceAreas(effectiveLocations, sites, bundesnetzagenturDescriptor.id, claims),
     );
     for (let offset = 0; offset < parks.length; offset += writeBatchSize) {
       await writer.writeParks(projectionId, parks.slice(offset, offset + writeBatchSize));

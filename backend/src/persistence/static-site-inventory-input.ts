@@ -1,36 +1,64 @@
 import { createHash } from "node:crypto";
-import type { Pool } from "pg";
-import type { GermanSiteInventory } from "../domain/live-provider.js";
+import type { Pool, PoolClient } from "pg";
+import type { MotorwayClaim, MotorwayOperatorInventory } from "../domain/motorway-operator-neighbours.js";
 import { confirmedSiteReviewParameter } from "../providers/mobilithek/confirmed-site-reviews.js";
 import { maximumStaticImportAgeMs } from "../providers/mobilithek/site-inventories.js";
 
-type SiteRow = Omit<GermanSiteInventory, "observedAt" | "fetchedAt"> & { observedAt: Date; fetchedAt: Date };
+type SiteRow = Omit<MotorwayOperatorInventory, "observedAt" | "fetchedAt"> & { observedAt: Date; fetchedAt: Date };
 
 /** One database statement pins membership and the complete catalogue's publication together. */
-export async function readStaticSiteInventories(pool: Pool, asOf: Date): Promise<readonly GermanSiteInventory[]> {
+export async function readStaticSiteInventories(pool: Pool | PoolClient, asOf: Date): Promise<readonly MotorwayOperatorInventory[]> {
   const { rows } = await pool.query<SiteRow>(`
     SELECT site.provider_id AS "providerId", site.location_id AS "locationId", site.native_site_id AS "nativeSiteId",
            site.operator_name AS "operatorName", site.postal_code AS "postalCode", site.city, site.address,
-           site.latitude, site.longitude, site.points, site.observed_at AS "observedAt", site.fetched_at AS "fetchedAt",
+           site.latitude, site.longitude, site.points,
+           COALESCE(receipt.fetched_at=snapshot.german_site_catalog_at, false) AS "hasNeighbourhoodReceipt", site.observed_at AS "observedAt", site.fetched_at AS "fetchedAt",
            site.source_url AS "sourceUrl", site.content_hash AS "contentHash"
     FROM nextstop.german_site_inventories site
     JOIN nextstop.availability_snapshots snapshot ON snapshot.provider_id = site.provider_id AND snapshot.status = 'active'
+    LEFT JOIN nextstop.german_geographic_catalogues receipt ON receipt.provider_id=site.provider_id
     WHERE site.observed_at BETWEEN $1 AND site.fetched_at
       AND snapshot.german_site_catalog_at BETWEEN site.fetched_at AND $2
     ORDER BY site.provider_id COLLATE "C", site.location_id COLLATE "C"`,
   [new Date(asOf.getTime() - maximumStaticImportAgeMs), asOf]);
-  return rows.map(row => ({ ...row, observedAt: row.observedAt.toISOString(), fetchedAt: row.fetchedAt.toISOString() }));
+  return rows.map(({ hasNeighbourhoodReceipt, observedAt, fetchedAt, ...site }) => ({
+    ...site,
+    ...(hasNeighbourhoodReceipt && { hasNeighbourhoodReceipt: true }),
+    observedAt: observedAt.toISOString(),
+    fetchedAt: fetchedAt.toISOString(),
+  }));
+}
+
+/** Freeze accepted and rejected locations together, including unlocated claims which can veto a side. */
+export async function readStaticMotorwayInput(pool: Pool, asOf: Date) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const sites = await readStaticSiteInventories(client, asOf);
+    const { rows: claims } = await client.query<MotorwayClaim>(`
+      SELECT provider_id AS "providerId", location_id AS "locationId", operator_names AS "operatorNames",
+             ST_Y(coordinate::geometry) AS latitude, ST_X(coordinate::geometry) AS longitude
+      FROM nextstop.german_site_claims ORDER BY provider_id COLLATE "C", location_id COLLATE "C"`);
+    await client.query("COMMIT");
+    return { sites, claims };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /** Rows are ordered by source and site. Rechecking identical evidence must not rebuild the register. */
-export function staticSiteInventoryFingerprint(sites: readonly GermanSiteInventory[], asOf: Date,
-  registerObservedAt?: string): string {
+export function staticSiteInventoryFingerprint(sites: readonly MotorwayOperatorInventory[], asOf: Date,
+  registerObservedAt?: string, claims: readonly MotorwayClaim[] = []): string {
   const hash = createHash("sha256");
   if (sites.length > 0) hash.update(confirmedSiteReviewParameter(asOf, registerObservedAt));
   const registerTime = registerObservedAt === undefined ? -Infinity : Date.parse(registerObservedAt);
   for (const site of sites) {
     // A repeat observation is material if it first confirms this edition of the register.
-    hash.update(JSON.stringify([site.providerId, site.locationId, site.contentHash, Date.parse(site.observedAt) >= registerTime]));
+    hash.update(JSON.stringify([site.providerId, site.locationId, site.contentHash, site.hasNeighbourhoodReceipt === true, Date.parse(site.observedAt) >= registerTime]));
   }
+  for (const claim of claims) hash.update(JSON.stringify([claim.providerId, claim.locationId, claim.operatorNames, claim.latitude, claim.longitude]));
   return hash.digest("hex");
 }

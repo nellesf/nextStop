@@ -132,6 +132,11 @@ content hashes and neighbourhood receipts must still be current. A third plausib
 a conflicting key or a changed opposite inventory withdraws the group evidence. The
 immutable register still identifies the two physical sides when live evidence is missing.
 
+On 2026-12-10 the owner accepted two additional proofs at already established opposite service areas.
+When a publisher omits the travel directions, both source coordinates must coincide with the respective register anchors. Each side must have at least two nationally unique register EVSE IDs belonging to that source site. The complete equipment, distinct source sites and the existing conflict checks on both sides still apply. A contradictory direction in either source disqualifies this proof.
+
+For carriageway membership, an additional operator can corroborate an anonymous motorway installation through its separately named sites on both sides. A named register installation of that operator must already belong to each side. The additional record must agree on operator and postcode and lie within 50 m of both its own named register neighbour and the operator's named site. Each member must belong unambiguously to just one side. A third plausible inventory, unresolved geographic claim or conflicting direction blocks this assignment. This can resolve a misspelled municipality or a generic motorway street. Each operator's status still needs its own independent EVSE or inventory evidence.
+
 ### Plenitude connector identities in Germany
 
 The German register identifies individual cables with the old Be Charge or

@@ -1,3 +1,14 @@
+import {
+  assignNeighbouringMotorwayOperators,
+  namesCarriageway,
+  words,
+  party,
+  near,
+  potentiallySameOperator,
+  type MotorwayClaim,
+  type MotorwayOperatorMembership,
+  type MotorwayOperatorInventory,
+} from "./motorway-operator-neighbours.js";
 import { geodesicDistanceMeters, type GeographicCoordinate } from "./geodesy.js";
 import {
   germanGeographicMatchRadiusMeters as pinRadius,
@@ -16,6 +27,7 @@ interface ServiceAreaPin extends GeographicCoordinate {
   readonly live?: Pick<GermanSiteInventory, "providerId" | "locationId" | "contentHash">;
 }
 export interface MotorwayServiceArea {
+  readonly operatorMemberships?: readonly MotorwayOperatorMembership[];
   readonly road: string;
   readonly own: ServiceAreaPin;
   readonly opposite: ServiceAreaPin;
@@ -27,13 +39,6 @@ export function sameCarriageway(first?: MotorwayServiceArea, second?: MotorwaySe
   return first.road === second.road && words(first.own.name) === words(second.own.name);
 }
 
-const words = (value: string) =>
-  value
-    .toLocaleLowerCase("de")
-    .replaceAll("ß", "ss")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-const party = (value: string) => words(value).replace(/( (?:gmbh|mbh|ag|co|kg|kgaa|und|inc|llc|ltd))+$/u, "");
 const directionalName = /^(.+) (nord|süd|ost|west)$/u;
 const carriagewayDirection = new Map<
   string,
@@ -44,18 +49,6 @@ const carriagewayDirection = new Map<
   ["ost", { opposite: "west", axis: "longitude", sign: 1 }],
   ["west", { opposite: "ost", axis: "longitude", sign: -1 }],
 ]);
-
-// A broader name can rule out a match but cannot establish one.
-function potentiallySameOperator(name: string, registered: string): boolean {
-  const key = party(name),
-    official = party(registered);
-  return (
-    ["", "unknown", "unbekannt"].includes(key) ||
-    key === official ||
-    (key.length >= 3 && official.startsWith(`${key} `)) ||
-    (official.length >= 3 && key.startsWith(`${official} `))
-  );
-}
 
 /** Only original authority fields identifying a named motorway service area establish a directional anchor. */
 export function registerMotorwayAnchor(name: string, addressSupplement: string): MotorwayAnchor | undefined {
@@ -70,14 +63,6 @@ export function registerMotorwayAnchor(name: string, addressSupplement: string):
 }
 
 type Location = NormalizedChargingLocation;
-function near(a: GeographicCoordinate, b: GeographicCoordinate, radius: number): boolean {
-  // Coarse rejection in Germany before the exact ellipsoidal distance.
-  return (
-    Math.abs(a.latitude - b.latitude) < 0.01 &&
-    Math.abs(a.longitude - b.longitude) < 0.01 &&
-    geodesicDistanceMeters(a, b) <= radius
-  );
-}
 interface OutletEquipment {
   readonly group: string;
   readonly strongest: readonly string[];
@@ -113,13 +98,83 @@ function commonMaximum(register: OutletEquipment, source: OutletEquipment): bool
   );
 }
 
+function namesSourceSide(site: GermanSiteInventory, side: Side): boolean {
+  return namesCarriageway(site.address, side.name);
+}
+
+function hasUnspecifiedMotorwaySide(site: GermanSiteInventory, side: Side): boolean {
+  // A motorway number or the common rest-area name can omit the carriageway.
+  // An unrelated named place or an explicit conflicting direction cannot.
+  const base = directionalName.exec(words(side.name))?.[1];
+  if (!base) return false;
+  const address = ` ${words(site.address)} `.replace(` ${base} `, " ");
+  const roads = [...address.matchAll(/\b(?:a|bab) ?([1-9]\d{0,2})\b/gu)];
+  if (
+    roads.length &&
+    !roads.some((match) => side.members.some((member) => member.motorwayAnchor?.road === `A${match[1]}`))
+  )
+    return false;
+  const remaining = address.replace(/\b(?:a|bab) ?[1-9]\d{0,2}\b/gu, " ").trim();
+  return remaining
+    .split(/\s+/u)
+    .every((word) =>
+      [
+        "",
+        "an",
+        "am",
+        "der",
+        "auf",
+        "im",
+        "bab",
+        "autobahn",
+        "bundesautobahn",
+        "rastanlage",
+        "raststätte",
+        "rasthof",
+      ].includes(word),
+    );
+}
+
+function corroboratesBothDirections(
+  first: MotorwayOperatorInventory,
+  firstSide: Side,
+  second: MotorwayOperatorInventory,
+  secondSide: Side,
+  claims: readonly MotorwayClaim[] | undefined,
+  sites: readonly GermanSiteInventory[],
+  inNeighbourhood: (pin: GeographicCoordinate) => boolean,
+): boolean {
+  if (namesSourceSide(first, firstSide) && namesSourceSide(second, secondSide)) return true;
+  if (first.hasNeighbourhoodReceipt !== true || second.hasNeighbourhoodReceipt !== true) return false;
+  const exactPins = (site: GermanSiteInventory, side: Side) =>
+    side.anchors.every(
+      ({ coordinate }) => coordinate.latitude === site.latitude && coordinate.longitude === site.longitude,
+    );
+  if (!claims || !exactPins(first, firstSide) || !exactPins(second, secondSide)) return false;
+  const isExpected = (record: { providerId: string; locationId: string }) =>
+    record.providerId === first.providerId &&
+    (record.locationId === first.locationId || record.locationId === second.locationId);
+  const keys = new Set([...first.points, ...second.points].map((point) => point.evseKey));
+  if (sites.some((site) => !isExpected(site) && site.points.some((point) => keys.has(point.evseKey))))
+    return false;
+  return !claims.some(
+    (claim) =>
+      !isExpected(claim) &&
+      (!claim.operatorNames.length ||
+        claim.operatorNames.some((name) => potentiallySameOperator(name, firstSide.first.operatorName))) &&
+      (claim.latitude === null ||
+        claim.longitude === null ||
+        inNeighbourhood({ latitude: claim.latitude, longitude: claim.longitude })),
+  );
+}
+
 function matchingInventory(site: GermanSiteInventory, side: Side): boolean {
   if (
     ["", "unknown", "unbekannt"].includes(party(site.operatorName)) ||
     party(site.operatorName) !== party(side.first.operatorName) ||
     site.postalCode !== side.first.address.postalCode ||
     words(site.city) !== words(side.first.address.city ?? "") ||
-    !` ${words(site.address)} `.includes(` ${words(side.name)} `) ||
+    (!namesSourceSide(site, side) && !hasUnspecifiedMotorwaySide(site, side)) ||
     !near(side.first.coordinate, site, pinRadius) ||
     !side.members.every((location) => near(location.coordinate, site, siteRadius))
   )
@@ -171,6 +226,7 @@ function matchingInventory(site: GermanSiteInventory, side: Side): boolean {
 interface Side {
   name: string;
   first: Location;
+  anchors: readonly Location[];
   members: readonly Location[];
 }
 function registeredSide(
@@ -202,14 +258,15 @@ function registeredSide(
     )
   )
     return undefined;
-  return { name: first.motorwayAnchor.name, first, members };
+  return { name: first.motorwayAnchor.name, first, anchors, members };
 }
 
 /** Separate signed register sides even when status feeds are unavailable. Whole-site observations additionally require both complete source inventories. */
 export function assignMotorwayServiceAreas(
   locations: readonly Location[],
-  sites: readonly GermanSiteInventory[],
+  sites: readonly MotorwayOperatorInventory[],
   register: string,
+  claims?: readonly MotorwayClaim[],
 ): readonly Location[] {
   const groups = new Map<string, Map<string, Location[]>>();
   const streetAliases = new Map<string, Location[]>();
@@ -346,6 +403,7 @@ export function assignMotorwayServiceAreas(
       source.providerId === oppositeSource.providerId &&
       source.locationId !== oppositeSource.locationId &&
       source.nativeSiteId !== oppositeSource.nativeSiteId &&
+      corroboratesBothDirections(source, firstSide, oppositeSource, secondSide, claims, sites, nearEitherSide) &&
       !source.points.some((p) => oppositeSource.points.some((q) => q.evseKey === p.evseKey));
     const pin = (side: Side, site?: GermanSiteInventory): ServiceAreaPin => ({
       name: side.name,
@@ -388,6 +446,7 @@ export function assignMotorwayServiceAreas(
     }
   }
   if (!result.size) return locations;
+  if (claims) assignNeighbouringMotorwayOperators(locations, register, sites, claims, result);
   return locations.map((location) => {
     const motorwaySide = result.get(location.id);
     return motorwaySide ? { ...location, motorwaySide } : location;
