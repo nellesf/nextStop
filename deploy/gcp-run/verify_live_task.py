@@ -36,6 +36,7 @@ SAFE_DIAGNOSTICS = frozenset({
     "Availability candidate identity changed.",
     "Availability counts changed the static candidate contract.",
     "Live task completion was not proven within three minutes; queued retries were left intact.",
+    "The estimated queue backlog did not settle during passive observation.",
     "Invalid control timestamp.",
     "Only the reviewed staging proxy/database/owner role is supported.",
     "Staging database credentials or proxy port are unavailable.",
@@ -257,6 +258,14 @@ def stable_database(first, second):
     return first["control"] == second["control"] and first["snapshots"] == second["snapshots"]
 
 
+def same_publication(first, current):
+    # The SQL count only covers the last ten minutes. Ageing out of that window is
+    # expected during passive observation; all durable publication and lease fields must match.
+    snapshot = first["snapshots"]
+    expected_count = int(instant(current["now"]) - instant(snapshot["publishedAt"]) < 600)
+    return stable_database({**first, "snapshots": {**snapshot, "publishedRecently": expected_count}}, current)
+
+
 def selection(body, swiss, campuses_without_live_ids):
     candidates = body.get("candidates")
     if not isinstance(candidates, list) or not 1 <= len(candidates) <= 100 or not isinstance(body.get("availabilityContext"), str):
@@ -391,7 +400,11 @@ def verify(config, token_provider, database, queue, campuses_without_live_ids, r
             pending = [future.result(timeout=25) for future in futures]
         if not any(pending) or int(wall() // 60) != window:
             raise VerificationError("Concurrent refresh was not accepted within one task window.")
-        while monotonic() - started < 180:
+        cached_state = None
+        completed_window_elapsed = False
+        actual_verified_at = None
+        deadline = started + 180
+        while monotonic() < deadline:
             metadata = queue()
             current = database()
             observe_queue(metadata, task)
@@ -400,7 +413,22 @@ def verify(config, token_provider, database, queue, campuses_without_live_ids, r
             current_control = current["control"]
             if len(attempts) > 1 or current["snapshots"]["publishedRecently"] > 1:
                 raise VerificationError("Concurrent requests caused multiple provider refreshes.")
-            if (current_control is not None and not current_control["leaseActive"] and len(attempts) == 1
+            if cached_state is not None:
+                if (not same_publication(cached_state, current) or metadata["names"] or metadata["inFlight"] != 0
+                        or (completed_window_elapsed and metadata["completedLastMinute"] != 0)):
+                    raise VerificationError("Final cache read changed the completed live state.")
+                completed_window_elapsed |= metadata["completedLastMinute"] == 0
+                now = monotonic()
+                if now >= deadline:
+                    break
+                if actual_verified_at is None:
+                    actual_verified_at = now
+                    # Reconciliation of Cloud Tasks' estimated queue depth can take ~30 minutes.
+                    # Only database/queue metadata reads follow the actual, three-minute exercise.
+                    deadline = now + 35 * 60
+                if metadata["estimatedPending"] == 0:
+                    break
+            elif (current_control is not None and not current_control["leaseActive"] and len(attempts) == 1
                     and current_control["lastSuccess"] is not None
                     and instant(current_control["lastSuccess"]) >= instant(current_control["lastAttempt"])
                     and current["snapshots"]["publishedRecently"] == 1
@@ -408,28 +436,32 @@ def verify(config, token_provider, database, queue, campuses_without_live_ids, r
                     and instant(current["snapshots"]["publishedAt"]) >= instant(current_control["lastAttempt"])
                     and 0 <= instant(current["now"]) - instant(current["snapshots"]["observedAt"]) <= 60
                     and metadata["completedLastMinute"] == 1 and metadata["inFlight"] == 0
-                    and metadata["estimatedPending"] == 0 and not metadata["names"]):
+                    and not metadata["names"]):
                 if availability(selections[1]):
                     raise VerificationError("Fresh shared cache did not suppress another enqueue.")
+                # The actual task list and dispatch history establish when to read the fresh cache.
+                # Cloud Tasks may update its estimated backlog later. Continue checking for real work
+                # and require a separately observed zero before reporting success.
+                cached_state = current
+                estimate_at_cache_read = metadata["estimatedPending"]
                 sleep(3)
-                final_queue = queue()
-                after = database()
-                observe_queue(final_queue, task)
-                observe_database(after, control)
-                require_single_dispatch(final_queue, task)
-                if (not stable_database(current, after) or final_queue["names"] or final_queue["inFlight"] != 0
-                        or final_queue["estimatedPending"] != 0 or final_queue["completedLastMinute"] != 1):
-                    raise VerificationError("Final cache read changed the completed live state.")
-                return {"release": release_id(config), "image": config["backendImage"], "commit": config["commit"],
-                        "verifiedAt": datetime.fromtimestamp(wall(), timezone.utc).isoformat(), "liveTaskCompatibilityPassed": True,
-                        "searchRequests": 2, "availabilityRequests": 4, "concurrentSwissRequests": 2,
-                        "observedCompletedDispatches": 1, "observedProviderAttempts": 1, "newPublications": 1,
-                        "observedUniqueTaskNames": len(seen_names), "expectedTaskSeen": task in seen_names,
-                        "deTaskCount": 0, "leaseReleased": True, "freshCacheReused": True,
-                        "lastAttemptAt": current_control["lastAttempt"], "lastSuccessAt": current_control["lastSuccess"],
-                        "publishedAt": current["snapshots"]["publishedAt"], "providerObservedAt": current["snapshots"]["observedAt"]}
-            sleep(5)
-        raise VerificationError("Live task completion was not proven within three minutes; queued retries were left intact.")
+                continue
+            sleep(15 if actual_verified_at is not None else 5)
+        if actual_verified_at is None:
+            raise VerificationError("Live task completion was not proven within three minutes; queued retries were left intact.")
+        if metadata["estimatedPending"] != 0 or monotonic() >= deadline:
+            raise VerificationError("The estimated queue backlog did not settle during passive observation.")
+        return {"release": release_id(config), "image": config["backendImage"], "commit": config["commit"],
+                "verifiedAt": datetime.fromtimestamp(wall(), timezone.utc).isoformat(), "liveTaskCompatibilityPassed": True,
+                "searchRequests": 2, "availabilityRequests": 4, "concurrentSwissRequests": 2,
+                "observedCompletedDispatches": 1, "observedProviderAttempts": 1, "newPublications": 1,
+                "observedUniqueTaskNames": len(seen_names), "expectedTaskSeen": task in seen_names,
+                "deTaskCount": 0, "leaseReleased": True, "freshCacheReused": True,
+                "estimatedPendingAtCacheRead": estimate_at_cache_read, "finalEstimatedPending": metadata["estimatedPending"],
+                "actualVerificationSeconds": int(actual_verified_at - started), "passiveObservationSeconds": int(monotonic() - actual_verified_at),
+                "maximumEstimatedPending": counters["maximumEstimatedPending"],
+                "lastAttemptAt": current_control["lastAttempt"], "lastSuccessAt": current_control["lastSuccess"],
+                "publishedAt": current["snapshots"]["publishedAt"], "providerObservedAt": current["snapshots"]["observedAt"]}
     except VerificationError as error:
         counters["elapsedSeconds"] = int(max(0, monotonic() - started))
         raise GateFailure(str(error), counters) from None

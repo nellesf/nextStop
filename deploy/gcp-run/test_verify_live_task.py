@@ -154,36 +154,90 @@ class LiveGateTests(unittest.TestCase):
                 self.assertTrue(all(type(value) in (bool, int) for value in report["counters"].values()))
                 self.assertEqual(fixture.ch_requests, 2)
 
-    def test_pending_estimate_can_exceed_one_but_must_settle_before_cache_reuse(self):
+    def test_fresh_cache_is_read_once_while_backlog_estimate_settles_separately(self):
         fixture = Fixture()
+        start = fixture.clock.now()
         def queue():
             result = fixture.queue()
-            if fixture.queue_reads == 3: result["estimatedPending"] = 2
+            if fixture.queue_reads >= 3:
+                elapsed = fixture.clock.now() - start
+                result["estimatedPending"] = 2 if elapsed < 720 else 0
+                result["completedLastMinute"] = int(elapsed < 65)
+                if elapsed >= 65:
+                    self.assertEqual(fixture.ch_requests, 3)
             return result
-        report = fixture.run(queue=queue)
-        self.assertTrue(report["liveTaskCompatibilityPassed"])
-        self.assertEqual(fixture.queue_reads, 5)
-        self.assertEqual(report["observedUniqueTaskNames"], 0)
-        self.assertFalse(report["expectedTaskSeen"])
+        def database():
+            result = fixture.database()
+            if fixture.clock.now() - start > 603:
+                result["snapshots"]["publishedRecently"] = 0
+            return result
+        report = fixture.run(queue=queue, database=database)
+        self.assertTrue(report["freshCacheReused"])
+        self.assertEqual(report["estimatedPendingAtCacheRead"], 2)
+        self.assertEqual(report["maximumEstimatedPending"], 2)
+        self.assertEqual(report["finalEstimatedPending"], 0)
         self.assertEqual(fixture.ch_requests, 3)
+        self.assertLess(report["actualVerificationSeconds"], 180)
+        self.assertGreater(report["passiveObservationSeconds"], 600)
 
-    def test_nonzero_pending_estimate_never_satisfies_first_or_final_completion(self):
-        for final in (False, True):
-            with self.subTest(final=final):
+    def test_permanently_nonzero_estimate_never_satisfies_completion(self):
+        for first_nonzero in (3, 4):
+            with self.subTest(first_nonzero=first_nonzero):
                 fixture = Fixture()
                 def queue():
                     result = fixture.queue()
-                    if fixture.queue_reads >= (4 if final else 3): result["estimatedPending"] = 2
+                    if fixture.queue_reads >= first_nonzero:
+                        result["estimatedPending"] = 2
                     return result
-                with self.assertRaises(live.VerificationError) as caught:
-                    fixture.run(queue=queue)
-                report = live.failure_report(caught.exception)
-                self.assertIn("Final cache read" if final else "three minutes", report["fixedDiagnostic"])
-                self.assertEqual(report["counters"]["estimatedPending"], 2)
-                self.assertEqual(report["counters"]["maximumEstimatedPending"], 2)
-                self.assertEqual(report["counters"]["observedUniqueTaskNames"], 0)
-                self.assertFalse(report["counters"]["expectedTaskSeen"])
-                self.assertEqual(fixture.ch_requests, 3 if final else 2)
+                def database():
+                    result = fixture.database()
+                    if fixture.db_reads > 2 and live.instant(result["now"]) - live.instant(fixture.success_time) >= 600:
+                        result["snapshots"]["publishedRecently"] = 0
+                    return result
+                with self.assertRaises(live.VerificationError) as caught: fixture.run(queue=queue, database=database)
+                diagnostic = live.failure_report(caught.exception)
+                self.assertIn("during passive observation", diagnostic["fixedDiagnostic"])
+                self.assertEqual(diagnostic["counters"]["estimatedPending"], 2)
+                self.assertEqual(fixture.ch_requests, 3)
+
+    def test_passive_window_cannot_extend_the_actual_three_minute_verification(self):
+        fixture = Fixture()
+        def queue():
+            result = fixture.queue()
+            if fixture.queue_reads == 4:
+                fixture.clock.sleep(181)
+            return result
+        with self.assertRaisesRegex(live.VerificationError, "three minutes"): fixture.run(queue=queue)
+        self.assertEqual(fixture.ch_requests, 3)
+
+    def test_recent_publication_count_cannot_survive_the_original_ten_minute_window(self):
+        fixture = Fixture()
+        state = fixture.after
+        later = {**state, "now": fixture.clock.iso(605)}
+        self.assertFalse(live.same_publication(state, later))
+        later["snapshots"] = {**state["snapshots"], "publishedRecently": 0}
+        self.assertTrue(live.same_publication(state, later))
+        later["snapshots"]["publishedAt"] = later["now"]
+        self.assertFalse(live.same_publication(state, later))
+
+    def test_new_work_during_backlog_settlement_never_passes(self):
+        for fault in ("listed", "in_flight", "second_attempt", "second_publication", "dispatch_reappears"):
+            with self.subTest(fault=fault):
+                fixture = Fixture()
+                def queue():
+                    result = fixture.queue()
+                    if fixture.queue_reads in (3, 4):
+                        result["estimatedPending"] = 1
+                    if fixture.queue_reads == 4 and fault == "dispatch_reappears":
+                        result["completedLastMinute"] = 0
+                    if fixture.queue_reads == 5:
+                        if fault == "listed": result["names"] = {live.QUEUE_PATH + "/tasks/unrelated"}
+                        if fault == "in_flight": result["inFlight"] = 1
+                        if fault == "second_attempt": fixture.after["control"]["lastAttempt"] = fixture.clock.iso()
+                        if fault == "second_publication": fixture.after["snapshots"]["publishedRecently"] = 2
+                    return result
+                with self.assertRaises(live.VerificationError): fixture.run(queue=queue)
+                self.assertEqual(fixture.ch_requests, 3)
 
     def test_expected_task_identity_is_reported_only_if_it_was_actually_listed(self):
         fixture = Fixture()
