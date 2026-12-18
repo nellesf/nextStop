@@ -2,7 +2,9 @@ import { unlocatedIssuerEvidence } from "./geographic-issuer.js";
 import type { GermanGeographicClaim, GermanInventoryConnector, GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
 import { digest, relayEVSEKey, record, sourceInstant } from "./observations.js";
 import { readJSON } from "./read-json.js";
-import { readRelayPages } from "./relay-pages.js";
+import { observeRelayRetries, readRelayPages } from "./relay-pages.js";
+import { RelayError, relayFailure, type GermanSiteInventoryDiagnostic, type GermanSiteInventoryProgress,
+  type GermanSiteInventoryReporter } from "./relay-diagnostics.js";
 import { providers, relayBase, relaySourceMetadata } from "./sources.js";
 import { germanRetailBrands } from "./german-retail-brands.js";
 import { circleKCabinetPoints, circleKCCS, circleKCHAdeMO } from "./circle-k-cabinets.js";
@@ -197,29 +199,57 @@ export class GermanSiteCatalogue {
 }
 
 export async function readGermanSiteInventories(provider: GermanLiveProviderId, staticTime: string, fetcher: typeof fetch,
-  now: () => Date, signal: AbortSignal, existing?: GermanSiteCatalogue) {
-  if (now().getTime() - Date.parse(staticTime) > maximumStaticImportAgeMs) return undefined;
+  now: () => Date, signal: AbortSignal, existing?: GermanSiteCatalogue, report?: GermanSiteInventoryReporter,
+  progress: GermanSiteInventoryProgress = { page: 0, offset: 0, rows: 0, bytes: 0, retries: 0, retryWaitMs: 0 }) {
+  let stage: GermanSiteInventoryDiagnostic["stage"] = "freshness";
+  const notify = (diagnostic: GermanSiteInventoryDiagnostic) => {
+    try { report?.(diagnostic); } catch { /* Diagnostics cannot affect catalogue publication. */ }
+  };
+  // Select fields explicitly even when an existing inventory supplied its own progress.
+  const counters = () => ({
+    stage, page: progress.page, offset: progress.offset, rows: progress.rows, bytes: progress.bytes,
+    retries: progress.retries, retryWaitMs: progress.retryWaitMs,
+    ...(progress.total === undefined ? {} : { total: progress.total }),
+  });
   try {
+    if (now().getTime() - Date.parse(staticTime) > maximumStaticImportAgeMs) {
+      throw new RelayError("catalogue_expired", "Operator catalogue is too old.");
+    }
+    const observed = observeRelayRetries(fetcher, ms => { progress.retries++; progress.retryWaitMs += ms; });
     const catalogue = existing ?? new GermanSiteCatalogue(provider, staticTime);
     if (!existing) {
+      stage = "locations";
       const url = new URL(relayBase + "/ocpi/3.0/locations");
       url.searchParams.set("source_uid", providers[provider].relay);
       url.searchParams.set("country", "DEU");
-      let bytes = 0;
       // Fewer source pages fit chargecloud's nationwide catalogue within the worker deadline.
       // Tesla locations have many EVSEs per site, so use smaller pages for that catalogue.
       const pageSize = provider === "chargecloud" ? 1000 : provider === "tesla_de" ? 50 : 250;
-      await readRelayPages(url, pageSize, fetcher, signal, size => {
-        bytes += size;
-        if (bytes > maximumCatalogueBytes) throw new Error("Operator inventory exceeds the total byte budget.");
-      }, site => catalogue.add(site, now().toISOString()), provider === "chargecloud" ? 8 * 1024 * 1024 : undefined);
+      await readRelayPages(url, pageSize, observed, signal, size => {
+        progress.bytes += size;
+        if (progress.bytes > maximumCatalogueBytes) throw new RelayError("total_bytes", "Operator inventory exceeds the total byte budget.");
+      }, site => {
+        try { catalogue.add(site, now().toISOString()); }
+        catch { throw new RelayError("invalid_row", "Invalid operator inventory row."); }
+      }, provider === "chargecloud" ? 8 * 1024 * 1024 : undefined, undefined, progress);
     }
-    const source = relaySourceMetadata(await readJSON(relayBase + "/v1/sources", fetcher, signal, 1024 * 1024), provider);
-    if (source.static_status !== "ACTIVE" || source.static_error_count !== 0 ||
-      sourceInstant(source.static_data_updated_at, now().toISOString()) !== staticTime) return undefined;
-    return catalogue.reconciliation();
-  } catch {
+    stage = "source";
+    const source = relaySourceMetadata(await readJSON(relayBase + "/v1/sources", observed, signal, 1024 * 1024), provider);
+    if (source.static_status !== "ACTIVE" || source.static_error_count !== 0) {
+      throw new RelayError("source_unhealthy", "Operator inventory unavailable.");
+    }
+    if (sourceInstant(source.static_data_updated_at, now().toISOString()) !== staticTime) {
+      throw new RelayError("catalogue_changed", "Operator catalogue changed.");
+    }
+    stage = "reconciliation";
+    const result = catalogue.reconciliation();
+    notify({ ...counters(), outcome: "success", reason: "ok", inventoryCount: result.siteInventories.length });
+    return result;
+  } catch (error) {
     // An incomplete or shifted list must withdraw all previous catalogue evidence for this provider.
+    const failure = relayFailure(error);
+    const reason = failure.reason === "unexpected" && stage === "source" ? "invalid_source" : failure.reason;
+    notify({ ...counters(), outcome: "failure", inventoryCount: 0, ...failure, reason });
     return undefined;
   }
 }

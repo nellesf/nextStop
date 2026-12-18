@@ -1,5 +1,5 @@
 import { motorwayInventorySQL } from "./motorway-site-availability.js";
-import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
+import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters, unconfirmedCatalogueRetrySeconds } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanRetailBrands, sharedRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
 
@@ -224,6 +224,12 @@ pending_site_locations AS MATERIALIZED (
   WHERE NOT EXISTS (
     SELECT FROM nextstop.availability_snapshots current WHERE current.provider_id=source.provider
       AND current.status='active' AND current.german_site_catalog_at BETWEEN $7::timestamptz - interval '24 hours' AND $7
+      -- Older workers also set the timestamp when the catalogue failed. A
+      -- verified empty directory has a receipt. A failed one has neither.
+      AND (current.german_site_catalog_at > $7::timestamptz - interval '${unconfirmedCatalogueRetrySeconds} seconds'
+        OR EXISTS (SELECT FROM nextstop.german_site_inventories inv WHERE inv.provider_id=current.provider_id)
+        OR EXISTS (SELECT FROM nextstop.german_geographic_catalogues receipt
+          WHERE receipt.provider_id=current.provider_id AND receipt.fetched_at=current.german_site_catalog_at))
       AND (current.provider_id<>'ionity_ecomovement' OR EXISTS (
         SELECT FROM nextstop.availability_observations baseline WHERE baseline.snapshot_id=current.id
           AND baseline.source_reference ? 'relayEVSEUid')))

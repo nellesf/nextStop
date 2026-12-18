@@ -24,19 +24,24 @@ export class AvailabilitySnapshotWriter {
   constructor(private readonly pool: Pool) {}
 
   async germanRefreshScope(providerId: GermanLiveProviderId): Promise<{
-    projectionId: string | null; cursor?: GermanLiveCursor;
+    projectionId: string | null; cursor?: GermanLiveCursor; unconfirmedCatalogAt?: string;
   }> {
-    const result = await this.pool.query<{ id: string | null; snapshot: string | null; full: Date | null; cursor: Date | null; inventory: Date | null }>(
+    const result = await this.pool.query<{ id: string | null; snapshot: string | null; full: Date | null; cursor: Date | null;
+      inventory: Date | null; unconfirmed: Date | null }>(
       `WITH projection AS (SELECT (SELECT id FROM nextstop.projection_versions WHERE status = 'active') AS id)
       SELECT projection.id, s.id AS snapshot, s.german_relay_full_at AS full, s.german_relay_cursor_at AS cursor,
+        CASE WHEN NOT EXISTS (SELECT FROM nextstop.german_geographic_catalogues receipt
+          WHERE receipt.provider_id=s.provider_id AND receipt.fetched_at=s.german_site_catalog_at)
+          THEN s.german_site_catalog_at END AS unconfirmed,
         (SELECT observed_at FROM nextstop.german_site_inventories WHERE provider_id = s.provider_id LIMIT 1) AS inventory
       FROM projection LEFT JOIN nextstop.availability_snapshots s ON s.provider_id = $1 AND s.status = 'active'
         AND s.german_projection_id IS NOT DISTINCT FROM projection.id AND s.german_site_catalog_at IS NOT NULL`, [providerId]);
     const row = result.rows[0]!;
+    const attempt = !row.inventory && row.unconfirmed ? { unconfirmedCatalogAt: row.unconfirmed.toISOString() } : {};
     if (!row.full || !row.cursor) return { projectionId: row.id };
     const cursor = { fullFetchedAt: row.full.toISOString(), lastFetchedAt: row.cursor.toISOString(),
       ...(row.inventory ? { siteInventoryObservedAt: row.inventory.toISOString() } : {}) };
-    if (providerId !== "ionity_ecomovement") return { projectionId: row.id, cursor };
+    if (providerId !== "ionity_ecomovement") return { projectionId: row.id, cursor, ...attempt };
     // Older IONITY-only snapshots have no country-scoped relay row IDs. A full
     // national reconciliation is required before accepting any flat relay deltas.
     const { rows } = await this.pool.query<{ uid: string; key: string }>(`SELECT source_reference->>'relayEVSEUid' AS uid,
@@ -45,7 +50,7 @@ export class AvailabilitySnapshotWriter {
         AND source_reference->>'relayEVSEUid' <> '' AND source_reference->'removed' IS DISTINCT FROM 'true'::jsonb
       GROUP BY source_reference->>'relayEVSEUid' HAVING count(*)=1`, [row.snapshot, providerId]);
     if (!rows.length) return { projectionId: row.id };
-    return { projectionId: row.id, cursor: { ...cursor, ecoMovementEVSEKeys: new Map(rows.map(({ uid, key }) => [uid, key])) } };
+    return { projectionId: row.id, cursor: { ...cursor, ecoMovementEVSEKeys: new Map(rows.map(({ uid, key }) => [uid, key])) }, ...attempt };
   }
 
   async confirmGermanSourceHash(providerId: GermanLiveProviderId, hash: string, sourceTime: string, fetchTime: string,

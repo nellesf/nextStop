@@ -166,6 +166,23 @@ unsupported or ambiguous site can still use exact EVSE matches. For the
 Ingolstadt device check, examine the four EnBW EVSEs at Eriagstraße 13 and
 compare only its two 300 kW EVSEs to the operator row.
 
+For an unresolved operator, check the worker event `german_site_inventory`.
+It records the provider, stage, outcome, fixed reason, HTTP status when
+applicable, page and offset, processed and expected row counts, bytes,
+accepted sites, retry count and backoff delay. Never log response bodies,
+exception messages, URLs, locations, EVSE IDs or search criteria. A successful
+read still needs a committed publication. Check `live_task_refresh_failed`
+for a failed task and verify the active snapshot and inventory together.
+
+`german_site_catalog_at` dates the last attempt. With neither stored sites nor
+a matching `german_geographic_catalogues` receipt, the attempt is unconfirmed.
+After five minutes a matching search can trigger recovery even with a valid
+status cursor. There is no timer. A confirmed empty directory keeps the normal
+24-hour interval. EnBW recovery reads locations with nested states and checks
+the EVSE count and first identifier before and after the read. An incomplete
+view cannot establish withdrawals. The fallback uses separately checked feeds.
+Rate limits and timeouts must not trigger an immediate second national scan.
+
 A direct DATEX status publication contains no static catalogue. During a
 transport or dynamic-feed outage it can update status while retaining the
 last verified OCPI catalogue for the same projection. It retains the original

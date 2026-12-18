@@ -14,6 +14,7 @@ import { verifyERoundSiteAvailability } from "./eround-site-availability.js";
 import { verifyChargePointOutletIdentity } from "./chargepoint-identity.js";
 import { verifyAllegoOutletIdentity } from "./allego-identity.js";
 import { verifyPowerGroupAvailability } from "./power-group-availability.js";
+import { verifyFriedbergEnbwRecovery } from "./friedberg-enbw-recovery.js";
 import { verifyPlenitudeCables } from "./plenitude-cable-availability.js";
 import { verifyRegisterSiteNames } from "./register-site-names.js";
 import { verifyGeographicSiteAvailability } from "./geographic-site-availability.js";
@@ -166,6 +167,9 @@ void test(
     });
     await context.test("multiple cables qualify and count once per physical EVSE at Friedberg", async () => {
       await verifyMultiConnectorAvailability(pool);
+    });
+    await context.test("EnBW retries a failed Friedberg catalogue while exact EVSE updates continue", async () => {
+      await verifyFriedbergEnbwRecovery(pool);
     });
     await context.test("matches complete Circle K cabinets and counts a shared alternate cable once", async () => {
       await verifyCircleKCabinetAvailability(pool);

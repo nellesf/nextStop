@@ -3,8 +3,9 @@ import type { LiveRefreshLease } from "../persistence/live-refresh-control.js";
 import { fileURLToPath } from "node:url";
 
 import type { Pool } from "pg";
-import { liveProviderIds, type LiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
+import { liveProviderIds, type GermanLiveProviderId, type LiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 import { downloadGermanLiveFeed } from "../providers/mobilithek/live-provider.js";
+import type { GermanSiteInventoryDiagnostic } from "../providers/mobilithek/relay-diagnostics.js";
 
 import {
   importStaticProjection,
@@ -47,6 +48,7 @@ export type LiveRefreshResult =
     }>;
 
 export interface ProviderRefreshDependencies {
+  readonly reportInventory?: (provider: GermanLiveProviderId, diagnostic: GermanSiteInventoryDiagnostic) => void;
   readonly downloadBundesnetzagentur?: () => Promise<BundesnetzagenturDatasetArtifact>;
   readonly downloadGermanFeed?: typeof downloadGermanLiveFeed;
   readonly downloadSwissFeed?: (kind: "static" | "live") => Promise<IchTankeStromFeed>;
@@ -175,6 +177,10 @@ export async function refreshLiveProvider(
   const scope = await writer.germanRefreshScope(providerId);
   const feed = await (dependencies.downloadGermanFeed ?? downloadGermanLiveFeed)(providerId, {
     now, ...(scope.cursor ? { cursor: scope.cursor } : {}),
+    ...(scope.unconfirmedCatalogAt ? { unconfirmedCatalogAt: scope.unconfirmedCatalogAt } : {}),
+    reportInventory: diagnostic => {
+      try { dependencies.reportInventory?.(providerId, diagnostic); } catch { /* No effect on publication. */ }
+    },
   });
   const current = now().getTime();
   if (![feed.observedAt, feed.fetchedAt].every(time => Number.isFinite(Date.parse(time)) && Date.parse(time) <= current)) {

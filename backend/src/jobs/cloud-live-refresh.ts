@@ -48,7 +48,7 @@ export class GoogleTaskAuthenticator implements SearchAuthenticating {
 }
 
 export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefined, authenticator: SearchAuthenticating,
-  failure: () => void = () => {}, refreshSite?: SiteRefreshHandler): FastifyInstance {
+  failure: (provider: LiveRefreshRequest["providerId"], error: unknown) => void = () => {}, refreshSite?: SiteRefreshHandler): FastifyInstance {
   const app = createRefreshWorkerApp(5_000, controller !== undefined);
   app.get("/health", () => ({ status: "ok" }));
   app.post<{ Body: LiveRefreshRequest }>("/refresh", {
@@ -66,7 +66,7 @@ export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefin
       if (!controller) return reply.status(400).send({ status: "rejected" });
       const keys = "evseKeys" in request.body ? request.body.evseKeys : undefined;
       if (await controller.run(request.body.providerId, keys) === "completed") return reply.status(204).send();
-    } catch { failure(); }
+    } catch (error) { failure(request.body.providerId, error); }
     // Never acknowledge busy leases, failed fetches, fencing failures or failed
     // lease cleanup as success. The queue's bounded backoff controls retries.
     return reply.status(503).header("Retry-After", "60").send({ status: "retry" });

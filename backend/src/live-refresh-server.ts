@@ -7,6 +7,7 @@ import { deploymentRuntime, httpShutdownGraceMilliseconds } from "./runtime/depl
 import { installHTTPShutdown } from "./runtime/graceful-shutdown.js";
 import { ViaFreiClient } from "./providers/viafrei/client.js";
 import { SwissLiveClient } from "./providers/ich-tanke-strom/swiss-live-client.js";
+import { relayFailure } from "./providers/mobilithek/relay-diagnostics.js";
 import { refreshViaFreiSite } from "./persistence/viafrei-cache.js";
 
 // Deployed as a separate IAM-private service, never as a public-origin sidecar.
@@ -33,11 +34,14 @@ const swissLiveClient = new SwissLiveClient();
 const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPool),
   (lease, swissEVSEKeys) => refreshLiveProvider(pool, lease.providerId, {
     liveRefreshLease: lease, inlineLiveRetention: false, swissLiveClient,
+    reportInventory(provider, diagnostic) {
+      process.stdout.write(JSON.stringify({ event: "german_site_inventory", provider, ...diagnostic }) + "\n");
+    },
     ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
   }));
 const viaFrei = new ViaFreiClient();
-const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), () => {
-  process.stderr.write('{"event":"live_task_refresh_failed"}\n');
+const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), (provider, error) => {
+  process.stderr.write(JSON.stringify({ event: "live_task_refresh_failed", provider, ...relayFailure(error) }) + "\n");
 }, (site) => refreshViaFreiSite(pool, site, viaFrei));
 app.addHook("onClose", async () => { await controlPool?.end(); await pool.end(); });
 installHTTPShutdown(app, { graceMilliseconds: httpShutdownGraceMilliseconds(runtime) });

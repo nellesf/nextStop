@@ -300,3 +300,48 @@ void test("partial DATEX snapshots cannot delete omitted EVSEs and withdrawals o
   Object.assign(station, { refillPointStatus: undefined });
   assert.throws(() => readGermanDatex("chargecloud", payload, time(0)), /list/u);
 });
+
+void test("EnBW recovers a missing directory on demand with one verified location pass and no full EVSE pass", async () => {
+  const metadata = { ...source, uid: "datex2_enbw", attribution_contributor: "EnBW AG", attribution_license: "cc-by/4.0" };
+  const points = [1, 2].map(n => ({ ...relayRow("DE*EBW*E90909*" + n), uid: "e" + n,
+    connectors: [{ standard: "IEC_62196_T2_COMBO", format: "CABLE", power_type: "DC", max_electric_power: 300000 }] }));
+  const site = { id: "909090", original_id: "example-plant", source: metadata.uid, country: "DEU", publish: true,
+    operator: { name: "ENBW" }, address: "Beispielweg 5", city: "Friedberg", postal_code: "86316",
+    coordinates: { latitude: 48.4, longitude: 10.95 }, charging_pool: [{ evses: points }] };
+  for (const age of [299, 300]) {
+    const calls: string[] = [], events: unknown[] = [];
+    const result = await downloadGermanLiveFeed("enbw", { now: () => now,
+      cursor: { fullFetchedAt: time(-400), lastFetchedAt: time(-80) }, unconfirmedCatalogAt: time(-age),
+      reportInventory: event => events.push(event),
+      fetchImplementation: input => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/sources")) return Promise.resolve(json({ items: [metadata] }));
+        // The independently reviewed EnBW installation is rechecked on status deltas.
+        if (url.searchParams.has("location_id")) return Promise.resolve(json({ total_count: 0, items: [] }));
+        if (url.pathname.endsWith("/locations")) {
+          calls.push("locations");
+          return Promise.resolve(json({ total_count: 1, items: [site] }));
+        }
+        if (url.searchParams.get("limit") === "1") {
+          calls.push("anchor");
+          return Promise.resolve(json({ total_count: 2, next_offset: 1, items: [points[0]] }));
+        }
+        calls.push(url.searchParams.has("last_updated_since") ? "delta" : "full");
+        return Promise.resolve(json({ total_count: 0, items: [] }));
+      },
+    });
+    if (age === 299) {
+      assert.deepEqual(calls, ["delta"]);
+      assert.equal(result.kind, "delta");
+      assert.deepEqual(events, []);
+    } else {
+      assert.deepEqual(calls, ["anchor", "locations", "anchor"]);
+      assert.equal(result.kind, "snapshot");
+      assert.equal(result.siteInventories?.[0]?.points.length, 2);
+      assert.equal(result.observations.length, 2);
+      assert.equal(events.length, 1);
+      assert.match(JSON.stringify(events), /"inventoryCount":1/u);
+      assert.doesNotMatch(JSON.stringify(events), /Beispielweg|Friedberg|90909|https|EBW/u);
+    }
+  }
+});

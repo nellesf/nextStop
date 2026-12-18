@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { GermanLiveCursor, GermanLiveProviderId } from "../../domain/live-provider.js";
+import { unconfirmedCatalogueRetrySeconds, type GermanLiveCursor, type GermanLiveProviderId } from "../../domain/live-provider.js";
 import { readJSON, type DownloadByteBudget } from "./read-json.js";
-import { InventoryDrift, readRelayPages, relayDownloadTimeoutMs, withRelayBackoff } from "./relay-pages.js";
+import { InventoryDrift, observeRelayRetries, readRelayPages, relayDownloadTimeoutMs, withRelayBackoff } from "./relay-pages.js";
+import { RelayError, relayFailure, type GermanSiteInventoryReporter } from "./relay-diagnostics.js";
 import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
 import { reviewedGermanSites, reviewedSiteReadings, verifyReportedSiteInventories } from "./reviewed-sites.js";
 import { GermanSiteCatalogue, maximumStaticImportAgeMs, readGermanSiteInventories } from "./site-inventories.js";
@@ -33,9 +34,9 @@ async function evseInventoryAnchor(url: URL, fetcher: typeof fetch, signal: Abor
   const page = record(await readJSON(request.href, fetcher, signal, MiB));
   const count = page.total_count, items = list(page.items);
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || count > 40_000 || items.length !== Math.min(count, 1)
-    || (count > 1 ? page.next_offset !== 1 : page.next_offset != null)) throw new Error("Invalid EVSE inventory count.");
+    || (count > 1 ? page.next_offset !== 1 : page.next_offset != null)) throw new RelayError("pagination", "Invalid EVSE inventory count.");
   const first = items.length ? record(items[0]).uid : null;
-  if (count && (typeof first !== "string" || !first || first.length > 128)) throw new Error("Invalid EVSE inventory anchor.");
+  if (count && (typeof first !== "string" || !first || first.length > 128)) throw new RelayError("invalid_row", "Invalid EVSE inventory anchor.");
   return { count, first };
 }
 
@@ -43,6 +44,8 @@ interface FeedOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly now?: () => Date;
   readonly cursor?: GermanLiveCursor;
+  readonly unconfirmedCatalogAt?: string;
+  readonly reportInventory?: GermanSiteInventoryReporter;
   readonly waitForInventoryChange?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
@@ -72,7 +75,7 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
     const deadline = AbortSignal.timeout(ecoMovement ? ecoMovementCatalogueDeadlineMs : catalogueDeadlineMs);
     const budget = ecoMovement ? { remainingBytes: 64 * MiB } : undefined;
     try {
-      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true, inspectSource, budget);
+      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true, inspectSource, budget, options);
     } catch (error) {
       if (ecoMovement && error instanceof InventoryDrift && error.collection === locationsPath) {
         // Only a full Eco-Movement reconciliation paginates locations. No rows from
@@ -80,13 +83,13 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
         const wait = options.waitForInventoryChange ?? ((ms, signal) => sleep(ms, undefined, { signal }));
         await wait(ecoMovementRestartDelayMs, deadline);
         deadline.throwIfAborted();
-        return await readRelay(provider, relayFetcher, now, undefined, deadline, true, inspectSource, budget);
+        return await readRelay(provider, relayFetcher, now, undefined, deadline, true, inspectSource, budget, options);
       }
       // A structurally incomplete location view cannot define withdrawals. Retry the ordinary
       // flat status feed with new accumulators and the remaining task budget.
       if (!(error instanceof IncompleteLocationSnapshot)) throw error;
       canKeepCatalogue = false;
-      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, false, inspectSource);
+      return await readRelay(provider, relayFetcher, now, options.cursor, deadline, false, inspectSource, budget, options);
     }
   } catch (error) {
     if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
@@ -105,33 +108,42 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
 
 async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, now: () => Date,
   cursor: FeedOptions["cursor"], catalogueSignal: AbortSignal, allowCombined: boolean,
-  inspectSource: (payload: unknown) => Record<string, unknown>, budget?: DownloadByteBudget): Promise<GermanLiveFeed> {
+  inspectSource: (payload: unknown) => Record<string, unknown>, budget?: DownloadByteBudget,
+  options: Pick<FeedOptions, "reportInventory" | "unconfirmedCatalogAt"> = {}): Promise<GermanLiveFeed> {
   const started = now();
   const signal = AbortSignal.any([catalogueSignal, AbortSignal.timeout(relayDownloadTimeoutMs)]);
   const catalogue = await readJSON(`${relayBase}/v1/sources`, fetcher, signal, MiB, undefined, budget);
   const source = inspectSource(catalogue);
-  if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new Error("Operator relay is unavailable.");
-  if (source.static_status !== "ACTIVE" || source.static_error_count !== 0) throw new Error("Operator inventory is unavailable.");
+  if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0) throw new RelayError("source_unhealthy", "Operator relay is unavailable.");
+  if (source.static_status !== "ACTIVE" || source.static_error_count !== 0) throw new RelayError("source_unhealthy", "Operator inventory is unavailable.");
   const staticTime = sourceInstant(source.static_data_updated_at, now().toISOString());
   const sourceTime = sourceInstant(source.realtime_data_updated_at, now().toISOString());
   const fullAt = Date.parse(cursor?.fullFetchedAt ?? ""), previous = Date.parse(cursor?.lastFetchedAt ?? "");
   const sameInventory = !cursor?.siteInventoryObservedAt || Date.parse(cursor.siteInventoryObservedAt) === Date.parse(staticTime);
   const ecoMovement = provider === "ionity_ecomovement";
   const hasScope = !ecoMovement || (cursor?.ecoMovementEVSEKeys?.size ?? 0) > 0;
-  const incremental = hasScope && sameInventory && Date.parse(staticTime) <= fullAt && fullAt <= previous && previous <= +started &&
+  // A fresh status cursor alone cannot confirm the location directory. In
+  // particular a status-only delta cannot recover quiet, anonymous EVSEs.
+  const recovering = !!options.unconfirmedCatalogAt &&
+    +started - Date.parse(options.unconfirmedCatalogAt) >= unconfirmedCatalogueRetrySeconds * 1_000 &&
+    +started - Date.parse(staticTime) <= maximumStaticImportAgeMs;
+  const incremental = !recovering && hasScope && sameInventory && Date.parse(staticTime) <= fullAt && fullAt <= previous && previous <= +started &&
     +started - fullAt < fullReconciliationIntervalMs;
   const ecoMovementSnapshot = ecoMovement && !incremental;
-  const combined = allowCombined && provider === "chargecloud" && !incremental;
+  // Reuse the completeness-checked reader to avoid downloading both
+  // nationwide feeds when recovering EnBW's directory.
+  const combined = allowCombined && !incremental && (provider === "chargecloud" || (recovering && provider === "enbw"));
   const locations = ecoMovementSnapshot || combined;
   const url = new URL(`${relayBase}/ocpi/3.0/${locations ? "locations" : "evses"}`);
   url.searchParams.set("source_uid", providers[provider].relay);
   if (ecoMovementSnapshot) url.searchParams.set("country", "DEU");
   if (incremental) url.searchParams.set("last_updated_since", new Date(previous - cursorOverlapMs).toISOString());
   const rows = new LiveObservations(provider, "https://mobidata-bw.de/dataset/e-ladesaulen", started.toISOString());
-  let receivedBytes = 0;
+  const progress = { page: 0, offset: 0, rows: 0, retries: 0, retryWaitMs: 0, bytes: 0 };
+  const counted = observeRelayRetries(fetcher, ms => { progress.retries++; progress.retryWaitMs += ms; });
   const countBytes = (size: number) => {
-    receivedBytes += size;
-    if (receivedBytes > (locations ? 64 : 32) * MiB) throw new Error("Charging feed exceeds its total byte budget.");
+    progress.bytes += size;
+    if (progress.bytes > (locations ? 64 : 32) * MiB) throw new RelayError("total_bytes", "Charging feed exceeds its total byte budget.");
   };
   let recognized = false;
   let unverifiable = false;
@@ -177,24 +189,28 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   const reviewedLocations = new Map<string, unknown>();
   const addLocation = (raw: unknown) => {
     const location = record(raw);
-    if (location.source !== providers[provider].relay) throw new Error("Unexpected operator location source.");
-    if (typeof location.country !== "string" || typeof location.publish !== "boolean") throw new Error("Invalid operator location.");
+    if (location.source !== providers[provider].relay) throw new RelayError("invalid_source", "Unexpected operator location source.");
+    if (typeof location.country !== "string" || typeof location.publish !== "boolean") throw new RelayError("invalid_row", "Invalid operator location.");
     if (ecoMovementSnapshot && (location.country !== "DEU" || !location.publish)) return;
     if (ecoMovementSnapshot && typeof location.id === "string" && reviewedSites.some(site => site.locationId === location.id)) {
       reviewedLocations.set(location.id, location);
     }
     for (const station of list(location.charging_pool)) {
       const points = list(record(station).evses);
-      if (points.length === 0) throw new Error("Incomplete nested EVSE inventory.");
+      if (points.length === 0) throw new RelayError("invalid_row", "Incomplete nested EVSE inventory.");
       for (const point of points) {
         const uid = record(point).uid;
-        if (typeof uid !== "string" || !uid || uid.length > 128 || nestedUIDs.has(uid)) throw new Error("Ambiguous nested EVSE inventory.");
+        if (typeof uid !== "string" || !uid || uid.length > 128) throw new RelayError("invalid_row", "Invalid nested EVSE identifier.");
+        if (nestedUIDs.has(uid)) throw new RelayError("duplicate_row", "Ambiguous nested EVSE inventory.");
         nestedUIDs.add(uid);
         addPoint(point);
       }
     }
     try { siteCatalogue?.add(location, now().toISOString()); }
-    catch { siteCatalogue = undefined; }
+    catch {
+      options.reportInventory?.({ ...progress, outcome: "failure", stage: "locations", reason: "invalid_row", inventoryCount: 0 });
+      siteCatalogue = undefined;
+    }
   };
   const pageSize = 1_000;
   let total: number;
@@ -202,17 +218,24 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
     try {
       // Both endpoints are scoped to exactly the same national source, with no geographic,
       // operator, publication or status filter. Count distinct relay UIDs before EVSE key deduplication.
-      const before = await evseInventoryAnchor(url, fetcher, catalogueSignal);
-      total = await readRelayPages(url, pageSize, fetcher, catalogueSignal, countBytes, addLocation, 8 * MiB);
-      const after = await evseInventoryAnchor(url, fetcher, catalogueSignal);
+      const before = await evseInventoryAnchor(url, counted, catalogueSignal);
+      total = await readRelayPages(url, pageSize, counted, catalogueSignal, countBytes, addLocation, 8 * MiB, undefined, progress);
+      const after = await evseInventoryAnchor(url, counted, catalogueSignal);
       if (before.count !== after.count || before.first !== after.first || nestedUIDs.size !== after.count ||
-        (typeof after.first === "string" && !nestedUIDs.has(after.first))) throw new Error("Incomplete nested EVSE inventory.");
+        (typeof after.first === "string" && !nestedUIDs.has(after.first))) throw new RelayError("inventory_drift", "Incomplete nested EVSE inventory.");
     } catch (cause) {
+      options.reportInventory?.({ ...progress, outcome: "failure", stage: "locations", inventoryCount: 0, ...relayFailure(cause) });
+      if (recovering && ["rate_limited", "timeout", "aborted"].includes(relayFailure(cause).reason)) throw cause;
       throw new IncompleteLocationSnapshot("Complete operator location snapshot unavailable.", { cause });
     }
   } else {
-    total = await readRelayPages(url, pageSize, fetcher, ecoMovementSnapshot ? catalogueSignal : signal, countBytes, locations ? addLocation : addPoint,
-      ecoMovementSnapshot ? 8 * MiB : undefined, budget);
+    try {
+      total = await readRelayPages(url, pageSize, counted, ecoMovementSnapshot ? catalogueSignal : signal, countBytes, locations ? addLocation : addPoint,
+        ecoMovementSnapshot ? 8 * MiB : undefined, budget, progress);
+    } catch (error) {
+      if (locations) options.reportInventory?.({ ...progress, outcome: "failure", stage: "locations", inventoryCount: 0, ...relayFailure(error) });
+      throw error;
+    }
   }
   const withdrawals = new Set<string>();
   if (incremental) {
@@ -253,9 +276,9 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   if (ecoMovement || combined || (!incremental && total > pageSize)) {
     const after = inspectSource(await readJSON(`${relayBase}/v1/sources`, fetcher, locations ? catalogueSignal : signal, MiB, undefined, budget));
     if (after.realtime_status !== "ACTIVE" || after.realtime_error_count !== 0 ||
-      sourceInstant(after.realtime_data_updated_at, now().toISOString()) < sourceTime) throw new Error("Operator relay changed health or regressed during reconciliation.");
+      sourceInstant(after.realtime_data_updated_at, now().toISOString()) < sourceTime) throw new RelayError("source_unhealthy", "Operator relay changed health or regressed during reconciliation.");
     if (after.static_status !== "ACTIVE" || after.static_error_count !== 0 || sourceInstant(after.static_data_updated_at, now().toISOString()) !== staticTime) {
-      throw new Error("Operator inventory changed during full reconciliation.");
+      throw new RelayError("catalogue_changed", "Operator inventory changed during full reconciliation.");
     }
   }
   if (unverifiable) throw new Error("Charging feed contains an identifiable EVSE without a valid record timestamp.");
@@ -274,10 +297,16 @@ async function readRelay(provider: GermanLiveProviderId, fetcher: typeof fetch, 
   if (incremental) {
     if (expiredInventory) siteInventories = [];
   } else {
-    if (!expiredInventory && allowCombined && (!locations || siteCatalogue)) {
+    if ((allowCombined || (provider === "enbw" && recovering)) && (!locations || siteCatalogue)) {
       // The Eco-Movement baseline has already reconciled every published German location and its static revision.
-      geography = ecoMovementSnapshot ? siteCatalogue?.reconciliation() :
-        await readGermanSiteInventories(provider, staticTime, fetcher, now, catalogueSignal, siteCatalogue);
+      if (ecoMovementSnapshot && !expiredInventory) {
+        geography = siteCatalogue?.reconciliation();
+        options.reportInventory?.({ ...progress, outcome: "success", stage: "reconciliation", reason: "ok",
+          inventoryCount: geography?.siteInventories.length ?? 0 });
+      } else {
+        geography = await readGermanSiteInventories(provider, staticTime, fetcher, now, catalogueSignal, siteCatalogue,
+          options.reportInventory, locations ? progress : undefined);
+      }
     }
     siteInventories = geography?.siteInventories ?? [];
   }

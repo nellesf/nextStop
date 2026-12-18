@@ -30,6 +30,8 @@ const demandRefresh = refreshControlPool === undefined ? undefined : new DemandL
   new PostgresLiveRefreshControl(refreshControlPool),
   (lease, swissEVSEKeys) => refreshLiveProvider(pool, lease.providerId, {
     liveRefreshLease: lease, swissLiveClient, ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
+    reportInventory: (provider, diagnostic) => writeOperationalLog(diagnostic.outcome === "failure" ? "warn" : "info",
+      { event: "german_site_inventory", provider, ...diagnostic }, "German site inventory checked."),
   }),
   () => writeOperationalLog("warn", { event: "live-provider-refresh-failed" }, "On-demand availability refresh failed; existing data retained."),
   (site) => refreshViaFreiSite(pool, site, viaFrei),
