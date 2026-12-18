@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import MapKit
 import NextStopCore
 
 extension RouteSearchResult {
@@ -62,6 +64,14 @@ final class AppleChargingResultChecker: ChargingResultChecking {
           candidateLocations: result.locationLookups,
           operatorName: summary.name
         )
+      if let identifier = placeChecker.confirmedIdentifier(
+        park: park, operatorName: summary.name, relatedLocations: relatedLocations,
+        resultGroup: group
+      ) {
+        confirmed.insert(summary.name)
+        placeIDs[summary.name] = identifier
+        continue
+      }
       let item = try await placeChecker.checkChargingPlace(
         park: park,
         operatorName: summary.name,
@@ -132,5 +142,88 @@ final class MapKitCandidateEnricher: CandidateEnriching {
     let candidateID: UUID
     let origin: Coordinate
     let navigationCoordinate: Coordinate
+  }
+}
+
+@MainActor
+protocol ChargingPlaceIDStoring: AnyObject {
+  func value(for key: String) -> String?
+  func set(_ identifier: String?, for key: String)
+}
+
+/// One small, atomic entry per confirmed match. Both scenes read the same entry
+/// without loading, caching or rewriting a collection of other operators' IDs.
+@MainActor
+final class LocalChargingPlaceIDs: ChargingPlaceIDStoring {
+  private static let maximumIDBytes = 128
+  private let directory: URL
+  private var prepared = false
+
+  convenience init() {
+    self.init(directory: .applicationSupportDirectory)
+  }
+
+  init(directory: URL) {
+    self.directory = directory.appendingPathComponent("ChargingPlaceIDs-v1", isDirectory: true)
+  }
+
+  func value(for key: String) -> String? {
+    guard !key.isEmpty else { return nil }
+    return read(file(for: key))
+  }
+
+  func set(_ identifier: String?, for key: String) {
+    guard !key.isEmpty else { return }
+    var file = file(for: key)
+    guard let identifier else {
+      try? FileManager.default.removeItem(at: file)
+      return
+    }
+    guard isValid(identifier), read(file) != identifier else { return }
+    do {
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      if !prepared {
+        var folder = directory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try folder.setResourceValues(values)
+        prepared = true
+      }
+      try record(identifier, for: file).write(
+        to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      try file.setResourceValues(values)
+    } catch {
+      // Storage is optional. Retry setup on the next verified match.
+      prepared = false
+    }
+  }
+
+  private func file(for key: String) -> URL {
+    let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    return directory.appendingPathComponent(digest, isDirectory: false)
+  }
+
+  private func isValid(_ identifier: String) -> Bool {
+    !identifier.isEmpty && identifier.utf8.count <= Self.maximumIDBytes
+      && identifier.utf8.allSatisfy { (33...126).contains($0) }
+      && MKMapItem.Identifier(rawValue: identifier)?.rawValue == identifier
+  }
+
+  // Bind the ID to its hashed lookup key so a truncated, corrupted or misplaced
+  // record cannot silently associate a different charger with this operator.
+  private func record(_ identifier: String, for file: URL) -> Data {
+    let checksum = SHA256.hash(data: Data((file.lastPathComponent + identifier).utf8))
+    return Data(identifier.utf8) + Data(checksum)
+  }
+
+  private func read(_ file: URL) -> String? {
+    guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+    defer { try? handle.close() }
+    let limit = Self.maximumIDBytes + SHA256.Digest.byteCount
+    guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit,
+      let identifier = String(data: data.dropLast(SHA256.Digest.byteCount), encoding: .utf8),
+      isValid(identifier), data == record(identifier, for: file)
+    else { return nil }
+    return identifier
   }
 }

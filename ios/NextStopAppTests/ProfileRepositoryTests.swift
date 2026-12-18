@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NextStopCore
 import SwiftData
@@ -117,5 +118,81 @@ final class ProfileRepositoryTests: XCTestCase {
       createdAt: timestamp,
       updatedAt: timestamp
     )
+  }
+}
+
+@MainActor
+final class LocalChargingPlaceIDTests: XCTestCase {
+  private let first = "I7E598728CF9F41B5"
+  private let second = "I2FC306F736AB30C7"
+  private let key = "operator|register-location|48.74866|11.47034"
+  private let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    UUID().uuidString, isDirectory: true)
+
+  func testPhoneAndCarPlayShareChangesAcrossSearchesAndRestarts() {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let phone = LocalChargingPlaceIDs(directory: root)
+    let car = LocalChargingPlaceIDs(directory: root)
+    XCTAssertNil(car.value(for: key))
+    phone.set(first, for: key)
+    XCTAssertEqual(car.value(for: key), first)
+    XCTAssertNil(car.value(for: key + "|moved"))
+    car.set(second, for: "other")
+    XCTAssertEqual(phone.value(for: "other"), second)
+    XCTAssertEqual(LocalChargingPlaceIDs(directory: root).value(for: key), first)
+    car.set(second, for: key)
+    XCTAssertEqual(phone.value(for: key), second)
+    phone.set(nil, for: key)
+    XCTAssertNil(car.value(for: key))
+    XCTAssertNil(LocalChargingPlaceIDs(directory: root).value(for: key))
+    XCTAssertEqual(car.value(for: "other"), second)
+  }
+
+  func testOnlyPositiveIDsAreWrittenWithHashedKeysOutsideBackups() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalChargingPlaceIDs(directory: root)
+    store.set(nil, for: key)
+    store.set(first, for: "")
+    for invalid in ["", " ", "I\n123", String(repeating: "A", count: 129)] {
+      store.set(invalid, for: key)
+    }
+    XCTAssertNil(store.value(for: key))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    store.set(first, for: key)
+    let folder = root.appendingPathComponent("ChargingPlaceIDs-v1", isDirectory: true)
+    let files = try FileManager.default.contentsOfDirectory(
+      at: folder, includingPropertiesForKeys: nil)
+    let file = try XCTUnwrap(files.first)
+    XCTAssertEqual(files.count, 1)
+    XCTAssertEqual(
+      file.lastPathComponent,
+      SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
+    XCTAssertNil(try Data(contentsOf: file).range(of: Data(key.utf8)))
+    for url in [folder, file] {
+      XCTAssertEqual(
+        try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+  }
+
+  func testDamagedRecordAndUnavailableDirectoryCanRecover() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalChargingPlaceIDs(directory: root)
+    try Data().write(to: root)
+    store.set(first, for: key)
+    XCTAssertNil(store.value(for: key))
+    try FileManager.default.removeItem(at: root)
+    store.set(first, for: key)
+    XCTAssertEqual(store.value(for: key), first)
+    let folder = root.appendingPathComponent("ChargingPlaceIDs-v1", isDirectory: true)
+    let file = try XCTUnwrap(
+      FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+    var changed = try Data(contentsOf: file)
+    changed[1] ^= 1
+    try changed.write(to: file)
+    XCTAssertNil(store.value(for: key))
+    try Data(repeating: 65, count: 4096).write(to: file)
+    XCTAssertNil(store.value(for: key))
+    store.set(second, for: key)
+    XCTAssertEqual(store.value(for: key), second)
   }
 }

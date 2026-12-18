@@ -12,6 +12,7 @@ cross-device sync, user profiling, or third-party analytics SDKs are permitted i
 | Profiles | iPhone local store | Preconfigure a ride | Until user deletes/app removal |
 | Favorites | iPhone local store | Destination selection | Until user deletes/app removal |
 | Recent destinations | iPhone local store | Destination selection | Last 20, user-clearable |
+| Confirmed charger Apple Place ID and evidence checksum | Protected iPhone file under a digest of public site evidence, excluded from backup | Skip repeat charger searches on iPhone and CarPlay | No time limit. Changed evidence prevents reuse. Invalid matches are removed on lookup. Unused files can remain until app removal. |
 | Current precise location | iPhone memory/MapKit request | Route and exact candidate distance | Active operation only |
 | Destination text/place | iPhone memory and Apple MapKit | Destination resolution/routing | Ride/session; local recents only after explicit use |
 | Route geometry | Backend request + memory | Exact 5 km corridor query | Request lifetime; no application log or durable route table |

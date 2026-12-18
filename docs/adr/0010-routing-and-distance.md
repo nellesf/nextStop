@@ -11,6 +11,7 @@
 - Amended: 2026-10-02 (owner-approved Apple-findable operators as a search predicate,
   with minimum EVSE count rechecked before final results)
 - Amended: 2026-12-08 (site-level Apple navigation when charger names differ)
+- Amended: 2026-12-18 (owner-approved on-device reuse of confirmed charger Place IDs)
 
 ## Context
 
@@ -65,7 +66,7 @@ complete-link `ChargingPark` when it is non-null.
 The primary CarPlay POI action opens a native operator list. Each exact operator
 name appears once with its aggregated qualifying EVSE count for the selected
 restaurant group or no-food campus. Selecting an operator uses the same bounded
-Apple-place matching and ride-local cache as iPhone, then opens the native Apple
+Apple-place matching and local charger ID store as iPhone, then opens the native Apple
 charger by stable Place ID through the existing place-opening interface. This
 also replaces the former direct campus-coordinate handoff for no-food results.
 Only operators confirmed during search appear in the list. Reuse their successful
@@ -119,11 +120,31 @@ counts. The original group contains candidates that passed the existing power,
 minimum-count, corridor, actual-distance and OSM criteria before Apple confirmation.
 Food mode must collect that entire group before any operator matching.
 Use the same original representative, member navigation centers, operator lookups,
-restaurant identity, and evidence scope for matching, search/ride-local caching,
+restaurant identity, and evidence scope for matching, local ID reuse,
 and handoff. Do not reconstruct a narrower matching request from the pruned result.
 The displayed restaurant representative may change after pruning; that changes its
-displayed distance and rank, not the frozen lookup evidence. No cross-ride Apple
-catalog cache or persistence is introduced.
+displayed distance and rank. The original lookup evidence stays fixed.
+
+On iPhone and CarPlay, reuse a confirmed charger
+[Apple Place ID](https://developer.apple.com/documentation/mapkit/identifying-unique-locations-with-place-ids)
+across searches and app launches. Store just the identifier and an integrity
+check under a versioned digest of nextStop's evidence. The protected file's
+creation records the verification time. Exclude the store from backups.
+There is no time limit. A different operator, park, address, coordinate,
+opposite carriageway, qualifying inventory, power, restaurant or matching
+scope produces a different key. Bump the key version when matching rules change.
+Do not persist failed checks, native map items, Apple addresses, routes,
+availability, driving distances or profiles in this store.
+
+A matching ID satisfies the Apple eligibility check. Repeat the group conflict
+check and all route, power, count and availability decisions on every search.
+When a user opens a charger without a ride-local item, request the stored ID
+from Apple and check the returned identity, category, operator evidence and
+carriageway. A missing or mismatched place triggers the original bounded
+search. Matches requiring additional corroboration also repeat those passes
+before handoff. A temporary lookup failure or cancellation keeps the stored ID
+and never opens an unverified target. Apple-only changes can first become
+visible when the driver opens the charger. Restaurant lookup remains tap-only.
 
 A complete lookup that establishes no unambiguous charger removes that operator.
 Network/search failure, throttling, or an incomplete required pass does not prove
@@ -214,7 +235,7 @@ operator, category, locality, distance, and ambiguity rules to both passes. The
 second-pass fallback requires both passes to have completed without a center
 failure.
 
-Cache the successful native match only within the search/ride under the resolved
+Keep the full native item only within the search/ride under the resolved
 operator and original lookup scope; a group-fallback cache key also includes the
 stable campus or restaurant-result identity. Charger matching now affects visible
 operators, EVSE counts and final inclusion as specified above. It does not change

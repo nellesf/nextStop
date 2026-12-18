@@ -81,6 +81,21 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(result.placeLookupCandidates.count, 3)
   }
 
+  func testMixedParkCannotBypassEndpointBackoffAfterFilterTimeout() async throws {
+    let mixed = try Fixture()
+    let fetcher = Fetcher { _, _ in
+      XCTFail("The HTTP retry delay applies to every operator")
+      throw CancellationError()
+    }
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { mixed.now })
+    defer { controller.cancel() }
+    await controller.refresh(RideCandidateSearchOutcome(
+      results: [mixed.result], coverage: mixed.outcome().coverage, availabilityContext: "context",
+      liveCheckTimedOut: true, availabilityRetryAt: mixed.now.addingTimeInterval(20)))
+    XCTAssertTrue(fetcher.requests.isEmpty)
+    XCTAssertFalse(controller.isLoading(for: mixed.result, operatorName: "Confirmed", context: "context"))
+  }
+
   func testMixedParkUsesExactOperatorReadingsAndReusesSingleOperatorSearchReading() async throws {
     let mixed = try Fixture()
     let single = try Fixture(singleOperator: true)

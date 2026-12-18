@@ -19,6 +19,7 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
   let availabilityContext: String?
   let initialAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading]
   let liveCheckTimedOut: Bool
+  let availabilityRetryAt: Date?
 
   init(
     results: [RouteSearchResult],
@@ -26,7 +27,8 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
     attributions: [DataAttribution] = [],
     availabilityContext: String? = nil,
     initialAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:],
-    liveCheckTimedOut: Bool = false
+    liveCheckTimedOut: Bool = false,
+    availabilityRetryAt: Date? = nil
   ) {
     self.results = results
     self.coverage = coverage
@@ -34,6 +36,7 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
     self.availabilityContext = availabilityContext
     self.initialAvailability = initialAvailability
     self.liveCheckTimedOut = liveCheckTimedOut
+    self.availabilityRetryAt = availabilityRetryAt
   }
 }
 
@@ -461,7 +464,8 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       attributions: attributions,
       availabilityContext: availabilityContext,
       initialAvailability: live.readings.filter { selections.contains($0.key) },
-      liveCheckTimedOut: live.timedOut
+      liveCheckTimedOut: live.timedOut,
+      availabilityRetryAt: live.endpointRetryAt
     )
   }
 
@@ -622,6 +626,7 @@ private final class SearchAvailabilityLookup {
   private var unavailable = false
   private let budget: SearchAvailabilityBudget
   private(set) var timedOut = false
+  private(set) var endpointRetryAt: Date?
   private(set) var readings: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
 
   init(
@@ -740,10 +745,16 @@ private final class SearchAvailabilityLookup {
         try Task.checkCancellation()
         guard budget.remaining > 0 else { throw SearchAvailabilityBudget.Exhausted.timeout }
         pollTime = max(now(), pollTime)
+        endpointRetryAt = nil
         return response
       } catch {
         try Task.checkCancellation()
         guard budget.remaining > 0 else { throw SearchAvailabilityBudget.Exhausted.timeout }
+        if case .temporarilyUnavailable(let retryAfter) = error as? ChargingAvailabilityError {
+          // A 429/503 applies to the whole endpoint, including the operator
+          // breakdown the list might otherwise request on first display.
+          endpointRetryAt = now().addingTimeInterval(retryAfter)
+        }
         let offline = (error as? URLError)?.code == .notConnectedToInternet
         guard let retryAfter = ChargingAvailabilityError.retryDelay(after: error),
           failures < (retrying ? 2 : 1), retrying || !offline

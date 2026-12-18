@@ -59,7 +59,20 @@ search or a successful HTTP response alone cannot establish this result.
 | `enbw` | [EnBW AG, Mobilithek](https://mobilithek.info/offers/907575401287241728) | MobiData BW source `datex2_enbw`, German EBW EVSEs |
 | `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, all operators at published German locations. The original task and database ID is retained across upgrades. |
 | `viafrei` | [Monta (JET)](https://mobilithek.info/offers/963870983660167168), [Ampeco (EDRI)](https://mobilithek.info/offers/972842599324557312), [vaylens (LEW)](https://mobilithek.info/offers/979364650281549824) and [eRound](https://mobilithek.info/offers/961629419076456448) | One public operator site on demand through the [ViaFrei MCP](https://viafrei.de/de/connect). |
-| `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Existing national static and real-time feeds |
+| `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Legacy OICP downloads retired on 2026-12-16. See the migration note below. |
+
+**Swiss source incident, 2026-12-18.** The [federal release notice](https://www.geo.admin.ch/de/neue-daten-16122026)
+announced the removal of both JSON downloads. The old status URL still
+answered HTTP 200 with zero operator batches and zero EVSEs. Its HTTP
+Last-Modified value dates the whole file. Keep the existing projection and
+let expired Swiss readings become unknown. Never publish an empty replacement
+or move the observation time to the time of download.
+The [replacement API](https://www.bfe.admin.ch/de/ich-tanke-strom-api)
+requires attribution and prior BFE approval for commercial use. Public probes
+of its [OCPI locations and status endpoints](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20query%20ich%20tanke%20strom.md)
+returned locations with EVSE IDs, individual status and a status change feed.
+These probes are separate from nextStop ingestion. A status query with
+`date_from` is incremental. Missing entries cannot establish a full inventory.
 
 The worker checks the source identifier, license, real-time import health and
 timestamp in the [MobiData BW source catalogue](https://api.mobidata-bw.de/ocpdb/api/public/v1/sources).

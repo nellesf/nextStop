@@ -126,8 +126,8 @@ For restaurant results, the primary POI detail action, “Ladeanbieter”, opens
 same `CPListTemplate` with
 one row per exact operator name and its qualifying EVSE total. Selecting a row
 resolves only that operator inside the selected restaurant group or no-food
-campus. It uses the same bounded Apple-place matcher, evidence, and ride-local
-cache as iPhone, then calls the existing native-place opening interface.
+campus. It shares the iPhone's bounded matcher and protected charger ID store.
+It resolves a stored ID to a verified native item before opening Apple Maps.
 Keep this action label short for narrow CarPlay cards; the prompt supplies the
 destination-choice context without expanding the button text.
 

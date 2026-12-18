@@ -121,7 +121,7 @@ PostgreSQL + PostGIS <---- authority charging feeds + OSM extracts via Geofabrik
   passes. Food mode still requires <=500 m to the exact grouping restaurant. This
   does not widen the ordinary 60 m/300 m rules or the Wertheim group fallback.
 - For CarPlay, resolves a selected operator or restaurant with the same bounded
-  native-place matcher and ride-local cache used by the iPhone, scoped to the
+  native-place matcher and local charger IDs used by the iPhone, scoped to the
   selected campus or exact restaurant group. Both actions open that native Apple
   place; the user may start navigation from Apple Maps. An unavailable match
   produces an error without a guessed coordinate fallback. CarPlay does not
@@ -296,9 +296,9 @@ surviving group, representative and final result order.
 Apple charger matching combines the original group's authority coordinates,
 normalized addresses and operator name with a bounded MapKit search. Keep the
 complete original power-qualified evidence, representative and member navigation
-centers even when display pruning removes an operator or fine park. Successful
-matches are cached only for the current search/ride under that original scope;
-handoff must not rebuild its request from the reduced visible result. Restaurant
+centers even when display pruning removes an operator or fine park. Retain the
+native item within the ride and its confirmed charger ID on device across rides
+under that original scope. Handoff keeps the complete evidence. Restaurant
 Apple matching still starts only on its Maps action. Open the native place through
 its Apple Place ID. Apple Place IDs identify only Apple records and are never
 treated as cross-source identities. For a restaurant result, one operator lookup considers
@@ -429,7 +429,7 @@ a new snapshot after explicit confirmation.
 These are engineering targets, not externally promised SLOs. The 2026-10-02
 operator-confirmation rule adds sequential Apple lookups and requires complete
 food groups before matching; the earlier time targets need remeasurement and are
-not an SLA for this flow. Bound charger lookup concurrency to one and reuse only
-search/ride-local successful matches. Instrument aggregate latency without retaining
+not an SLA for this flow. Bound charger lookup concurrency to one and reuse
+confirmed IDs for unchanged evidence. Instrument aggregate latency without retaining
 route geometry or logging the installation-scoped App Attest credential, key hash,
 or access token.

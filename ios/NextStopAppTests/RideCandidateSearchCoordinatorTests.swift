@@ -863,6 +863,21 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     XCTAssertEqual(outcome.results.map(\.id), parks.dropFirst().map(\.id))
   }
 
+  func testEndpointBackoffOutlivesTheLiveBudget() async throws {
+    let park = try makeBackendCandidate(index: 1, lowerBoundKilometers: 10)
+    let start = Date()
+    let live = FilterAvailabilityStub(now: start) { _, _ in
+      throw ChargingAvailabilityError.temporarilyUnavailable(retryAfter: 60)
+    }
+    let coordinator = liveCoordinator(parks: [park], live: live) { live.now.addTimeInterval($0) }
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
+    XCTAssertTrue(outcome.liveCheckTimedOut)
+    XCTAssertEqual(outcome.availabilityRetryAt, start.addingTimeInterval(60))
+    XCTAssertEqual(outcome.results.map(\.id), [park.id])
+    XCTAssertEqual(live.requests.count, 1)
+  }
+
   func testPendingPartialCountsOnlyDelayParksWhoseEligibilityCanStillChange() async throws {
     let parks = try (1...3).map { try makeBackendCandidate(index: $0, lowerBoundKilometers: 10) }
     let live = FilterAvailabilityStub(now: Date(), pendingRequests: [1, 2]) { _, selection in
@@ -1239,6 +1254,242 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
       straightLineLowerBound: Meters(lowerBoundKilometers * 1_000),
       foodPOIs: foodPOIs
     )
+  }
+}
+
+@available(iOS 26.0, *)
+extension RideCandidateSearchCoordinatorTests {
+  func testPersistentChargerSkipsSearchAndResolvesOnceForNavigation() async throws {
+    let site = try ChargingPlaceFixture()
+    let store = try await site.confirmOnce()
+    var lookups = 0
+    let matched = try site.item()
+    let resolver = MapKitApplePlaceResolver(
+      placeIDs: store,
+      lookupID: { identifier in
+        lookups += 1
+        XCTAssertEqual(identifier.rawValue, site.placeID)
+        return matched
+      },
+      performSearch: { _ in
+        XCTFail("The confirmed place does not need another search")
+        return []
+      })
+    let checker = AppleChargingResultChecker(placeChecker: resolver)
+    checker.beginSearch()
+    let operators = try await checker.confirmedOperatorNames(in: site.result)
+    XCTAssertEqual(operators, [site.name])
+    XCTAssertEqual(lookups, 0)
+    let first = try await site.resolve(resolver)
+    let second = try await site.resolve(resolver)
+    XCTAssertTrue(first === matched && second === matched)
+    XCTAssertEqual(lookups, 1)
+  }
+
+  func testPersistentChargerRequiresUnchangedOperatorLocationAndCarriageway() async throws {
+    let site = try ChargingPlaceFixture()
+    let store = try await site.confirmOnce()
+    let resolver = MapKitApplePlaceResolver(
+      placeIDs: store,
+      lookupID: { _ in
+        XCTFail("A different site must not request the old Apple ID")
+        return nil
+      },
+      performSearch: { _ in [] })
+    XCTAssertEqual(site.confirmedID(resolver), site.placeID)
+    for changed in try [
+      ChargingPlaceFixture(name: "Fastned"),
+      ChargingPlaceFixture(latitude: 48.0595),
+      ChargingPlaceFixture(houseNumber: "2"),
+      ChargingPlaceFixture(power: 300),
+      ChargingPlaceFixture(opposite: Coordinate(latitude: 48.058328, longitude: 10.847694)),
+    ] {
+      XCTAssertNil(changed.confirmedID(resolver))
+      let result = try await changed.resolve(resolver)
+      XCTAssertNil(result)
+    }
+    XCTAssertEqual(site.confirmedID(resolver), site.placeID)
+  }
+
+  func testPersistentChargerRejectsAnUnrelatedReturnedPlaceBeforeHandoff() async throws {
+    let site = try ChargingPlaceFixture()
+    let wrongCategory = try site.item()
+    wrongCategory.pointOfInterestCategory = .restaurant
+    for unrelated in try [
+      wrongCategory,
+      site.item(identifier: "I2FC306F736AB30C7"),
+      ChargingPlaceFixture(name: "Fastned").item(),
+      ChargingPlaceFixture(latitude: 48.07).item(),
+    ] {
+      let store = try await site.confirmOnce()
+      var searches = 0
+      let resolver = MapKitApplePlaceResolver(
+        placeIDs: store, lookupID: { _ in unrelated },
+        performSearch: { _ in
+          searches += 1
+          return []
+        })
+      let result = try await site.resolve(resolver)
+      XCTAssertNil(result)
+      XCTAssertGreaterThan(searches, 0)
+      XCTAssertNil(site.confirmedID(resolver))
+    }
+  }
+
+  func testMissingApplePlaceIdentifierNeverConfirmsANewSearch() async throws {
+    let site = try ChargingPlaceFixture()
+    let store = TestChargingPlaceIDs()
+    let item = try site.item()
+    item.testIdentifier = nil
+    var searches = 0
+    let resolver = MapKitApplePlaceResolver(
+      placeIDs: store,
+      performSearch: { _ in
+        searches += 1
+        return [item]
+      })
+    let checker = AppleChargingResultChecker(placeChecker: resolver)
+    for _ in 1...2 {
+      checker.beginSearch()
+      _ = try await checker.confirmedOperatorNames(in: site.result)
+      XCTAssertTrue(store.values.isEmpty)
+    }
+    XCTAssertGreaterThanOrEqual(searches, 2)
+  }
+
+  func testInvalidPersistentChargerIsRemovedBeforeOrdinarySearchFindsItsReplacement() async throws {
+    let site = try ChargingPlaceFixture()
+    let replacement = try site.item(identifier: "I2FC306F736AB30C7")
+    for throwsNotFound in [false, true] {
+      let store = try await site.confirmOnce()
+      var searches = 0
+      let resolver = MapKitApplePlaceResolver(
+        placeIDs: store,
+        lookupID: { identifier in
+          XCTAssertEqual(identifier.rawValue, site.placeID)
+          if throwsNotFound {
+            throw NSError(domain: MKErrorDomain, code: Int(MKError.Code.placemarkNotFound.rawValue))
+          }
+          return nil
+        },
+        performSearch: { _ in
+          XCTAssertTrue(store.values.isEmpty)
+          searches += 1
+          return [replacement]
+        })
+      let result = try await site.resolve(resolver)
+      XCTAssertTrue(result === replacement)
+      XCTAssertEqual(searches, 1)
+      resolver.resetChargingPlaceChecks()
+      XCTAssertEqual(site.confirmedID(resolver), replacement.identifier?.rawValue)
+    }
+  }
+
+  func testTemporaryAppleLookupFailurePreservesConfirmedPlaceWithoutSearchingAgain() async throws {
+    let site = try ChargingPlaceFixture()
+    let store = try await site.confirmOnce()
+    let resolver = MapKitApplePlaceResolver(
+      placeIDs: store,
+      lookupID: { _ in throw URLError(.timedOut) },
+      performSearch: { _ in
+        XCTFail("A transient error does not invalidate a place")
+        return []
+      })
+    do {
+      _ = try await site.resolve(resolver)
+      XCTFail("A failed lookup cannot confirm the navigation target")
+    } catch {
+      XCTAssertEqual((error as NSError).domain, NSURLErrorDomain)
+      XCTAssertEqual((error as NSError).code, URLError.Code.timedOut.rawValue)
+    }
+    resolver.resetChargingPlaceChecks()
+    XCTAssertEqual(site.confirmedID(resolver), site.placeID)
+  }
+}
+
+@MainActor
+private final class TestChargingPlaceIDs: ChargingPlaceIDStoring {
+  private(set) var values = [String: String]()
+
+  func value(for key: String) -> String? { values[key] }
+  func set(_ identifier: String?, for key: String) { values[key] = identifier }
+}
+
+@available(iOS 26.0, *)
+@MainActor
+private struct ChargingPlaceFixture {
+  let name: String
+  let placeID = "I7E598728CF9F41B5"
+  let result: RouteSearchResult
+  private let park: ChargingPark
+
+  // Keep the park and installation IDs stable when just one piece of evidence changes.
+  init(
+    name: String = "IONITY", latitude: Double = 48.059266,
+    houseNumber: String = "1", power: Int = 350, opposite: Coordinate? = nil
+  ) throws {
+    self.name = name
+    let coordinate = try Coordinate(latitude: latitude, longitude: 10.846791)
+    let lookup = try ChargingLocationLookup(
+      id: XCTUnwrap(UUID(uuidString: "61A92312-1028-45E2-8B1E-50143EC6211A")),
+      operatorName: name, coordinate: coordinate,
+      address: ChargingLocationAddress(
+        street: "Stadtwaldstraße", houseNumber: houseNumber,
+        postalCode: "86899", city: "Landsberg am Lech")
+    )
+    park = try ChargingPark(
+      id: XCTUnwrap(UUID(uuidString: "C59805FE-293E-4547-8E9A-F89878937B19")), name: "Campus",
+      coordinate: coordinate, navigationCoordinate: coordinate,
+      oppositeServiceAreaCoordinate: opposite,
+      operatorChargingPoints: [OperatorChargingPointSummary(name: name, chargingPointCount: 6)],
+      chargingPointCount: 6,
+      availability: ParkAvailability(
+        knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: 6, totalCount: 6),
+      maximumPower: Kilowatts(power), sourceReferences: [], locationLookups: [lookup])
+    result = RouteSearchResult(
+      candidate: EnrichedChargingParkCandidate(
+        park: park, distanceFromRoute: Meters(100), actualDrivingDistance: Meters(60_000),
+        foodPOIs: []), matchingFoodPOI: nil)
+  }
+
+  func item(identifier: String? = nil) throws -> IdentifiedChargingTestItem {
+    let item = IdentifiedChargingTestItem(
+      location: CLLocation(
+        latitude: park.coordinate.latitude, longitude: park.coordinate.longitude),
+      address: MKAddress(
+        fullAddress: "Stadtwaldstraße 1, 86899 Landsberg am Lech", shortAddress: nil))
+    item.testIdentifier = try XCTUnwrap(MKMapItem.Identifier(rawValue: identifier ?? placeID))
+    item.name = name
+    item.pointOfInterestCategory = .evCharger
+    return item
+  }
+
+  func confirmOnce() async throws -> TestChargingPlaceIDs {
+    let store = TestChargingPlaceIDs()
+    let place = try item()
+    let resolver = MapKitApplePlaceResolver(
+      placeIDs: store,
+      lookupID: { _ in
+        XCTFail("No identifier has been confirmed yet")
+        return nil
+      },
+      performSearch: { _ in [place] })
+    let first = try await resolve(resolver)
+    XCTAssertTrue(first === place)
+    XCTAssertEqual(Array(store.values.values), [placeID])
+    return store
+  }
+
+  func resolve(_ resolver: MapKitApplePlaceResolver) async throws -> MKMapItem? {
+    try await resolver.checkChargingPlace(
+      park: park, operatorName: name, relatedLocations: park.locationLookups,
+      resultGroup: AppleChargingPlaceResultGroup(result: result))
+  }
+
+  func confirmedID(_ resolver: MapKitApplePlaceResolver) -> String? {
+    resolver.confirmedIdentifier(
+      park: park, operatorName: name, relatedLocations: park.locationLookups,
+      resultGroup: AppleChargingPlaceResultGroup(result: result))
   }
 }
 

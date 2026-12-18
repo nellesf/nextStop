@@ -179,6 +179,13 @@ def verify_private_iam(rows, target=STAGING):
 def verify_site_queue(queue, expected):
     # Cloud Tasks omits zero-valued fields and computes its own maxBurstSize.
     retry = queue.get("retryConfig", {})
+    # Cloud Tasks returns the default 16 even after writing zero. With
+    # identical minimum and maximum delays, every retry is capped at that
+    # exact interval, independently of the doubling count.
+    if (retry.get("maxDoublings") == 16 and expected["retryConfig"].get("maxDoublings") == 0
+            and retry.get("minBackoff") == retry.get("maxBackoff") == expected["retryConfig"]["minBackoff"]
+            and expected["retryConfig"]["minBackoff"] == expected["retryConfig"]["maxBackoff"]):
+        retry = dict(retry, maxDoublings=0)
     if (queue.get("name") != expected["name"] or queue.get("state") != "RUNNING"
             or any(queue.get("rateLimits", {}).get(k) != v for k, v in expected["rateLimits"].items())
             or any(retry.get(k, {"maxDoublings": 0, "maxRetryDuration": "0s"}.get(k)) != v

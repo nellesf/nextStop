@@ -648,7 +648,8 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     availability = RideAvailabilityController(
       fetcher: dependencies.candidatePageSearcher as? any ChargingAvailabilityFetching
     )
-    let resolver = MapKitApplePlaceResolver(diagnostics: dependencies.diagnostics)
+    let resolver = MapKitApplePlaceResolver(
+      diagnostics: dependencies.diagnostics, placeIDs: LocalChargingPlaceIDs())
     chargingPlaceResolver = resolver
     placeResolver = CarPlayResultPlaceResolver(placeResolver: resolver)
     return CarPlayRideSearchService(

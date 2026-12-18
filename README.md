@@ -24,7 +24,9 @@ Place ID can resolve an ambiguous site such as Ingolstadt.
 Only confirmed operators appear and contribute to the EVSE total, and
 each campus or individual fine park must still meet the selected minimum count.
 Each remaining operator appears once per restaurant result with its combined EVSE
-count and one 48-point Apple Maps button. Handoff reuses the successful match and
+count and one 48-point Apple Maps button. iPhone and CarPlay reuse confirmed
+charger Place IDs on device across launches while the original site evidence
+matches. Routing and availability are checked anew. Handoff uses the match and
 original lookup scope to open the native Apple place by stable Place ID. The
 restaurant has a separate button whose Apple lookup runs only on tap; OSM remains
 the restaurant search predicate. CarPlay uses the same confirmed operator list,

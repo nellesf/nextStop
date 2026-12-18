@@ -160,6 +160,7 @@ final class RideAvailabilityController: ObservableObject {
         readings[selection] = (initial.value, initial.expiresAt)
       }
       if readings[selection]?.value.isComplete == true { return false }
+      if let retryAt = outcome.availabilityRetryAt, retryAt > displayTime { return false }
       // The filter already used its shared deadline. A mixed park can still
       // need one breakdown read, but must not start another polling cycle.
       if outcome.liveCheckTimedOut { return operatorCounts[selection.id, default: 0] > 1 }

@@ -2,6 +2,7 @@
 
 - Status: Accepted for staging
 - Date: 2026-10-04
+- Amended: 2026-12-18 (owner-approved manual Staging test phase)
 - Owner authorization: continue with the small Cloud SQL option in staging after
   comparing Google Cloud, Neon, and Kubernetes cash costs. Keep the monthly cost
   below the previous approximately EUR 70. Report a projected overrun and ask;
@@ -85,6 +86,16 @@ staging schedules during release changes; apply migrations and object grants
 before promoting candidate traffic. Require live evidence for IAM, client-IP
 admission isolation, filtered restore and live-task compatibility. A new backend
 artifact is not production-approved merely because it runs in staging.
+
+During the manual Staging test phase, the owner allows skipping the isolated
+restore rehearsal and the idle scale-to-zero observation when both the schema
+and backup procedure are unchanged from the serving release. First verify a
+successful filtered Staging backup, including the completion receipt, pinned
+archive and report schema metadata, and the report-data exclusion. Record both
+skipped checks as such for the exact release. The receipt confirms a completed
+backup. Actual recovery and idle behavior remain unverified for that release.
+Any schema or backup change requires the full checks again. This exception
+does not extend to CI, migration handoffs or production.
 
 [ADR 0021](0021-native-cloud-run-production-and-staging.md) selects the stable native gateway for staging and an independent native gateway and Cloud SQL target for production. Preserve a tested recovery path before removing the old VM and disks;
 stopping the VM alone leaves disk/address charges. After accepting writes on the

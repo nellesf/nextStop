@@ -485,6 +485,11 @@ enum ApplePlaceCheckError: Error, Equatable {
 protocol AppleChargingPlaceChecking {
   func resetChargingPlaceChecks()
 
+  func confirmedIdentifier(
+    park: ChargingPark, operatorName: String, relatedLocations: [ChargingLocationLookup],
+    resultGroup: AppleChargingPlaceResultGroup
+  ) -> String?
+
   func checkChargingPlace(
     park: ChargingPark,
     operatorName: String,
@@ -495,55 +500,87 @@ protocol AppleChargingPlaceChecking {
 
 extension AppleChargingPlaceChecking {
   func resetChargingPlaceChecks() {}
+
+  func confirmedIdentifier(
+    park: ChargingPark, operatorName: String, relatedLocations: [ChargingLocationLookup],
+    resultGroup: AppleChargingPlaceResultGroup
+  ) -> String? { nil }
 }
 
 @MainActor
 final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChecking {
   typealias Search = @MainActor (MKLocalSearch) async throws -> [MKMapItem]
+  typealias IDLookup = @MainActor (MKMapItem.Identifier) async throws -> MKMapItem?
 
   private let maximumRestaurantMatchDistance: CLLocationDistance = 125
   private var chargingPlaceCache: [String: MKMapItem] = [:]
+  private let placeIDs: (any ChargingPlaceIDStoring)?
+  private let lookupID: IDLookup
   private let measurement: AppDiagnosticMeasurement
   private let performSearch: Search
 
   init(
     diagnostics: any AppDiagnosticRecording = NoopAppDiagnostics(),
-    performSearch: @escaping Search = { search in
-      let cancellation = ApplePlaceSearchCancellation(search: search)
-      let timeout = Task { @MainActor in
-        do {
-          try await Task.sleep(for: .seconds(20))
-          cancellation.timeOut()
-        } catch {}
+    placeIDs: (any ChargingPlaceIDStoring)? = nil,
+    lookupID: @escaping IDLookup = { identifier in
+      let request = MKMapItemRequest(mapItemIdentifier: identifier)
+      return try await ApplePlaceSearchCancellation(cancel: { request.cancel() }).perform {
+        try await request.mapItem
       }
-      defer { timeout.cancel() }
-      return try await withTaskCancellationHandler {
-        try Task.checkCancellation()
-        do {
-          let items = try await search.start().mapItems
-          try Task.checkCancellation()
-          guard !cancellation.timedOut else {
-            throw ApplePlaceCheckError.unavailable
-          }
-          return items
-        } catch {
-          try Task.checkCancellation()
-          if cancellation.timedOut {
-            throw ApplePlaceCheckError.unavailable
-          }
-          throw error
-        }
-      } onCancel: {
-        Task { @MainActor in cancellation.cancel() }
+    },
+    performSearch: @escaping Search = { search in
+      try await ApplePlaceSearchCancellation(cancel: { search.cancel() }).perform {
+        try await search.start().mapItems
       }
     }
   ) {
     measurement = AppDiagnosticMeasurement(recorder: diagnostics)
+    self.placeIDs = placeIDs
+    self.lookupID = lookupID
     self.performSearch = performSearch
   }
 
   func resetChargingPlaceChecks() {
     chargingPlaceCache.removeAll()
+  }
+
+  func confirmedIdentifier(
+    park: ChargingPark, operatorName: String, relatedLocations: [ChargingLocationLookup],
+    resultGroup: AppleChargingPlaceResultGroup
+  ) -> String? {
+    guard let placeIDs, !Task.isCancelled else { return nil }
+    let lookups = lookupTargets(
+      for: park, operatorName: operatorName, relatedLocations: relatedLocations)
+    let key = chargingPlaceCacheKey(
+      park: park, resultGroup: resultGroup, operatorName: operatorName, lookups: lookups)
+    return placeIDs.value(for: key)
+  }
+
+  // An ID confirms search eligibility. Navigation still needs a current native place.
+  private func storedPlace(for key: String, accepts: (MKMapItem) -> Bool) async throws -> MKMapItem?
+  {
+    guard let placeIDs, let rawID = placeIDs.value(for: key) else { return nil }
+    guard let identifier = MKMapItem.Identifier(rawValue: rawID) else {
+      placeIDs.set(nil, for: key)
+      return nil
+    }
+    try Task.checkCancellation()
+    let item: MKMapItem?
+    do {
+      item = try await measurement.perform(.placeLookup) { try await lookupID(identifier) }
+    } catch {
+      try Task.checkCancellation()
+      let error = error as NSError
+      guard error.domain == MKErrorDomain, error.code == MKError.Code.placemarkNotFound.rawValue
+      else { throw error }
+      item = nil
+    }
+    try Task.checkCancellation()
+    guard let item, item.identifier?.rawValue == rawID, accepts(item) else {
+      if placeIDs.value(for: key) == rawID { placeIDs.set(nil, for: key) }
+      return nil
+    }
+    return item
   }
 
   func resolveChargingPlace(
@@ -583,6 +620,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
       return ownDistance < oppositeDistance
     }
     let cacheKey = chargingPlaceCacheKey(
+      park: park,
       resultGroup: resultGroup,
       operatorName: operatorName,
       lookups: lookups
@@ -592,6 +630,26 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
     }
 
     let resultGroupLookups = resultGroup.evidenceLocations.map(LookupTarget.init)
+    if let item = try await storedPlace(
+      for: cacheKey,
+      accepts: { item in
+        guard item.pointOfInterestCategory == .evCharger, isOnSelectedCarriageway(item) else {
+          return false
+        }
+        let matches = chargingMatches(
+          items: [item], operatorName: operatorName, lookups: lookups,
+          resultGroupLookups: resultGroupLookups, resultGroup: resultGroup)
+        return bestOperatorScopedMatch(in: matches) != nil
+      })
+    {
+      chargingPlaceCache[cacheKey] = item
+      return item
+    }
+    func remember(_ item: MKMapItem) -> MKMapItem {
+      chargingPlaceCache[cacheKey] = item
+      if let identifier = item.identifier?.rawValue { placeIDs?.set(identifier, for: cacheKey) }
+      return item
+    }
     let centers = chargingSearchCenters(
       around: park,
       lookups: lookups,
@@ -622,8 +680,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         resultGroup: resultGroup
       )
       if let operatorMatch = bestOperatorScopedMatch(in: matches) {
-        chargingPlaceCache[cacheKey] = operatorMatch.item
-        return operatorMatch.item
+        return remember(operatorMatch.item)
       }
       categoryResultGroupMatches.append(
         contentsOf: matches.filter(\.isResultGroupMatch)
@@ -640,8 +697,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         in: categoryResultGroupMatches
       )
     {
-      chargingPlaceCache[cacheKey] = resultGroupMatch.item
-      return resultGroupMatch.item
+      return remember(resultGroupMatch.item)
     }
 
     var naturalLanguageResultGroupMatches: [ChargingItemMatch] = []
@@ -676,8 +732,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
           resultGroup: resultGroup
         )
         if let operatorMatch = bestOperatorScopedMatch(in: matches) {
-          chargingPlaceCache[cacheKey] = operatorMatch.item
-          return operatorMatch.item
+          return remember(operatorMatch.item)
         }
         naturalLanguageResultGroupMatches.append(
           contentsOf: matches.filter(\.isResultGroupMatch)
@@ -701,8 +756,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         in: categoryResultGroupMatches + naturalLanguageResultGroupMatches
       )
     {
-      chargingPlaceCache[cacheKey] = resultGroupMatch.item
-      return resultGroupMatch.item
+      return remember(resultGroupMatch.item)
     }
 
     if
@@ -719,8 +773,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
         in: categoryKnownCatalogAliasMatches + naturalLanguageKnownCatalogAliasMatches
       )
     {
-      chargingPlaceCache[cacheKey] = knownCatalogAliasMatch.item
-      return knownCatalogAliasMatch.item
+      return remember(knownCatalogAliasMatch.item)
     }
     guard categoryPassComplete && naturalLanguagePassComplete else {
       throw ApplePlaceCheckError.unavailable
@@ -732,8 +785,7 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
       categoryPassComplete: categoryPassComplete, naturalLanguagePassComplete: naturalLanguagePassComplete
     ), let item = categoryItems.first(where: { $0.identifier?.rawValue == identifier })
     else { return nil }
-    chargingPlaceCache[cacheKey] = item
-    return item
+    return remember(item)
   }
 
   private func siteNavigationPlace(_ item: MKMapItem) -> AppleChargingSiteNavigationPolicy.Place {
@@ -816,44 +868,37 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
   }
 
   private func chargingPlaceCacheKey(
+    park: ChargingPark,
     resultGroup: AppleChargingPlaceResultGroup,
     operatorName: String,
     lookups: [LookupTarget]
   ) -> String {
-    let addressEvidenceSignatures = Set(
-      lookups.map {
-        AppleChargingPlaceLookupScope.addressEvidenceSignature($0.address)
-      })
-    let lookupLocationIDs = Set(
-      lookups.compactMap { $0.id?.uuidString.lowercased() }
-    )
-    let lookupCoordinateSignatures = Set(
-      lookups.map { coordinateSignature($0.coordinate) }
-    )
-    let evidenceLocations = Set(resultGroup.evidenceLocations.map { lookup in
-      [
-        lookup.id.uuidString, lookup.operatorName, coordinateSignature(lookup.coordinate),
-        AppleChargingPlaceLookupScope.addressEvidenceSignature(lookup.address),
-      ].joined(separator: ":")
-    })
-    let searchCoordinateSignatures = Set(
-      resultGroup.searchCoordinates.map(coordinateSignature)
-    )
-    let restaurantCoordinateSignature =
-      resultGroup.restaurantCoordinate
-      .map(coordinateSignature) ?? "none"
-    return [
-      "group:\(resultGroup.id)",
-      "kind:\(resultGroup.kind)",
-      "operator:\(operatorName)",
-      "lookup-ids:\(lookupLocationIDs.sorted().joined(separator: ";"))",
-      "lookup-coordinates:\(lookupCoordinateSignatures.sorted().joined(separator: ";"))",
-      "evidence:\(evidenceLocations.sorted().joined(separator: ";"))",
-      "multi-park-operator:\(resultGroup.operatorsInMultipleParks.contains(operatorName))",
-      "search-coordinates:\(searchCoordinateSignatures.sorted().joined(separator: ";"))",
-      "restaurant:\(restaurantCoordinateSignature)",
-      "addresses:\(addressEvidenceSignatures.sorted().joined(separator: ";"))",
-    ].joined(separator: "|")
+    // Length-prefix fields so names and partial addresses cannot shift boundaries.
+    // Keep each address paired with its own identifier and coordinates.
+    func fields(_ values: [String]) -> String {
+      values.map { "\($0.utf8.count):\($0)" }.joined()
+    }
+    func evidence(_ target: LookupTarget) -> String {
+      fields([
+        target.id?.uuidString ?? "", target.operatorName, coordinateSignature(target.coordinate),
+        AppleChargingPlaceLookupScope.addressEvidenceSignature(target.address),
+      ])
+    }
+    let operators = park.operatorChargingPoints.map {
+      fields([$0.name, String($0.chargingPointCount)])
+    }
+    return fields([
+      "charger-v1", park.id.uuidString, park.name,
+      coordinateSignature(park.coordinate), coordinateSignature(park.navigationCoordinate),
+      park.oppositeServiceAreaCoordinate.map(coordinateSignature) ?? "",
+      String(park.maximumPower.value), String(park.chargingPointCount), fields(operators.sorted()),
+      resultGroup.id, String(describing: resultGroup.kind), operatorName,
+      fields(lookups.map(evidence).sorted()),
+      fields(resultGroup.evidenceLocations.map { evidence(LookupTarget($0)) }.sorted()),
+      fields(resultGroup.operatorsInMultipleParks.sorted()),
+      fields(resultGroup.searchCoordinates.map(coordinateSignature).sorted()),
+      resultGroup.restaurantCoordinate.map(coordinateSignature) ?? "",
+    ])
   }
 
   private func coordinateSignature(_ coordinate: Coordinate) -> String {
@@ -1165,20 +1210,37 @@ final class MapKitApplePlaceResolver: ApplePlaceResolving, AppleChargingPlaceChe
 
 @MainActor
 private final class ApplePlaceSearchCancellation {
-  private let search: MKLocalSearch
-  private(set) var timedOut = false
+  private let cancel: @MainActor () -> Void
+  private var timedOut = false
 
-  init(search: MKLocalSearch) {
-    self.search = search
+  init(cancel: @escaping @MainActor () -> Void) {
+    self.cancel = cancel
   }
 
-  func cancel() {
-    search.cancel()
-  }
-
-  func timeOut() {
-    timedOut = true
-    search.cancel()
+  func perform<T>(_ action: @MainActor () async throws -> T) async throws -> T {
+    let timeout = Task { @MainActor in
+      do {
+        try await Task.sleep(for: .seconds(20))
+        timedOut = true
+        cancel()
+      } catch {}
+    }
+    defer { timeout.cancel() }
+    return try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      do {
+        let result = try await action()
+        try Task.checkCancellation()
+        guard !timedOut else { throw ApplePlaceCheckError.unavailable }
+        return result
+      } catch {
+        try Task.checkCancellation()
+        if timedOut { throw ApplePlaceCheckError.unavailable }
+        throw error
+      }
+    } onCancel: { [cancel] in
+      Task { @MainActor in cancel() }
+    }
   }
 }
 

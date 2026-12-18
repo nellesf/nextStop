@@ -54,7 +54,8 @@ struct RidePreparationView: View {
         gate: directionsRequestGate
       )
     )
-    let resolver = MapKitApplePlaceResolver(diagnostics: diagnostics)
+    let resolver = MapKitApplePlaceResolver(
+      diagnostics: diagnostics, placeIDs: LocalChargingPlaceIDs())
     let candidateSearcher = RideCandidateSearchCoordinator(
       pageSearcher: candidatePageSearcher,
       enricher: MapKitCandidateEnricher(distanceProvider: routePlanner),

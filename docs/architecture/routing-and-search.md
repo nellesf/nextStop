@@ -211,8 +211,10 @@ confirmed operators count toward the rechecked minimum EVSE count. A complete
 lookup with no unambiguous match removes the operator; service errors, throttling
 and incomplete required passes remain unresolved and produce a retryable search
 error. Cancellation propagates without publishing empty or partially filtered
-results. Only successful matches are reused within the current search/ride; there
-is no persistent cross-ride Apple catalog cache. Extra requests and complete
+results. Keep native items in memory for the current ride. Reuse confirmed
+charger Place IDs on device across launches when the original group and
+operator evidence still match [ADR 0010](../adr/0010-routing-and-distance.md).
+An invalid ID on handoff triggers a bounded rematch. Extra requests and complete
 food-group collection add latency, with no fixed SLA promised.
 
 Restaurant Apple-place resolution remains tap-only. Its OSM identity, not Apple
@@ -303,7 +305,7 @@ evidence and does not replace the authority-only 100 m predicate.
 ## Apple Maps handoff
 
 On iPhone and CarPlay, open a confirmed operator using the same bounded
-native-place matcher and successful search/ride-local cache, preserving the
+native-place matcher and confirmed charger IDs, preserving the
 original complete lookup scope. Resolve the restaurant only when its action is
 selected. Open either native Apple place by stable Place ID. In CarPlay,
 “Ladeanbieter wählen” first opens a list of the current result's exact-name operators and aggregated EVSE

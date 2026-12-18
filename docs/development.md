@@ -560,6 +560,10 @@ target, refresh signing assets, and run one integrated acceptance pass:
    and disconnect/reconnect CarPlay. Each abandoned lookup must be cancelled or
    invalidated; a late result must neither open Maps nor show an error over the
    current screen. Repeat one successful target to verify ride-local cache reuse.
+   Relaunch and repeat with identical park evidence. Confirm zero charger
+   searches for stored IDs, current driving distances and a fresh availability
+   decision. Open a charger to verify native ID resolution. Change a site or
+   carriageway to confirm a new bounded match. Keep restaurant lookup tap-only.
 7. Test a Swiss route with `ich-tanke-strom` and a German route with an exact EVSE
    match. The A9 towards Rostock also exercises complete EWE Go/EnBW inventories
    in Reichertshofen and IONITY at Köschinger Forst. Check that points reported free and unknown points are

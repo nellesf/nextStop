@@ -296,6 +296,24 @@ image, release and test window. Run the other release checks, including a filter
 backup restore in isolated Staging resources when the restore scope changes.
 The standard CI and production release gates continue to apply to their releases.
 
+For the manual Staging test phase the owner also approved the bounded
+[ADR 0020 exception](../../docs/adr/0020-cloud-run-cloud-sql-staging.md)
+on 2026-12-18. Verify the unchanged schema and backup procedure against the
+serving revision and check a completed filtered backup receipt before applying
+it. Report the isolated restore and idle observation as skipped. Keep manual
+receipts separate from the automated promotion path.
+
+On 2026-12-18 Staging release `0258f9cf375f` deployed `4ef6b4451eda`.
+The private sites service processed JET while chargecloud imported 26,361
+observations. The database timestamps confirmed overlap. The queue sampler
+missed it. The JET response carried an older source timestamp. The separate
+Eco-Movement import entered normal retry. Authentication and the public test
+search passed. The previous schedules stayed paused. The filtered backup
+receipt passed, restore, idle and forwarded-prefix tests were skipped and
+client isolation was carried by verified equivalence. The Swiss publication
+test failed after retirement of the OICP feed. The owner explicitly allowed
+this failure for this German test release alone.
+
 On 2026-12-09 Staging candidate `1975b9690930` tested the Eco-Movement delta lookup from `cd6794a0c361`. The isolated writer published all 1,000 public sample records correctly. Three attempts on the candidate received HTTP 503. A source probe returned HTTP 429. The candidate stayed at zero traffic and `a15db60d8bba` continued serving the iPhone app. The release-specific controller `8a40f0ee3936` has been retired.
 
 On 2026-12-09 Staging candidate `a40471fd457c` was held during release validation. All five services continued to serve `a15db60d8bba` at the traffic check. The temporary controller `81d622314945` was retired.

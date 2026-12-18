@@ -180,6 +180,17 @@ class ReleaseTests(unittest.TestCase):
             queues[1]["rateLimits"]["maxBurstSize"] = 1
             release.preflight(config, True, site_queue_exists=True)
 
+    def test_server_default_doublings_are_equivalent_only_for_a_fixed_interval(self):
+        config = configuration()
+        data = metadata(config, applied=True)
+        retry = data["queues"][1]["retryConfig"]
+        retry["maxDoublings"] = 16
+        with patch.object(release, "json_command", side_effect=respond(data)):
+            release.preflight(config, True, candidates_applied=True)
+            retry["minBackoff"] = "60s"
+            with self.assertRaisesRegex(release.ReleaseError, "sites queue"):
+                release.preflight(config, True, candidates_applied=True)
+
     def test_sites_iam_logging_limits_and_target_drift_block_promotion(self):
         config = configuration()
         for fault in ("old-exclusion", "missing-queue", "wrong-queue", "concurrency", "rate", "paused",
