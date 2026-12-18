@@ -106,6 +106,27 @@ Search checks that evidence locally, using the existing signed availability
 context. Swiss per-EVSE matching and the park-wide minimum retain their existing
 semantics.
 
+### Individual motorway service areas in Germany
+
+On 2026-12-18 the owner approved checking the direction of travel for each
+motorway rest area even if no corresponding site exists. The prior 200 m
+pairing and clustering limits stay unchanged. Occupancy and operator identity
+are independent of this routing decision.
+
+At import, retain evidence on the register location when its site designation,
+address supplement and street identify a motorway rest area or a directed
+motorway stop. Exclude ordinary exits and locations explicitly open from both
+directions. A station number after the direction is allowed. Do not infer this
+from an operator or a display name. No opposite record is required.
+
+For an unpaired candidate, the API sets `isMotorwayServiceArea` only if all
+power-qualified lookup locations are marked. The app evaluates the individual
+navigation coordinate on the directed MapKit route before confirming operators
+or requesting occupancy. See [ADR 0010](0010-routing-and-distance.md).
+Existing verified pairs keep the PostGIS direction check and opposite pin for
+Apple place matching. Ordinary locations remain subject to the normal corridor,
+distance and eligibility rules.
+
 ### Opposite motorway service areas in Germany
 
 The owner approved independent availability counts and travel-direction filtering for

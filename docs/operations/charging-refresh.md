@@ -260,6 +260,16 @@ the next successful static build. A rollout that needs the new count immediately
 must run that build after the operator catalogue is available. The separate
 demand-driven status lookup continues to supply occupancy between builds.
 
+The v4 motorway policy needs a new static projection even with unchanged
+register files. The importer adds `motorwayServiceArea` to the source reference
+of individual qualifying locations. A change of app or API alone cannot add
+the evidence to an older projection. To verify a rollout, check the signed
+response for both A8 Streitheimer Forst sites at 300 kW. Each should have
+six points and `isMotorwayServiceArea: true`, with no opposite pin. Then use
+the iPhone simulator to verify that the westbound search retains only Nord
+and the eastbound search only Süd. For the existing A96 Lechwiesen pair,
+verify the server already selects the matching side with its opposite pin.
+
 The static worker stages the pinned catalogue and its eligible sites in
 transaction-local tables and collects planner statistics before matching them
 against the new register projection. For a build that has written the register

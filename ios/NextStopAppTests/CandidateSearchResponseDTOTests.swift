@@ -40,6 +40,21 @@ final class CandidateSearchResponseDTOTests: XCTestCase {
     XCTAssertThrowsError(try decodePage(candidates: [invalid]))
   }
 
+  func testMotorwayServiceAreaIsAnExplicitOptionalFlag() throws {
+    let ordinary = candidateJSON(lowerBound: 12_000)
+    let marker = #""distanceFromRouteMeters": 321"#
+    func flagged(_ value: String) throws -> Bool {
+      let payload = ordinary.replacingOccurrences(
+        of: marker, with: "\"isMotorwayServiceArea\": \(value), \(marker)")
+      let page = try decodePage(candidates: [payload])
+      return try XCTUnwrap(page.candidates.first).isMotorwayServiceArea
+    }
+    XCTAssertFalse(try XCTUnwrap(decodePage(candidates: [ordinary]).candidates.first).isMotorwayServiceArea)
+    XCTAssertTrue(try flagged("true"))
+    XCTAssertFalse(try flagged("false"))
+    XCTAssertThrowsError(try flagged(#""true""#))
+  }
+
   func testInlineReportedStatusUsesItsPinnedDeadline() throws {
     let inline = candidateJSON(lowerBound: 12_000)
       .replacingOccurrences(of: #""knownAvailable": 0"#, with: #""knownAvailable": 1"#)

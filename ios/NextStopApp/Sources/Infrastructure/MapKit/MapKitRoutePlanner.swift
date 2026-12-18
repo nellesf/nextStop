@@ -42,6 +42,14 @@ final class MapKitRoutePlanner: RoutePlanning, DrivingDistanceProviding {
       throw RoutePlanningError.invalidTravelTime
     }
 
+    return PlannedRoute(
+      polyline: try polyline(of: route),
+      actualDrivingDistance: actualDrivingDistance,
+      expectedTravelTimeSeconds: max(0, Int(route.expectedTravelTime.rounded()))
+    )
+  }
+
+  private func polyline(of route: MKRoute) throws -> RoutePolyline {
     let coordinates: [Coordinate]
     do {
       coordinates = try route.polyline.nextStopCoordinates.map { mapCoordinate in
@@ -57,21 +65,20 @@ final class MapKitRoutePlanner: RoutePlanning, DrivingDistanceProviding {
       throw RoutePlanningError.invalidPolyline
     }
 
-    return PlannedRoute(
-      polyline: polyline,
-      actualDrivingDistance: actualDrivingDistance,
-      expectedTravelTimeSeconds: max(0, Int(route.expectedTravelTime.rounded()))
-    )
+    return polyline
   }
 
-  func automobileDrivingDistance(from origin: Coordinate, to destination: Coordinate) async throws
-    -> Meters
+  func automobileCandidateRoute(from origin: Coordinate, to destination: Coordinate, includeApproach: Bool)
+    async throws -> CandidateDrivingRoute
   {
     try await measurement.perform(.candidateDistance) {
       let route = try await route(from: origin, to: destination)
-      // A valid zero-distance response can contain only one distinct route point.
-      // Candidate filtering needs Apple's distance, not a corridor polyline.
-      return try drivingDistance(of: route)
+      // Distance remains valid even for a one-point route. Missing geometry
+      // cannot confirm an uncertain approach and never triggers a second request.
+      return CandidateDrivingRoute(
+        distance: try drivingDistance(of: route),
+        approach: includeApproach ? try? polyline(of: route) : nil
+      )
     }
   }
 

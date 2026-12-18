@@ -225,6 +225,131 @@ final class MapKitDrivingDistanceTests: XCTestCase {
       recovered.results.map(\.candidate.actualDrivingDistance.value), Array(110_000...110_004))
   }
 
+  func testSingleServiceAreaDirectionPrecedesRoutingPlacesLiveChecksAndFiveResultLimit() async throws {
+    let ride = try northboundRide(minimum: .one)
+    let left = try Coordinate(latitude: 49, longitude: 10.999)
+    let right = try Coordinate(latitude: 49, longitude: 11.001)
+    let opposite = try candidate(index: 1, coordinate: left, lowerBound: 100_000, motorway: true)
+    let eligible = try candidate(index: 2, coordinate: right, lowerBound: 100_000, motorway: true)
+    let ordinary = try (3...6).map { try candidate(index: $0, coordinate: left, lowerBound: 100_000) }
+    let checker = ChargingResultCheckerStub()
+    let live = FilterAvailabilityStub(now: Date()) { _, selection in (selection.expectedChargingPoints, 0) }
+    var requests = 0
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: DistanceRegressionPageSearcher(
+        candidates: [opposite, eligible] + ordinary, context: "motorway"),
+      enricher: MapKitCandidateEnricher(distanceProvider: MapKitRoutePlanner { _ in
+        requests += 1
+        // A clear direction and ordinary parks only need Apple's distance.
+        return MapKitRouteFixture(distance: 116_000 + Double(requests), coordinates: [ride.origin])
+      }),
+      resultChecker: checker, enrichmentBatchSize: 1,
+      availabilityFetcher: live, now: { live.now }
+    )
+    let outcome = try await coordinator.search(preparedRide: ride)
+    let expected = ([eligible] + ordinary).map(\.id)
+    XCTAssertEqual(outcome.results.map(\.id), expected)
+    XCTAssertEqual(checker.checkedResults.map(\.id), expected)
+    XCTAssertEqual(live.requests.flatMap { $0.map(\.id) }, expected)
+    XCTAssertEqual(requests, 5)
+  }
+
+  func testUncertainServiceAreaUsesOneCandidateRequestAndRejectsTurnbackOrMissingGeometry() async throws {
+    let ride = try northboundRide()
+    let target = try Coordinate(latitude: 49, longitude: 11.00005)
+    let park = try candidate(index: 1, coordinate: target, lowerBound: 100_000, motorway: true)
+    let forward = [ride.origin, try Coordinate(latitude: 48.99, longitude: 11),
+      try Coordinate(latitude: 48.999, longitude: 11), target]
+    let turnback = [ride.origin, try Coordinate(latitude: 49.02, longitude: 11),
+      try Coordinate(latitude: 49.001, longitude: 11), target]
+    for (coordinates, accepted) in [(forward, true), (turnback, false), ([target], false)] {
+      var requests = 0
+      let checker = ChargingResultCheckerStub()
+      let planner = RetryingRoutePlanner(base: RateLimitedRoutePlanner(
+        base: MapKitRoutePlanner { _ in
+          requests += 1
+          return MapKitRouteFixture(distance: 117_842, coordinates: coordinates)
+        }, gate: DirectionsRequestGate()), retryDelay: .zero)
+      let coordinator = RideCandidateSearchCoordinator(
+        pageSearcher: DistanceRegressionPageSearcher(candidates: [park]),
+        enricher: MapKitCandidateEnricher(distanceProvider: planner), resultChecker: checker)
+      let outcome = try await coordinator.search(preparedRide: ride)
+      XCTAssertEqual(outcome.results.map(\.id), accepted ? [park.id] : [])
+      XCTAssertEqual(outcome.results.first?.candidate.actualDrivingDistance, accepted ? Meters(117_842) : nil)
+      XCTAssertEqual(checker.checkedResults.count, accepted ? 1 : 0)
+      XCTAssertEqual(requests, 1)
+    }
+  }
+
+  func testUncertainServiceAreaStillPropagatesRoutingFailureAndThrottling() async throws {
+    let ride = try northboundRide()
+    let park = try candidate(
+      index: 1, coordinate: Coordinate(latitude: 49, longitude: 11.00005),
+      lowerBound: 100_000, motorway: true)
+    for throttled in [false, true] {
+      var requests = 0
+      var date = Date(timeIntervalSince1970: 0)
+      let planner = RetryingRoutePlanner(base: RateLimitedRoutePlanner(
+        base: MapKitRoutePlanner { _ in
+          requests += 1
+          if throttled { throw MKError(.loadingThrottled) }
+          return nil
+        }, gate: DirectionsRequestGate(now: { date }, sleep: { date.addTimeInterval($0) })),
+        retryDelay: .zero)
+      let coordinator = RideCandidateSearchCoordinator(
+        pageSearcher: DistanceRegressionPageSearcher(candidates: [park]),
+        enricher: MapKitCandidateEnricher(distanceProvider: planner), resultChecker: ChargingResultCheckerStub())
+      do {
+        _ = try await coordinator.search(preparedRide: ride)
+        XCTFail("An unavailable route cannot prove that the target is on the other side")
+      } catch let error as RideCandidateSearchError {
+        XCTAssertEqual(error, .drivingDistancesUnavailable)
+      }
+      XCTAssertEqual(requests, 2)
+    }
+  }
+
+  func testRestaurantAcrossMotorwayCannotQualifyTheServiceArea() async throws {
+    let ride = try northboundRide(food: .mcdonalds)
+    let right = try Coordinate(latitude: 49, longitude: 11.001)
+    let left = try Coordinate(latitude: 49, longitude: 10.999)
+    let parks = try [left, right].enumerated().map { index, coordinate in
+      let food = try FoodPOI(
+        id: "food-\(index)", chain: .mcdonalds, name: "McDonald's", coordinate: coordinate,
+        distanceFromPark: Meters(145), openingStatus: .unknown)
+      return try candidate(index: index, coordinate: right, lowerBound: 100_000, motorway: true, food: [food])
+    }
+    var requests = 0
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: DistanceRegressionPageSearcher(candidates: parks),
+      enricher: MapKitCandidateEnricher(distanceProvider: MapKitRoutePlanner { _ in
+        requests += 1
+        return MapKitRouteFixture(distance: 118_000, coordinates: [ride.origin, right])
+      }),
+      resultChecker: ChargingResultCheckerStub())
+    let outcome = try await coordinator.search(preparedRide: ride)
+    XCTAssertEqual(outcome.results.map(\.id), [parks[1].id])
+    XCTAssertEqual(outcome.results.first?.matchingFoodPOI?.id, "food-1")
+    XCTAssertEqual(requests, 1)
+  }
+
+  private func northboundRide(minimum: MinimumAvailableChargingPointsOption? = nil, food: FoodChain? = nil)
+    throws -> PreparedRideSearch
+  {
+    let origin = try Coordinate(latitude: 48, longitude: 11)
+    let line = try RoutePolyline(coordinates: [
+      origin, Coordinate(latitude: 48.99, longitude: 11),
+      Coordinate(latitude: 49.01, longitude: 11), Coordinate(latitude: 49.4, longitude: 11),
+    ])
+    let criteria = RideCriteria(
+      distanceRange: .kilometers100To150, minimumChargingPoints: .eight,
+      minimumAvailableChargingPoints: minimum, minimumPower: .twoHundred, foodChain: food)
+    return PreparedRideSearch(
+      origin: origin,
+      route: PlannedRoute(polyline: line, actualDrivingDistance: Meters(167_000), expectedTravelTimeSeconds: 6_000),
+      request: RouteSearchRequest(requestID: UUID(), route: line, criteria: criteria))
+  }
+
   func testSuccessfulProbeFollowedByANewThrottleInTheSameSearchDoesNotOpenAnotherRetry()
     async throws
   {
@@ -355,7 +480,9 @@ final class MapKitDrivingDistanceTests: XCTestCase {
     return (ride, candidates)
   }
 
-  private func candidate(index: Int, coordinate: Coordinate, lowerBound: Int) throws
+  private func candidate(
+    index: Int, coordinate: Coordinate, lowerBound: Int, motorway: Bool = false, food: [FoodPOI] = []
+  ) throws
     -> BackendCandidate
   {
     let source = try DataSourceReference(
@@ -383,7 +510,7 @@ final class MapKitDrivingDistanceTests: XCTestCase {
       ),
       distanceFromRoute: Meters(0),
       straightLineLowerBound: Meters(lowerBound),
-      foodPOIs: []
+      foodPOIs: food, isMotorwayServiceArea: motorway
     )
   }
 }
@@ -409,9 +536,11 @@ private final class MapKitRouteFixture: MKRoute {
 @MainActor
 private final class DistanceRegressionPageSearcher: CandidatePageSearching {
   private let candidates: [BackendCandidate]
+  private let context: String?
 
-  init(candidates: [BackendCandidate]) {
+  init(candidates: [BackendCandidate], context: String? = nil) {
     self.candidates = candidates
+    self.context = context
   }
 
   func search(request: RouteSearchRequest) async throws -> CandidateSearchPage {
@@ -424,7 +553,8 @@ private final class DistanceRegressionPageSearcher: CandidatePageSearching {
         activeSourceIDs: ["regression-fixture"],
         unavailableSourceIDs: [],
         projectionUpdatedAt: Date(timeIntervalSince1970: 0)
-      )
+      ),
+      availabilityContext: context
     )
   }
 }

@@ -36,6 +36,8 @@ export interface ConfirmedOperatorInventory {
 }
 
 export interface SourceReference {
+  /** Authority evidence for an individual German motorway rest area, independent of any opposite site. */
+  readonly motorwayServiceArea?: true;
   /** Local negative lookup against a complete public OCPI identity directory. */
   readonly lookupFailure?: "unmapped" | "not_found";
   readonly eroundMeteredPair?: ERoundMeteredPair;

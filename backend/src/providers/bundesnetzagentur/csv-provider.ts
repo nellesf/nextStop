@@ -27,6 +27,7 @@ import {
 } from "./csv-record.js";
 import { bundesnetzagenturDescriptor } from "./descriptor.js";
 import { PlenitudeRegisterClaims } from "./plenitude-cables.js";
+import { isMotorwayServiceArea } from "./motorway-service-area.js";
 
 const headerMarker = Buffer.from("Ladeeinrichtungs-ID;", "utf8");
 const windows1252StreetHeader = Buffer.from(";Straße;", "latin1");
@@ -168,6 +169,7 @@ function mapRecord(
   }
 
   const motorwayAnchor = registerMotorwayAnchor(record.Standortbezeichnung,record.Adresszusatz);
+  const individualArea = isMotorwayServiceArea(record.Standortbezeichnung, record.Adresszusatz, record.Straße);
   const location: NormalizedChargingLocation = {
     ...(motorwayAnchor && { motorwayAnchor }),
     id: stableId("charging-location", [bundesnetzagenturDescriptor.id, sourceRecordId]),
@@ -184,7 +186,7 @@ function mapRecord(
     address: compactAddress(record),
     chargingPoints,
     active,
-    sourceReference,
+    sourceReference: individualArea ? { ...sourceReference, motorwayServiceArea: true } : sourceReference,
   };
 
   return {

@@ -96,17 +96,20 @@ struct BackendCandidate: Identifiable, Hashable, Sendable {
   let distanceFromRoute: Meters
   let straightLineLowerBound: Meters
   let foodPOIs: [FoodPOI]
+  let isMotorwayServiceArea: Bool
 
   init(
     park: ChargingPark,
     distanceFromRoute: Meters,
     straightLineLowerBound: Meters,
-    foodPOIs: [FoodPOI] = []
+    foodPOIs: [FoodPOI] = [],
+    isMotorwayServiceArea: Bool = false
   ) {
     self.park = park
     self.distanceFromRoute = distanceFromRoute
     self.straightLineLowerBound = straightLineLowerBound
     self.foodPOIs = foodPOIs
+    self.isMotorwayServiceArea = isMotorwayServiceArea
   }
 }
 
@@ -551,6 +554,7 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let coordinate: CoordinateDTO
     let navigationCoordinate: CoordinateDTO
     let oppositeServiceAreaCoordinate: CoordinateDTO?
+    let isMotorwayServiceArea: Bool?
     let distanceFromRouteMeters: Int
     let straightLineLowerBoundMeters: Int
     let chargingPoints: Int
@@ -673,7 +677,8 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
         park: park,
         distanceFromRoute: Meters(distanceFromRouteMeters),
         straightLineLowerBound: Meters(straightLineLowerBoundMeters),
-        foodPOIs: foodPOIs
+        foodPOIs: foodPOIs,
+        isMotorwayServiceArea: isMotorwayServiceArea ?? false
       )
     }
   }

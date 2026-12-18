@@ -63,6 +63,17 @@ on-device using those exact distances. ADR 0006 defines the candidate identity
 before filtering and pagination: a `ChargingCampus` when `foodChain` is null and a
 complete-link `ChargingPark` when it is non-null.
 
+On 2026-12-18 the owner approved a direction check for individual German
+motorway rest areas on both iPhone and CarPlay. See [ADR 0022](0022-german-live-and-park-availability.md)
+for the register evidence. When the API marks an individual rest area, evaluate
+the side of its navigation coordinate relative to the local direction of the
+destination route. For right-hand traffic an unambiguous left-side result is
+ineligible. When the side is uncertain, check the approach using the same
+MapKit automobile directions used for its driving distance. An unconfirmed
+approach cannot qualify the park. A direction exclusion is an ordinary filter
+result. Continue evaluating subsequent candidates before the five-result cap.
+Neither the side nor an approach decision is reusable on a different route.
+
 The primary CarPlay POI action opens a native operator list. Each exact operator
 name appears once with its aggregated qualifying EVSE count for the selected
 restaurant group or no-food campus. Selecting an operator uses the same bounded

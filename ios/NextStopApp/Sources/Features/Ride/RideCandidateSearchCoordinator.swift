@@ -47,17 +47,11 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
   }
 }
 
-enum CandidateEnrichmentError: Error, Equatable {
-  case drivingRouteUnavailable
-}
-
 @MainActor
 protocol CandidateEnriching: AnyObject, Sendable {
-  func enrich(
-    candidate: BackendCandidate,
-    origin: Coordinate,
-    criteria: RideCriteria
-  ) async throws -> EnrichedChargingParkCandidate
+  func drivingRoute(
+    for candidate: BackendCandidate, from origin: Coordinate, includeApproach: Bool
+  ) async throws -> CandidateDrivingRoute
 }
 
 @MainActor
@@ -202,7 +196,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
         let outcome = try await enrichBatch(
           batch,
           origin: preparedRide.origin,
-          criteria: request.criteria
+          request: request
         )
         enrichedCandidates.append(contentsOf: outcome.candidates)
         routingFailureLowerBounds.append(contentsOf: outcome.routingFailureLowerBounds)
@@ -497,7 +491,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
   private func enrichBatch(
     _ candidates: [BackendCandidate],
     origin: Coordinate,
-    criteria: RideCriteria
+    request: RouteSearchRequest
   ) async throws -> EnrichmentBatchOutcome {
     precondition(candidates.count <= 4)
     switch candidates.count {
@@ -505,24 +499,24 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       return EnrichmentBatchOutcome(candidates: [], routingFailureLowerBounds: [])
     case 1:
       return makeBatchOutcome([
-        try await enrichOne(candidates[0], origin: origin, criteria: criteria)
+        try await enrichOne(candidates[0], origin: origin, request: request)
       ])
     case 2:
-      async let first = enrichOne(candidates[0], origin: origin, criteria: criteria)
-      async let second = enrichOne(candidates[1], origin: origin, criteria: criteria)
+      async let first = enrichOne(candidates[0], origin: origin, request: request)
+      async let second = enrichOne(candidates[1], origin: origin, request: request)
       let outcomes = try await (first, second)
       return makeBatchOutcome([outcomes.0, outcomes.1])
     case 3:
-      async let first = enrichOne(candidates[0], origin: origin, criteria: criteria)
-      async let second = enrichOne(candidates[1], origin: origin, criteria: criteria)
-      async let third = enrichOne(candidates[2], origin: origin, criteria: criteria)
+      async let first = enrichOne(candidates[0], origin: origin, request: request)
+      async let second = enrichOne(candidates[1], origin: origin, request: request)
+      async let third = enrichOne(candidates[2], origin: origin, request: request)
       let outcomes = try await (first, second, third)
       return makeBatchOutcome([outcomes.0, outcomes.1, outcomes.2])
     case 4:
-      async let first = enrichOne(candidates[0], origin: origin, criteria: criteria)
-      async let second = enrichOne(candidates[1], origin: origin, criteria: criteria)
-      async let third = enrichOne(candidates[2], origin: origin, criteria: criteria)
-      async let fourth = enrichOne(candidates[3], origin: origin, criteria: criteria)
+      async let first = enrichOne(candidates[0], origin: origin, request: request)
+      async let second = enrichOne(candidates[1], origin: origin, request: request)
+      async let third = enrichOne(candidates[2], origin: origin, request: request)
+      async let fourth = enrichOne(candidates[3], origin: origin, request: request)
       let outcomes = try await (first, second, third, fourth)
       return makeBatchOutcome([outcomes.0, outcomes.1, outcomes.2, outcomes.3])
     default:
@@ -533,20 +527,41 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
   private func enrichOne(
     _ candidate: BackendCandidate,
     origin: Coordinate,
-    criteria: RideCriteria
+    request: RouteSearchRequest
   ) async throws -> EnrichmentOutcome {
+    try Task.checkCancellation()
+    let target = candidate.park.navigationCoordinate
+    var food = request.criteria.foodChain == nil ? [] : candidate.foodPOIs
+    var needsApproach = false
+    // Paired service areas already have a direction and restaurant check on the server.
+    if candidate.isMotorwayServiceArea, candidate.park.oppositeServiceAreaCoordinate == nil {
+      switch MotorwayAccess.decision(for: target, along: request.route) {
+      case .opposite: return .excluded
+      case .uncertain: needsApproach = true
+      case .eligible: break
+      }
+      if request.criteria.foodChain != nil {
+        food.removeAll { MotorwayAccess.decision(for: $0.coordinate, along: request.route) == .opposite }
+        guard !food.isEmpty else { return .excluded }
+      }
+    }
     do {
-      return .candidate(
-        try await enricher.enrich(
-          candidate: candidate,
-          origin: origin,
-          criteria: criteria
-        )
-      )
+      let drivingRoute = try await enricher.drivingRoute(
+        for: candidate, from: origin, includeApproach: needsApproach)
+      try Task.checkCancellation()
+      if needsApproach {
+        guard let access = drivingRoute.approach,
+          MotorwayAccess.confirmsApproach(to: target, along: request.route, via: access)
+        else { return .excluded }
+      }
+      return .candidate(EnrichedChargingParkCandidate(
+        park: candidate.park,
+        distanceFromRoute: candidate.distanceFromRoute,
+        actualDrivingDistance: drivingRoute.distance,
+        foodPOIs: food
+      ))
     } catch is DirectionsThrottled {
       throw RideCandidateSearchError.drivingDistancesUnavailable
-    } catch CandidateEnrichmentError.drivingRouteUnavailable {
-      return .routingFailure(candidate.straightLineLowerBound)
     } catch is CancellationError {
       throw CancellationError()
     } catch {
@@ -561,6 +576,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     var routingFailureLowerBounds: [Meters] = []
     for outcome in outcomes {
       switch outcome {
+      case .excluded: continue
       case .candidate(let candidate):
         candidates.append(candidate)
       case .routingFailure(let lowerBound):
@@ -575,6 +591,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
 }
 
 private enum EnrichmentOutcome: Sendable {
+  case excluded
   case candidate(EnrichedChargingParkCandidate)
   case routingFailure(Meters)
 }

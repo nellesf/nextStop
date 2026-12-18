@@ -96,46 +96,27 @@ final class AppleChargingResultChecker: ChargingResultChecking {
 @MainActor
 final class MapKitCandidateEnricher: CandidateEnriching {
   private let distanceProvider: any DrivingDistanceProviding
-  private var cache: [CacheKey: Meters] = [:]
+  private var cache: [CacheKey: CandidateDrivingRoute] = [:]
 
   init(distanceProvider: any DrivingDistanceProviding) {
     self.distanceProvider = distanceProvider
   }
 
-  func enrich(
-    candidate: BackendCandidate,
-    origin: Coordinate,
-    criteria: RideCriteria
-  ) async throws -> EnrichedChargingParkCandidate {
+  func drivingRoute(
+    for candidate: BackendCandidate, from origin: Coordinate, includeApproach: Bool
+  ) async throws -> CandidateDrivingRoute {
     let cacheKey = CacheKey(
       candidateID: candidate.id,
       origin: origin,
       navigationCoordinate: candidate.park.navigationCoordinate
     )
-    let actualDrivingDistance: Meters
-    if let cached = cache[cacheKey] {
-      actualDrivingDistance = cached
-    } else {
-      do {
-        actualDrivingDistance = try await distanceProvider.automobileDrivingDistance(
-          from: origin,
-          to: candidate.park.navigationCoordinate
-        )
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch let error as DirectionsThrottled {
-        throw error
-      } catch {
-        throw CandidateEnrichmentError.drivingRouteUnavailable
-      }
-      cache[cacheKey] = actualDrivingDistance
+    if let cached = cache[cacheKey], !includeApproach || cached.approach != nil {
+      return cached
     }
-    return EnrichedChargingParkCandidate(
-      park: candidate.park,
-      distanceFromRoute: candidate.distanceFromRoute,
-      actualDrivingDistance: actualDrivingDistance,
-      foodPOIs: criteria.foodChain == nil ? [] : candidate.foodPOIs
-    )
+    let route = try await distanceProvider.automobileCandidateRoute(
+      from: origin, to: candidate.park.navigationCoordinate, includeApproach: includeApproach)
+    cache[cacheKey] = route
+    return route
   }
 
   private struct CacheKey: Hashable {

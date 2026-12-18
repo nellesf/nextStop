@@ -1672,30 +1672,19 @@ private final class CandidateEnricherStub: CandidateEnriching {
     self.failedIDs = failedIDs
   }
 
-  func enrich(
-    candidate: BackendCandidate,
-    origin: Coordinate,
-    criteria: RideCriteria
-  ) async throws -> EnrichedChargingParkCandidate {
-    _ = origin
+  func drivingRoute(
+    for candidate: BackendCandidate, from origin: Coordinate, includeApproach: Bool
+  ) async throws -> CandidateDrivingRoute {
     requestedIDs.append(candidate.id)
-    if failedIDs.contains(candidate.id) {
-      throw CandidateEnrichmentError.drivingRouteUnavailable
+    guard !failedIDs.contains(candidate.id), let distance = distances[candidate.id] else {
+      throw RoutePlanningError.noRoute
     }
-    guard let distance = distances[candidate.id] else {
-      throw CandidateEnrichmentError.drivingRouteUnavailable
-    }
-    return EnrichedChargingParkCandidate(
-      park: candidate.park,
-      distanceFromRoute: candidate.distanceFromRoute,
-      actualDrivingDistance: distance,
-      foodPOIs: criteria.foodChain == nil ? [] : candidate.foodPOIs
-    )
+    return CandidateDrivingRoute(distance: distance, approach: nil)
   }
 }
 
 @MainActor
-private final class FilterAvailabilityStub: ChargingAvailabilityFetching {
+final class FilterAvailabilityStub: ChargingAvailabilityFetching {
   var now: Date
   var configureResponse: (Int, inout ChargingAvailabilityBatch) throws -> Void = { _, _ in }
   var requestDuration: TimeInterval = 0

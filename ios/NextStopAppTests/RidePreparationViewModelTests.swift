@@ -1243,10 +1243,12 @@ private final class RoutePlannerStub: RoutePlanning, DrivingDistanceProviding {
     return try result.get()
   }
 
-  func automobileDrivingDistance(from origin: Coordinate, to destination: Coordinate) async throws
-    -> Meters
+  func automobileCandidateRoute(from origin: Coordinate, to destination: Coordinate, includeApproach: Bool)
+    async throws -> CandidateDrivingRoute
   {
-    try await automobileRoute(from: origin, to: destination).actualDrivingDistance
+    let route = try await automobileRoute(from: origin, to: destination)
+    return CandidateDrivingRoute(
+      distance: route.actualDrivingDistance, approach: includeApproach ? route.polyline : nil)
   }
 }
 
@@ -1286,10 +1288,12 @@ private final class SequencedRoutePlannerStub: RoutePlanning, DrivingDistancePro
     return try responses.removeFirst().get()
   }
 
-  func automobileDrivingDistance(from origin: Coordinate, to destination: Coordinate) async throws
-    -> Meters
+  func automobileCandidateRoute(from origin: Coordinate, to destination: Coordinate, includeApproach: Bool)
+    async throws -> CandidateDrivingRoute
   {
-    try await automobileRoute(from: origin, to: destination).actualDrivingDistance
+    let route = try await automobileRoute(from: origin, to: destination)
+    return CandidateDrivingRoute(
+      distance: route.actualDrivingDistance, approach: includeApproach ? route.polyline : nil)
   }
 }
 

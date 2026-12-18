@@ -904,6 +904,13 @@ components:
         oppositeServiceAreaCoordinate:
           description: The opposite motorway service area, when both carriageways are individually verified. Used to exclude Apple Maps places across the carriageway.
           allOf: [{ $ref: '#/components/schemas/Coordinate' }]
+        isMotorwayServiceArea:
+          type: boolean
+          enum: [true]
+          description: >
+            Indicates an individual German motorway rest area requiring a travel-direction
+            check on the device. All power-qualified locations carry authority evidence.
+            Omitted for ordinary candidates and for pairs already checked on the server.
         distanceFromRouteMeters:
           type: integer
           minimum: 0

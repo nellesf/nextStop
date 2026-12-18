@@ -184,6 +184,7 @@ export async function verifyMotorwayServiceAreas(pool: Pool): Promise<void> {
             name === "Lechwiesen Nord" ? "osm:node:42" : "osm:node:43",
           );
         assert.ok(response.candidates[0]!.oppositeServiceAreaCoordinate);
+        assert.equal("isMotorwayServiceArea" in response.candidates[0]!, false);
         const mixed = await search.search({
           requestId: randomUUID(),
           route: { type: "LineString", coordinates: route },
@@ -207,6 +208,7 @@ export async function verifyMotorwayServiceAreas(pool: Pool): Promise<void> {
             ],
           ],
         );
+        assert.equal("isMotorwayServiceArea" in mixed.candidates[0]!, false);
         const read = await availability.read(
           {
             projectionId: projection,

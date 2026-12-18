@@ -255,6 +255,7 @@ const candidateSchema = {
     coordinate: coordinateSchema,
     navigationCoordinate: coordinateSchema,
     oppositeServiceAreaCoordinate: coordinateSchema,
+    isMotorwayServiceArea: { type: "boolean", const: true },
     distanceFromRouteMeters: { type: "integer", minimum: 0, maximum: 5_000 },
     preliminaryRouteProgressMeters: { type: "integer", minimum: 0 },
     straightLineLowerBoundMeters: { type: "integer", minimum: 0 },

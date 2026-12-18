@@ -10,6 +10,7 @@ import type {
   QuarantinedProviderRecord,
 } from "../../src/domain/normalized-charging.js";
 import { readBundesnetzagenturCSV } from "../../src/providers/bundesnetzagentur/csv-provider.js";
+import { isMotorwayServiceArea } from "../../src/providers/bundesnetzagentur/motorway-service-area.js";
 
 const fixturePath = fileURLToPath(
   new URL("../fixtures/bundesnetzagentur/sample.csv", import.meta.url),
@@ -19,6 +20,46 @@ const options = {
   observedAt: "2026-07-07T00:00:00.000Z",
   fetchedAt: "2026-08-14T07:00:00.000Z",
 } as const;
+
+void test("preserves single-site authority evidence without a second carriageway or an operator allowlist", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "nextstop-rest-area-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "standalone.csv");
+  const original = await readFile(fixturePath, "utf8");
+  const source = original
+    .replace("Nordstraße;1;;", "Herpfenried;0;Rastanlage Streitheimer Forst Nord - Autobahn A8 Fahrtrichtung Dreieck Karlsruhe;")
+    .replace(";Autohof Nord;;", ";Rastanlage Streitheimer Forst Nord (130);;");
+  await writeFile(file, source);
+  const { observations } = await collectFixture(file);
+  const location = observations.find(({ location }) => location.sourceReference.sourceRecordId === "1000001")?.location;
+  assert.equal(location?.sourceReference.motorwayServiceArea, true);
+  assert.equal(location?.motorwayAnchor, undefined);
+  assert.equal(location?.motorwaySide, undefined);
+  assert.equal(location?.chargingPoints[0]?.sourceReference.motorwayServiceArea, undefined);
+  assert.equal((await collectFixture()).observations[0]?.location.sourceReference.motorwayServiceArea, undefined);
+});
+
+void test("recognizes independently named motorway locations and rejects ordinary exits and conflicting evidence", () => {
+  for (const [name, supplement, street] of [
+    ["Rastanlage Streitheimer Forst Süd (127)", "Rastanlage Streitheimer Forst Süd - Autobahn A8 Fahrtrichtung Salzburg", "Herpfenried"],
+    ["Martinsberg Nord - A96 - Fahrtrichtung Lindau (133)", "", ""],
+    ["Parkplatz mit WC", "", "BAB 9"],
+    ["Raststätte", "A 1", ""],
+    ["Autobahnraststätte Schönberg", "", ""],
+    ["Rastanlage Heckengäu", "Rastanlage Heckengäu - Fahrtrichtung Salzburg", ""],
+  ] as const) assert.equal(isMotorwayServiceArea(name, supplement, street), true, name);
+
+  for (const [name, supplement, street] of [
+    ["Gewerbegebiet", "A8 Fahrtrichtung Ulm", "Augsburger Straße"],
+    ["Autohof Nord", "A 8 Fahrtrichtung München", ""],
+    ["Raststätte", "A8 Ausfahrt 23", ""],
+    ["Ladepark", "A8", "Bahnhofstraße"],
+    ["Bahnhof Nord (130)", "", "Herpfenried"],
+    ["Waldparkplatz", "B2 Fahrtrichtung Augsburg", ""],
+    ["Rastanlage", "A8 beide Richtungen", ""],
+    ["Duwelsiepen - A45 - Fahrtrichtung Aschaffenburg", "Duwelsiepen - A8 - Fahrtrichtung Aschaffenburg", ""],
+  ] as const) assert.equal(isMotorwayServiceArea(name, supplement, street), false, name);
+});
 
 void test("maps numbered charging-point blocks as EVSEs, not their connectors", async () => {
   const result = await collectFixture();

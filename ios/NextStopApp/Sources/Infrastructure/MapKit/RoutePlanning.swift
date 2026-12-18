@@ -21,10 +21,23 @@ protocol RoutePlanning: AnyObject {
     -> PlannedRoute
 }
 
+struct CandidateDrivingRoute: Sendable {
+  let distance: Meters
+  let approach: RoutePolyline?
+}
+
 @MainActor
 protocol DrivingDistanceProviding: AnyObject {
+  func automobileCandidateRoute(from origin: Coordinate, to destination: Coordinate, includeApproach: Bool)
+    async throws -> CandidateDrivingRoute
+}
+
+extension DrivingDistanceProviding {
   func automobileDrivingDistance(from origin: Coordinate, to destination: Coordinate) async throws
     -> Meters
+  {
+    try await automobileCandidateRoute(from: origin, to: destination, includeApproach: false).distance
+  }
 }
 
 /// MapKit explicitly throttled the shared directions service and its bounded recovery was exhausted.
@@ -187,11 +200,11 @@ final class RateLimitedRoutePlanner: RoutePlanning, DrivingDistanceProviding {
     try await gate.perform { try await base.automobileRoute(from: origin, to: destination) }
   }
 
-  func automobileDrivingDistance(from origin: Coordinate, to destination: Coordinate) async throws
-    -> Meters
+  func automobileCandidateRoute(from origin: Coordinate, to destination: Coordinate, includeApproach: Bool)
+    async throws -> CandidateDrivingRoute
   {
     try await gate.perform {
-      try await base.automobileDrivingDistance(from: origin, to: destination)
+      try await base.automobileCandidateRoute(from: origin, to: destination, includeApproach: includeApproach)
     }
   }
 }
@@ -221,11 +234,11 @@ final class RetryingRoutePlanner: RoutePlanning, DrivingDistanceProviding {
     }
   }
 
-  func automobileDrivingDistance(from origin: Coordinate, to destination: Coordinate) async throws
-    -> Meters
+  func automobileCandidateRoute(from origin: Coordinate, to destination: Coordinate, includeApproach: Bool)
+    async throws -> CandidateDrivingRoute
   {
     try await withRetry {
-      try await base.automobileDrivingDistance(from: origin, to: destination)
+      try await base.automobileCandidateRoute(from: origin, to: destination, includeApproach: includeApproach)
     }
   }
 

@@ -353,6 +353,13 @@ IDs and an Apple Place ID can identify the destination. The backend supplies
 EVSE identity, power and live availability independently. See
 [ADR 0010](../adr/0010-routing-and-distance.md#site-level-navigation-when-names-differ).
 
+Verified motorway pairs are direction-filtered in PostGIS. For individual
+German motorway rest areas the API can mark a power-qualified park or campus
+without finding an opposite location. Both clients use the directed route and,
+when necessary, the MapKit approach from distance enrichment. Eligibility is
+decided before Apple place matching, live lookups and ranking. See
+[ADR 0010](../adr/0010-routing-and-distance.md).
+
 The backend's restaurant predicate uses an OSM snapshot pinned into the same
 signed pagination token. A 700 m materialized pair cache reduces work and retains
 a fine-park/POI pair when the POI is within that radius of the fine park's base

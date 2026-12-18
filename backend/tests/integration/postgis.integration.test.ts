@@ -1,6 +1,7 @@
 import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
 import { verifyMotorwayServiceAreas } from "./motorway-service-areas.js";
+import { verifyUnpairedMotorwayServiceAreas } from "./unpaired-motorway-service-areas.js";
 import assert from "node:assert/strict";
 import { verifyGermanLiveAvailability } from "./german-live-regression.js";
 import { verifyGermanStateWriter } from "./german-state-writer.js";
@@ -126,6 +127,9 @@ void test(
     });
     await context.test("each signed motorway direction has its own search result and complete operator inventory", async () => {
       await verifyMotorwayServiceAreas(pool);
+    });
+    await context.test("unpaired motorway access is marked only for fully designated power-qualified locations", async () => {
+      await verifyUnpairedMotorwayServiceAreas(pool);
     });
     await context.test("metered register pairs survive a static rebuild and the normal site-size and power filters",async () => {
       await verifyERoundMeteredRegister(pool);

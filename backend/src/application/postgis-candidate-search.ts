@@ -64,6 +64,7 @@ interface CandidateRow {
   readonly navigationLatitude: number;
   readonly navigationLongitude: number;
   readonly oppositeServiceAreaCoordinate: ChargingParkCandidate["oppositeServiceAreaCoordinate"] | null;
+  readonly isMotorwayServiceArea: boolean;
   readonly distanceFromRouteMeters: number;
   readonly straightLineLowerBoundMeters: number;
   readonly chargingPoints: number;
@@ -514,6 +515,10 @@ WITH parameters AS (
   WHERE point.maximum_power_kw >= $6
 ), location_lookup_aggregates AS (
   SELECT eligible.candidate_id,
+         -- Restrict the check to the same power-qualified locations as the Apple lookups.
+         -- An unmarked neighbour must never inherit a motorway restriction from a mixed group.
+         bool_and(location.source_reference @> '{"providerId":"${bundesnetzagenturDescriptor.id}","motorwayServiceArea":true}'::jsonb)
+           AS motorway_service_area,
          jsonb_agg(
            jsonb_build_object(
              'id', location.location_id,
@@ -609,6 +614,7 @@ SELECT candidate_id AS id,
          ELSE operators[1] || ' + ' || (cardinality(operators) - 1)::text
        END) AS name,
        opposite_pin AS "oppositeServiceAreaCoordinate",
+       (motorway_side IS NULL AND lookup.motorway_service_area) AS "isMotorwayServiceArea",
        ST_Y(centroid::geometry) AS "centroidLatitude",
        ST_X(centroid::geometry) AS "centroidLongitude",
        ST_Y(navigation_coordinate::geometry) AS "navigationLatitude",
@@ -727,6 +733,7 @@ function mapCandidate(
       longitude: row.navigationLongitude,
     },
     ...(row.oppositeServiceAreaCoordinate && { oppositeServiceAreaCoordinate: row.oppositeServiceAreaCoordinate }),
+    ...(row.isMotorwayServiceArea && { isMotorwayServiceArea: true as const }),
     distanceFromRouteMeters: row.distanceFromRouteMeters,
     straightLineLowerBoundMeters: row.straightLineLowerBoundMeters,
     chargingPoints: row.chargingPoints,
