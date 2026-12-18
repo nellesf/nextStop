@@ -116,6 +116,9 @@ struct RidePreparationView: View {
     )
     .navigationTitle("ride.title")
     .navigationBarTitleDisplayMode(.inline)
+    .onReceive(viewModel.$candidateSearchState) { state in
+      if case .results(let outcome) = state { availability.prepareForDisplay(outcome) }
+    }
     .task {
       await viewModel.prepareRouteAndSearch()
     }

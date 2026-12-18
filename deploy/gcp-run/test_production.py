@@ -33,6 +33,8 @@ class ProductionTests(unittest.TestCase):
                 if "valueFrom" in row:
                     self.assertTrue(row["valueFrom"]["secretKeyRef"]["name"].startswith("nextstop-production-"))
         self.assertEqual(env(items["auth"])["APP_ATTEST_ALLOW_DEVELOPMENT"]["value"], "false")
+        self.assertEqual(items["queue"]["rateLimits"], {"maxConcurrentDispatches": 1, "maxDispatchesPerSecond": 0.1})
+        self.assertEqual(items["live"]["spec"]["template"]["spec"]["containerConcurrency"], 1)
         self.assertEqual(env(items["api"])["CLOUD_SQL_CONNECTION_NAME"]["value"], render.PRODUCTION.connection)
         self.assertEqual(env(items["gateway"])["BACKEND_API_AUDIENCE"]["value"], render.origin("api", target=render.PRODUCTION))
         self.assertEqual(items["logging-exclusion"]["name"], "nextstop-production-cloud-run-requests")

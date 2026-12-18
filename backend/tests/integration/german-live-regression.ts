@@ -75,6 +75,10 @@ export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedL
     await refresh("tesla_de", -12, [[0, "available", -15]]);
     for (const kind of ["park", "campus"] as const) {
       const result = await read(kind); assert.deepEqual(result.refreshProviders, ["enbw", "ewe_go", "ionity_ecomovement"]);
+      // EWE and EnBW refresh points that already have statuses. Only the
+      // Eco-Movement refresh could resolve either remaining unknown point.
+      assert.deepEqual(result.refreshScopes?.get(kind === "park" ? park.id : campus.id)?.get("Example")?.providers,
+        ["ionity_ecomovement"]);
       assert.deepEqual(result.candidates[0]?.availability, { knownAvailable: 3, knownUnavailable: 1, total: 6, unknown: 2,
         complete: false, observedAt: time(oldChange), validUntil: time(3600) });
     }

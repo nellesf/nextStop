@@ -5,7 +5,8 @@ import type { LiveProviderId } from "../domain/live-provider.js";
 import { maximumSwissRefreshEVSEs, refreshRequest, type LiveRefreshTarget } from "./live-refresh-request.js";
 
 export const availabilityLimits = {
-  maximumCandidates: 50, maximumOperators: 20, maximumBodyBytes: 131_072, maximumSiteRefreshesPerRead: 5,
+  maximumCandidates: 50, maximumOperators: 20, maximumBodyBytes: 131_072, maximumResponseBytes: 262_144,
+  maximumSiteRefreshesPerRead: 5,
   contextLifetimeSeconds: 3_600, maximumAgeSeconds: 300, refreshAfterSeconds: 60,
 } as const;
 
@@ -21,17 +22,38 @@ export interface AvailabilityRequest {
   readonly context: string;
   readonly candidates: readonly AvailabilitySelection[];
 }
+interface RefreshHint {
+  readonly refreshPending?: boolean;
+  readonly retryAfterSeconds?: number;
+}
+interface OperatorAvailability extends RefreshHint {
+  readonly operatorName: string;
+  readonly availability: ParkAvailability;
+}
+interface AvailabilityCandidate extends AvailabilitySelection, RefreshHint {
+  readonly availability: ParkAvailability;
+  readonly operators?: readonly OperatorAvailability[];
+}
 export interface AvailabilityResponse {
   readonly context: string;
   readonly generatedAt: string;
   readonly expiresAt: string;
   readonly refreshPending: boolean;
   readonly retryAfterSeconds?: number;
-  readonly candidates: readonly (AvailabilitySelection & { readonly availability: ParkAvailability })[];
+  readonly candidates: readonly AvailabilityCandidate[];
+}
+/** Private demand evidence, restricted to points whose status is still unknown. */
+export interface OperatorRefreshScope {
+  readonly providers: readonly LiveProviderId[];
+  readonly swissEVSEKeys: readonly string[];
+  readonly siteIds: readonly string[];
+  readonly siteRefreshPending: boolean;
+  readonly siteRetryAt: Date | null;
 }
 export interface AvailabilityReading {
   read(context: AvailabilityContext, candidates: readonly AvailabilitySelection[], now: Date): Promise<{
     readonly candidates: AvailabilityResponse["candidates"];
+    readonly refreshScopes?: ReadonlyMap<string, ReadonlyMap<string, OperatorRefreshScope>>;
     readonly refreshProviders: readonly LiveProviderId[];
     readonly swissEVSEKeys?: readonly string[];
     readonly refreshSiteIds?: readonly string[];
@@ -84,6 +106,20 @@ export class AvailabilityContextCodec {
   private sign(body: string): Buffer { return createHmac("sha256", this.secret).update("nextstop-availability-v1:").update(body).digest(); }
 }
 
+function boundedResponse(response: AvailabilityResponse): AvailabilityResponse {
+  // The request is limited to 128 KiB. Only a second copy of the operator names
+  // plus per-operator DTOs can push a valid response over the legacy app's limit.
+  if (!response.candidates.some(candidate => candidate.operators) ||
+      Buffer.byteLength(JSON.stringify(response)) <= availabilityLimits.maximumResponseBytes) return response;
+  return { ...response, candidates: response.candidates.map(({ id, operatorNames, availability, refreshPending, retryAfterSeconds }) =>
+    ({ id, operatorNames, availability, ...(refreshPending === undefined ? {} : { refreshPending }),
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) })) };
+}
+
+function refreshHint(delay: number) {
+  return Number.isFinite(delay) ? { refreshPending: true, retryAfterSeconds: delay } : { refreshPending: false };
+}
+
 export class CandidateAvailability implements CandidateAvailabilityReading {
   constructor(private readonly codec: AvailabilityContextCodec, private readonly repository: AvailabilityReading,
     private readonly refresh: LiveRefreshSignaling, private readonly now: () => Date = () => new Date()) {}
@@ -125,14 +161,42 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
           ? availabilityLimits.refreshAfterSeconds : Infinity;
       }
     }));
-    const siteRetryAt = result.siteRetryAt?.getTime();
-    if (siteRetryAt !== undefined && siteRetryAt > now.getTime() && siteRetryAt < context.expiresAt) {
-      retryDelays.push(Math.min(availabilityLimits.refreshAfterSeconds, Math.ceil((siteRetryAt - now.getTime()) / 1_000)));
-    }
-    if (result.siteRefreshPending) retryDelays.push(2);
-    const retryAfterSeconds = Math.min(...retryDelays), refreshPending = Number.isFinite(retryAfterSeconds);
-    return { context: request.context, generatedAt: now.toISOString(), expiresAt: new Date(context.expiresAt).toISOString(),
-      refreshPending, ...(refreshPending ? { retryAfterSeconds } : {}), candidates: result.candidates };
+    const siteDelay = (pending: boolean | undefined, at: Date | null | undefined) => {
+      const retry = at && +at > +now && +at < context.expiresAt
+        ? Math.min(availabilityLimits.refreshAfterSeconds, Math.ceil((+at - +now) / 1_000)) : Infinity;
+      return pending ? Math.min(2, retry) : retry;
+    };
+    // Keep the original aggregate acknowledgement for older clients. New clients
+    // should wait only for work that could resolve this selection's missing data.
+    const overall = Math.min(...retryDelays, siteDelay(result.siteRefreshPending, result.siteRetryAt));
+    const delayFor = (scope: OperatorRefreshScope | undefined, availability: ParkAvailability) => {
+      if (!scope || !availability.unknown) return Infinity;
+      let delay = siteDelay(scope.siteRefreshPending, scope.siteRetryAt);
+      targets.forEach((target, index) => {
+        const applies = typeof target === "string" ? scope.providers.includes(target)
+          : target.providerId === "viafrei" ? scope.siteIds.includes(target.anchorLocationId)
+          : target.evseKeys.some(key => scope.swissEVSEKeys.includes(key));
+        if (applies) delay = Math.min(delay, retryDelays[index] ?? Infinity);
+      });
+      return delay;
+    };
+    const candidates = result.candidates.map(candidate => {
+      const scopes = result.refreshScopes?.get(candidate.id);
+      if (!scopes) return candidate;
+      if (!candidate.operators) {
+        const delay = Math.min(...candidate.operatorNames.map(name => delayFor(scopes.get(name), candidate.availability)));
+        return { ...candidate, ...refreshHint(delay) };
+      }
+      let delay = Infinity;
+      const operators = candidate.operators.map(operator => {
+        const retry = delayFor(scopes.get(operator.operatorName), operator.availability);
+        delay = Math.min(delay, retry);
+        return { ...operator, ...refreshHint(retry) };
+      });
+      return { ...candidate, ...refreshHint(delay), operators };
+    });
+    return boundedResponse({ context: request.context, generatedAt: now.toISOString(), expiresAt: new Date(context.expiresAt).toISOString(),
+      ...refreshHint(overall), candidates });
   }
 }
 

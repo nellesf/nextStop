@@ -44,10 +44,22 @@ search or a successful HTTP response alone cannot establish this result.
   At expiry, verify occupied points still count zero and only unresolved points
   count as unknown. Check the first five results and per-operator rows. The
   list must not restart polling after the deadline.
-- For Staging, compare `nextstop-live` (one dispatch) with `nextstop-sites`
-  (two concurrent dispatches). Check that targeted site work can finish while
-  a national import is still running. Observe queue metadata without request
+- For Staging, both `nextstop-live` and `nextstop-sites` allow two concurrent
+  dispatches each. Check that a short provider update can run between pages
+  of a national import and that targeted sites can finish independently.
+  At a shared source, hold the request slot until the body finishes and
+  respect throttling across jobs. Observe queue metadata without request
   bodies. Do not reset a provider lease or clear a shared cache to force a miss.
+
+For repeated reads compare the first and subsequent calls on one API pool
+connection. The API keeps an idle connection for 20 seconds to bridge polling
+intervals. Check `pg_prepared_statements` in the same session for reuse of
+`nextstop_park_availability_v2` and verify fresh results after changing the
+power, operator or observation time. Record planning and execution separately.
+Check the mixed-operator case for a single response containing both the park
+counts and the breakdown. Confirm that a second park with a longer retry delay
+does not postpone an earlier eligible read. The deadline still applies across
+all retries and replacement candidates.
 
 | Worker provider ID | Operator publication | Delivery |
 | --- | --- | --- |

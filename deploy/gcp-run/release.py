@@ -165,9 +165,10 @@ def verify_private_iam(rows, target=STAGING):
         annotations = row.get("metadata", {}).get("annotations", {})
         if str(annotations.get("run.googleapis.com/invoker-iam-disabled", "false")).lower() == "true":
             raise ReleaseError("A private runtime service has disabled the IAM invoker check.")
-        if name == "nextstop-sites" and (annotations.get("run.googleapis.com/maxScale") != "1"
-                                         or annotations.get("run.googleapis.com/minScale", "0") != "0"):
-            raise ReleaseError("The sites worker must scale between zero and one instance.")
+        if target == STAGING and name in {"nextstop-live", "nextstop-sites"} and (
+                annotations.get("run.googleapis.com/maxScale") != "1"
+                or annotations.get("run.googleapis.com/minScale", "0") != "0"):
+            raise ReleaseError(f"The {name} worker must scale between zero and one instance.")
         policy = json_command(gcloud("run", "services", "get-iam-policy", name, "--region=" + REGION, "--format=json(bindings)", target=target))
         if any(member in {"allUsers", "allAuthenticatedUsers"}
                for binding in policy.get("bindings", []) for member in binding.get("members", [])):
@@ -176,7 +177,7 @@ def verify_private_iam(rows, target=STAGING):
             require_binding(policy, "roles/run.invoker", account("tasks", target))
 
 
-def verify_site_queue(queue, expected):
+def verify_queue_limits(queue, expected):
     # Cloud Tasks omits zero-valued fields and computes its own maxBurstSize.
     retry = queue.get("retryConfig", {})
     # Cloud Tasks returns the default 16 even after writing zero. With
@@ -192,7 +193,12 @@ def verify_site_queue(queue, expected):
                    for k, v in expected["retryConfig"].items())
             or queue.get("stackdriverLoggingConfig", {}).get("samplingRatio", 0) != 0
             or queue.get("httpTarget") or queue.get("appEngineRoutingOverride")):
-        raise ReleaseError("The sites queue target, rate, retries or logging differ from the staging policy.")
+        name = expected["name"].rsplit("/", 1)[-1]
+        raise ReleaseError(f"The {name} queue target, rate, retries or logging differ from the staging policy.")
+
+
+def verify_site_queue(queue, expected):
+    verify_queue_limits(queue, expected)
     policy = json_command(gcloud("tasks", "queues", "get-iam-policy", SITE_QUEUE,
                                  "--location=" + REGION, "--format=json(bindings)", target=STAGING))
     if any(member in {"allUsers", "allAuthenticatedUsers"}
@@ -270,10 +276,16 @@ def preflight(config, queue_exists, candidates_applied=False, *, site_queue_exis
         raise ReleaseError("The required raw-request-log exclusion is not active.")
     fields = "name,state,rateLimits,retryConfig,stackdriverLoggingConfig,httpTarget,appEngineRoutingOverride" if target == STAGING else "name"
     queues = json_command(gcloud("tasks", "queues", "list", "--location=" + REGION, f"--format=json({fields})", target=target))
-    found = any(row.get("name", "").rsplit("/", 1)[-1] == QUEUE for row in queues)
-    if found != (queue_exists or candidates_applied):
+    live_queues = [row for row in queues if row.get("name", "").rsplit("/", 1)[-1] == QUEUE]
+    if len(live_queues) != int(queue_exists or candidates_applied):
         raise ReleaseError("Queue existence changed; review an updated plan.")
     if target == STAGING:
+        if live_queues:
+            expected_queue = manifests["queue"]
+            # Only the pre-apply inspection accepts the previous, stricter single-dispatch queue.
+            if not candidates_applied and live_queues[0].get("rateLimits", {}).get("maxConcurrentDispatches") == 1:
+                expected_queue = {**expected_queue, "rateLimits": {**expected_queue["rateLimits"], "maxConcurrentDispatches": 1}}
+            verify_queue_limits(live_queues[0], expected_queue)
         site_queues = [row for row in queues if row.get("name", "").rsplit("/", 1)[-1] == SITE_QUEUE]
         if len(site_queues) != int(site_queue_exists or candidates_applied):
             raise ReleaseError("Sites queue existence changed; review an updated plan.")

@@ -8,6 +8,7 @@ import { installHTTPShutdown } from "./runtime/graceful-shutdown.js";
 import { ViaFreiClient } from "./providers/viafrei/client.js";
 import { SwissLiveClient } from "./providers/ich-tanke-strom/swiss-live-client.js";
 import { relayFailure } from "./providers/mobilithek/relay-diagnostics.js";
+import { downloadGermanLiveFeed, sharedGermanDownloader } from "./providers/mobilithek/live-provider.js";
 import { refreshViaFreiSite } from "./persistence/viafrei-cache.js";
 
 // Deployed as a separate IAM-private service, never as a public-origin sidecar.
@@ -31,14 +32,16 @@ const controlPool = sitesOnly ? undefined : createDatabasePool(databaseURL, {
   queryTimeoutMilliseconds: 5_000, statementTimeoutMilliseconds: 3_000,
 });
 const swissLiveClient = new SwissLiveClient();
+const parallel = !sitesOnly && process.env.NEXTSTOP_ENVIRONMENT === "staging";
+const downloadGermanFeed = parallel ? sharedGermanDownloader() : downloadGermanLiveFeed;
 const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPool),
   (lease, swissEVSEKeys) => refreshLiveProvider(pool, lease.providerId, {
-    liveRefreshLease: lease, inlineLiveRetention: false, swissLiveClient,
+    liveRefreshLease: lease, inlineLiveRetention: false, swissLiveClient, downloadGermanFeed,
     reportInventory(provider, diagnostic) {
       process.stdout.write(JSON.stringify({ event: "german_site_inventory", provider, ...diagnostic }) + "\n");
     },
     ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
-  }));
+  }), parallel ? 2 : 1);
 const viaFrei = new ViaFreiClient();
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), (provider, error) => {
   process.stderr.write(JSON.stringify({ event: "live_task_refresh_failed", provider, ...relayFailure(error) }) + "\n");

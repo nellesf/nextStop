@@ -31,6 +31,7 @@ TARGETS = {target.environment: target for target in (STAGING, PRODUCTION)}
 PROJECT, PROJECT_NUMBER, CONNECTION = STAGING.project, STAGING.number, STAGING.connection
 REGISTRY = "europe-west3-docker.pkg.dev/nextstop-tech-staging/nextstop/backend"
 SERVICES = ("gateway", "api", "auth", "live", "broker")
+STAGING_LIVE_CONCURRENCY = 2
 SITE_CONCURRENCY = 2
 SITE_QUEUE = "nextstop-sites"
 SECRETS = (
@@ -184,6 +185,10 @@ def live_environment(target, name="live"):
     })
 
 
+def live_concurrency(target):
+    return STAGING_LIVE_CONCURRENCY if target == STAGING else 1
+
+
 def service(config, name, extra_env, command, role=None):
     target = TARGETS[config["environment"]]
     tag = "r-" + release_id(config)
@@ -211,7 +216,7 @@ def service(config, name, extra_env, command, role=None):
         "spec": {"template": {
             "metadata": {"name": revision, "annotations": annotations},
             "spec": {"serviceAccountName": account(role or name, target),
-                     "containerConcurrency": {"live": 1, "sites": SITE_CONCURRENCY}.get(name, 8),
+                     "containerConcurrency": {"live": live_concurrency(target), "sites": SITE_CONCURRENCY}.get(name, 8),
                      "timeoutSeconds": {"live": 540, "sites": 300, "gateway": 60}.get(name, 30),
                      "containers": [{"name": name, "image": config["backendImage"],
                                      "command": ["node"], "args": [f"dist/src/{command}.js"],
@@ -301,7 +306,7 @@ def render(config):
     }
     result.update({name: job(config, name) for name in JOBS})
     result["queue"] = {"name": f"projects/{target.project}/locations/{REGION}/queues/{QUEUE}",
-                       "rateLimits": {"maxDispatchesPerSecond": 0.1, "maxConcurrentDispatches": 1},
+                       "rateLimits": {"maxDispatchesPerSecond": 0.1, "maxConcurrentDispatches": live_concurrency(target)},
                        "retryConfig": {"maxAttempts": 3, "maxRetryDuration": "0s", "minBackoff": "660s",
                                        "maxBackoff": "660s", "maxDoublings": 0},
                        "stackdriverLoggingConfig": {"samplingRatio": 0}}

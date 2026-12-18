@@ -38,15 +38,16 @@ const signingKey = process.env.SNAPSHOT_SIGNING_KEY;
 if ((databaseURL === undefined) !== (signingKey === undefined)) {
   throw new Error("DATABASE_URL and SNAPSHOT_SIGNING_KEY must be configured together.");
 }
+const demandLiveEnabled = parseBooleanEnvironmentValue("DEMAND_LIVE_AVAILABILITY_ENABLED", false);
 const pool =
   databaseURL === undefined
     ? undefined
     : createDatabasePool(databaseURL, {
         applicationName: "nextstop-api",
+        reusePreparedPlans: demandLiveEnabled,
         queryTimeoutMilliseconds: 15_000,
         statementTimeoutMilliseconds: 15_000,
       });
-const demandLiveEnabled = parseBooleanEnvironmentValue("DEMAND_LIVE_AVAILABILITY_ENABLED", false);
 // Keep encoding existing demand snapshots after disabling the rollout flag;
 // only new searches and the optional refresh endpoint depend on that flag.
 const availabilityCodec = signingKey === undefined ? undefined : new AvailabilityContextCodec(signingKey);

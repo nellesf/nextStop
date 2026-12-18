@@ -18,6 +18,7 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
   let attributions: [DataAttribution]
   let availabilityContext: String?
   let initialAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading]
+  let initialOperatorAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading]
   let liveCheckTimedOut: Bool
   let availabilityRetryAt: Date?
 
@@ -27,6 +28,7 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
     attributions: [DataAttribution] = [],
     availabilityContext: String? = nil,
     initialAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:],
+    initialOperatorAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:],
     liveCheckTimedOut: Bool = false,
     availabilityRetryAt: Date? = nil
   ) {
@@ -35,8 +37,13 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
     self.attributions = attributions
     self.availabilityContext = availabilityContext
     self.initialAvailability = initialAvailability
+    self.initialOperatorAvailability = initialOperatorAvailability
     self.liveCheckTimedOut = liveCheckTimedOut
     self.availabilityRetryAt = availabilityRetryAt
+  }
+
+  func initialReading(for selection: ChargingAvailabilitySelection) -> RideAvailabilityReading? {
+    initialOperatorAvailability[selection] ?? initialAvailability[selection]
   }
 }
 
@@ -410,9 +417,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
         }
       }
       if let context {
-        try await live.resolve(
-          ChargingAvailabilitySelection.from(pending.map(\.unit)), context: context,
-          minimum: minimum)
+        try await live.resolve(pending.map(\.unit), context: context, minimum: minimum)
       }
       for member in pending {
         if policy.restrictToOperators(
@@ -431,8 +436,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
         criteria: criteria, availability: [:])
     }
     if let context {
-      try await live.resolve(
-        ChargingAvailabilitySelection.from(confirmedGroups), context: context, minimum: minimum)
+      try await live.resolve(confirmedGroups, context: context, minimum: minimum)
     }
     return confirmedGroups.compactMap { group in
       policy.restrictToOperators(
@@ -464,6 +468,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       attributions: attributions,
       availabilityContext: availabilityContext,
       initialAvailability: live.readings.filter { selections.contains($0.key) },
+      initialOperatorAvailability: live.operatorReadings(for: selections),
       liveCheckTimedOut: live.timedOut,
       availabilityRetryAt: live.endpointRetryAt
     )
@@ -628,6 +633,19 @@ private final class SearchAvailabilityLookup {
   private(set) var timedOut = false
   private(set) var endpointRetryAt: Date?
   private(set) var readings: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
+  private var breakdowns: [ChargingAvailabilitySelection: [ChargingAvailabilitySelection: RideAvailabilityReading]] = [:]
+
+  func operatorReadings(for selections: Set<ChargingAvailabilitySelection>)
+    -> [ChargingAvailabilitySelection: RideAvailabilityReading]
+  {
+    var result: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
+    for selection in selections {
+      if let rows = breakdowns[selection], readings[selection] != nil {
+        result.merge(rows) { _, latest in latest }
+      }
+    }
+    return result
+  }
 
   init(
     fetcher: (any ChargingAvailabilityFetching)?, now: @escaping @MainActor () -> Date,
@@ -650,15 +668,17 @@ private final class SearchAvailabilityLookup {
     return values
   }
 
-  func resolve(_ selections: [ChargingAvailabilitySelection], context: String, minimum: Int)
+  func resolve(_ results: [RouteSearchResult], context: String, minimum: Int)
     async throws
   {
     guard let fetcher, !unavailable, !timedOut else { return }
-    let missing = selections.filter { readings[$0] == nil }
+    let missing = ChargingAvailabilitySelection.from(results).filter { readings[$0] == nil }
+    guard !missing.isEmpty else { return }
+    let operators = Dictionary(grouping: results.flatMap(ChargingAvailabilitySelection.operatorSelections), by: \.id)
     for offset in stride(from: 0, to: missing.count, by: 50) {
       let batch = Array(missing[offset..<min(offset + 50, missing.count)])
       do {
-        try await resolveBatch(batch, fetcher: fetcher, context: context, minimum: minimum)
+        try await resolveBatch(batch, operators: operators, fetcher: fetcher, context: context, minimum: minimum)
       } catch is SearchAvailabilityBudget.Exhausted {
         try Task.checkCancellation()
         // Keep all confirmed counts. Only the unresolved remainder qualifies
@@ -694,38 +714,52 @@ private final class SearchAvailabilityLookup {
     return readings.count != previousCount
   }
 
-  private func resolveBatch(
-    _ selections: [ChargingAvailabilitySelection], fetcher: any ChargingAvailabilityFetching,
-    context: String, minimum: Int
-  ) async throws {
-    var pending = selections
+  private struct ScheduledCheck {
+    let nextRead: Date
     var pass = 0
+    var sharedPending = false
+  }
+
+  private func resolveBatch(
+    _ selections: [ChargingAvailabilitySelection], operators: [UUID: [ChargingAvailabilitySelection]],
+    fetcher: any ChargingAvailabilityFetching, context: String, minimum: Int
+  ) async throws {
+    var schedule = Dictionary(uniqueKeysWithValues: selections.map { ($0, ScheduledCheck(nextRead: pollTime)) })
     var deadline = contextDeadline
       ?? now().addingTimeInterval(ChargingAvailabilityBatch.maximumContextLifetime)
-    while !pending.isEmpty {
-      var undecided = Set<ChargingAvailabilitySelection>()
-      var serverDelay: TimeInterval = 0
-      // Keep the first reread batched. Only split sites still waiting after that.
-      let batches = ChargingAvailabilitySelection.retryBatches(pending, pass: pass < 2 ? 0 : pass)
+    while let next = schedule.values.map(\.nextRead).min() {
+      pollTime = max(now(), pollTime)
+      if next > pollTime { try await wait(next.timeIntervalSince(pollTime)) }
+      let due = selections.filter { selection in
+        guard let entry = schedule[selection] else { return false }
+        return entry.nextRead <= pollTime
+      }
+      // Only a legacy shared pending flag needs isolated rereads. Keep parks with
+      // identical deadlines together and never hold one for another's longer delay.
+      let legacyPass = due.compactMap { schedule[$0] }.filter(\.sharedPending).map(\.pass).max() ?? 0
+      let batches = ChargingAvailabilitySelection.retryBatches(due, pass: legacyPass < 2 ? 0 : legacyPass)
       for batch in batches {
         let response = try await read(
-          fetcher, context: context, batch: batch, deadline: deadline, retrying: pass > 0)
+          fetcher, context: context, batch: batch, deadline: deadline,
+          retrying: batch.contains { (schedule[$0]?.pass ?? 0) > 0 })
         deadline = min(deadline, response.contextExpiresAt)
         contextDeadline = deadline
         guard pollTime < deadline else { throw ChargingAvailabilityError.contextUnavailable }
-        let remaining = try record(response, for: batch, minimum: minimum)
-        if !remaining.isEmpty {
-          undecided.formUnion(remaining)
-          serverDelay = max(serverDelay, response.retryAfterSeconds ?? 0)
+        let remaining = try record(response, for: batch, operators: operators, minimum: minimum)
+        for selection in batch {
+          guard remaining.contains(selection), let entry = schedule[selection] else {
+            schedule[selection] = nil
+            continue
+          }
+          // Reserve time for a final read without shortening the server's delay.
+          let backoff = Self.pendingDelays[min(entry.pass, Self.pendingDelays.count - 1)]
+          let serverDelay = response.refresh(for: selection.id).retryAfterSeconds ?? 0
+          let delay = max(serverDelay, min(backoff, max(2, budget.remaining - 3)))
+          schedule[selection] = ScheduledCheck(
+            nextRead: pollTime.addingTimeInterval(delay), pass: entry.pass + 1,
+            sharedPending: response.candidateRefresh[selection.id] == nil)
         }
       }
-      pending = pending.filter(undecided.contains)
-      guard !pending.isEmpty else { return }
-      // Make room for one final read, without ever shortening Retry-After.
-      let backoff = Self.pendingDelays[min(pass, Self.pendingDelays.count - 1)]
-      let delay = max(serverDelay, min(backoff, max(2, budget.remaining - 3)))
-      try await wait(delay)
-      pass += 1
     }
   }
 
@@ -778,38 +812,61 @@ private final class SearchAvailabilityLookup {
   }
 
   private func record(
-    _ response: ChargingAvailabilityBatch, for batch: [ChargingAvailabilitySelection], minimum: Int
-  ) throws -> [ChargingAvailabilitySelection] {
+    _ response: ChargingAvailabilityBatch, for batch: [ChargingAvailabilitySelection],
+    operators: [UUID: [ChargingAvailabilitySelection]], minimum: Int
+  ) throws -> Set<ChargingAvailabilitySelection> {
     guard Set(response.candidates.keys) == Set(batch.map(\.id)),
       batch.allSatisfy({ response.candidates[$0.id]?.totalCount == $0.expectedChargingPoints })
     else { throw ChargingAvailabilityError.invalidResponse }
-    var pending: [ChargingAvailabilitySelection] = []
-    let refreshDelay = response.refreshPending ? max(1, response.retryAfterSeconds ?? 2) : 60
+    var pending = Set<ChargingAvailabilitySelection>()
     let received = now()
     for selection in batch {
       guard var value = response.candidates[selection.id] else { continue }
-      // An observation can expire in transit. Treat that point as unknown on
-      // receipt instead of immediately requesting the same expired value again.
-      if value.unknownCount < value.totalCount, !value.isCurrent(at: received) {
+      let refresh = response.refresh(for: selection.id)
+      // An observation can expire in transit. Discard its breakdown at the same time.
+      let expired = value.unknownCount < value.totalCount && !value.isCurrent(at: received)
+      if expired {
         value = try ParkAvailability(
           knownAvailableCount: 0, knownUnavailableCount: 0,
           unknownCount: value.totalCount, totalCount: value.totalCount)
       }
-      readings[selection] = RideAvailabilityReading(
-        value: value,
-        expiresAt: min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt),
-        refreshAfter: min(
-          response.contextExpiresAt, response.generatedAt.addingTimeInterval(refreshDelay)),
-        refreshPending: response.refreshPending)
-      // Pending applies to the whole batch. Wait only when unresolved EVSEs
-      // could decide this park's minimum across its confirmed operators.
-      if response.refreshPending, value.knownAvailableCount < minimum,
+      readings[selection] = reading(value, refresh: refresh, response: response)
+      breakdowns[selection] = nil
+      var terminalUnknown = 0
+      if !expired, let rows = response.operators[selection.id], let expected = operators[selection.id],
+        rows.count == expected.count, expected.allSatisfy({ key in
+          guard let row = rows[key.operatorNames[0]], row.value.totalCount == key.expectedChargingPoints else {
+            return false
+          }
+          return row.value.unknownCount == row.value.totalCount || row.value.isCurrent(at: received)
+        })
+      {
+        var details: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
+        for key in expected {
+          guard let row = rows[key.operatorNames[0]] else { continue }
+          details[key] = reading(row.value, refresh: row.refresh ?? refresh, response: response)
+          // Only explicitly final unknowns can qualify while another operator is pending.
+          if row.refresh?.pending == false { terminalUnknown += row.value.unknownCount }
+        }
+        breakdowns[selection] = details
+      }
+      if refresh.pending, value.knownAvailableCount + terminalUnknown < minimum,
         value.knownAvailableCount + value.unknownCount >= minimum
       {
-        pending.append(selection)
+        pending.insert(selection)
       }
     }
     return pending
+  }
+
+  private func reading(
+    _ value: ParkAvailability, refresh: ChargingAvailabilityRefresh, response: ChargingAvailabilityBatch
+  ) -> RideAvailabilityReading {
+    let delay = refresh.pending ? max(1, refresh.retryAfterSeconds ?? 2) : 60
+    return RideAvailabilityReading(
+      value: value, expiresAt: min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt),
+      refreshAfter: min(response.contextExpiresAt, response.generatedAt.addingTimeInterval(delay)),
+      refreshPending: refresh.pending)
   }
 
   /// Bound a stalled request independently of the wait for the provider's publication.

@@ -2,6 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { list, record } from "./observations.js";
 import { readJSON, type DownloadByteBudget } from "./read-json.js";
 import { RelayError } from "./relay-diagnostics.js";
+import { relayDownloadTimeoutMs, type TransferSlot } from "./transfer-slot.js";
+export { relayDownloadTimeoutMs };
 
 const maximumPages = 40;
 const defaultMaximumPageBytes = 3 * 1_024 * 1_024;
@@ -9,8 +11,6 @@ const defaultMaximumPageBytes = 3 * 1_024 * 1_024;
 export class InventoryDrift extends RelayError {
   constructor(readonly collection: string) { super("inventory_drift", "Charging feed changed during pagination."); }
 }
-
-export const relayDownloadTimeoutMs = 180_000;
 
 const retryObserver = Symbol("relayRetryObserver");
 type RetryObserver = (milliseconds: number) => void;
@@ -24,20 +24,27 @@ export function observeRelayRetries(fetcher: typeof fetch, observe: RetryObserve
 /** Reuse the same URL after a bulk limit. The enclosing download deadline also bounds these waits. */
 export function withRelayBackoff(fetcher: typeof fetch,
   wait: (ms: number, signal?: AbortSignal) => Promise<void> = (ms, signal) => sleep(ms, undefined, { signal }),
-  maximumRetries = 2): typeof fetch {
-  const send = (observe?: RetryObserver): typeof fetch => async (url, init) => {
+  maximumRetries = 2, transferSlot?: TransferSlot): typeof fetch {
+  const attemptRequest = (observe?: RetryObserver): typeof fetch => async (url, init) => {
     for (let attempt = 0; ; attempt++) {
       const response = await fetcher(url, init);
-      if (response.status !== 429 || attempt >= maximumRetries) return response;
+      if (response.status !== 429 && !(response.status === 503 && transferSlot)) return response;
       const header = response.headers.get("retry-after")?.trim() ?? "";
       const requested = /^\d+$/u.test(header) ? Number(header) * 1_000 : Date.parse(header) - Date.now();
+      if (response.status === 503) {
+        if (requested > 0) transferSlot?.defer(requested);
+        return response;
+      }
       const pause = Math.max(10_000 * 2 ** attempt, Number.isNaN(requested) ? 0 : requested);
-      if (pause > relayDownloadTimeoutMs) return response;
+      // Remember the cooldown even when this request exhausts its retries or its deadline interrupts the wait.
+      transferSlot?.defer(pause);
+      if (attempt >= maximumRetries || pause > relayDownloadTimeoutMs) return response;
       await response.body?.cancel();
       observe?.(pause);
       await wait(pause, init?.signal ?? undefined);
     }
   };
+  const send = (observe?: RetryObserver) => Object.assign(attemptRequest(observe), { transferSlot });
   return Object.assign(send(), { [retryObserver]: send });
 }
 

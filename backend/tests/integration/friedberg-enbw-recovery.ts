@@ -76,6 +76,8 @@ export async function verifyFriedbergEnbwRecovery(pool: Pool): Promise<void> {
     assert.ok(counts);
     assert.deepEqual([counts.knownAvailable, counts.knownUnavailable, counts.unknown], expected);
     if (retry !== undefined) assert.equal(result.refreshProviders.includes("enbw"), retry, "EnBW demand at " + second);
+    if (retry !== undefined) assert.equal(result.refreshScopes?.get(id)?.get(operatorName)?.providers.includes("enbw"),
+      retry && counts.unknown > 0, "EnBW unresolved catalogue demand at " + second);
   };
   const refresh = async (second: number, change: Pick<GermanLiveFeed, "kind" | "siteInventories" | "geographicClaims">,
     expectedAttempt?: string) => {

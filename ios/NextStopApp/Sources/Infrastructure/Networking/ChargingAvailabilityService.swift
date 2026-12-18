@@ -40,7 +40,7 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
     return batches
   }
 
-  /// The server supplies one pending bit per request. Isolate one unresolved
+  /// Older servers supply one pending bit per request. Isolate one unresolved
   /// selection in turn so another site's job cannot keep a terminal unknown pending.
   static func retryBatches(_ batch: [Self], pass: Int) -> [[Self]] {
     guard pass > 0, batch.count > 1 else { return [batch] }
@@ -75,6 +75,16 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
   }
 }
 
+struct ChargingAvailabilityRefresh: Sendable {
+  let pending: Bool
+  let retryAfterSeconds: TimeInterval?
+}
+
+struct OperatorAvailabilityReading: Sendable {
+  let value: ParkAvailability
+  let refresh: ChargingAvailabilityRefresh?
+}
+
 struct ChargingAvailabilityBatch: Sendable {
   static let requestTimeout: TimeInterval = 20
   static let maximumContextLifetime: TimeInterval = 3_600
@@ -83,6 +93,13 @@ struct ChargingAvailabilityBatch: Sendable {
   let refreshPending: Bool
   let retryAfterSeconds: TimeInterval?
   let candidates: [UUID: ParkAvailability]
+  var candidateRefresh: [UUID: ChargingAvailabilityRefresh] = [:]
+  var operators: [UUID: [String: OperatorAvailabilityReading]] = [:]
+
+  func refresh(for id: UUID) -> ChargingAvailabilityRefresh {
+    candidateRefresh[id] ?? ChargingAvailabilityRefresh(
+      pending: refreshPending, retryAfterSeconds: retryAfterSeconds)
+  }
 }
 
 enum ChargingAvailabilityError: Error, Equatable {
@@ -215,6 +232,36 @@ private struct AvailabilityResponseDTO: Decodable {
     let id: UUID
     let operatorNames: [String]
     let availability: CandidateSearchResponseDTO.AvailabilityDTO
+    let refresh: ChargingAvailabilityRefresh?
+    let operators: [Operator]?
+
+    private enum Keys: CodingKey { case id, operatorNames, availability, operators }
+
+    init(from decoder: Decoder) throws {
+      let fields = try decoder.container(keyedBy: Keys.self)
+      id = try fields.decode(UUID.self, forKey: .id)
+      operatorNames = try fields.decode([String].self, forKey: .operatorNames)
+      availability = try fields.decode(CandidateSearchResponseDTO.AvailabilityDTO.self, forKey: .availability)
+      // The aggregate has its own validation. An unusable extension can only lose
+      // this optimization; a legacy client would read the breakdown separately.
+      refresh = try? ChargingAvailabilityRefresh(from: decoder)
+      operators = try? fields.decode([Operator].self, forKey: .operators)
+    }
+  }
+
+  struct Operator: Decodable {
+    let operatorName: String
+    let availability: CandidateSearchResponseDTO.AvailabilityDTO
+    let refresh: ChargingAvailabilityRefresh?
+
+    private enum Keys: CodingKey { case operatorName, availability }
+
+    init(from decoder: Decoder) throws {
+      let fields = try decoder.container(keyedBy: Keys.self)
+      operatorName = try fields.decode(String.self, forKey: .operatorName)
+      availability = try fields.decode(CandidateSearchResponseDTO.AvailabilityDTO.self, forKey: .availability)
+      refresh = try? ChargingAvailabilityRefresh(from: decoder)
+    }
   }
 
   func validated(
@@ -230,14 +277,62 @@ private struct AvailabilityResponseDTO: Decodable {
     else { throw ChargingAvailabilityError.invalidResponse }
     let expected = Dictionary(uniqueKeysWithValues: selections.map { ($0.id, $0) })
     var values: [UUID: ParkAvailability] = [:]
+    var refreshes: [UUID: ChargingAvailabilityRefresh] = [:]
+    var operators: [UUID: [String: OperatorAvailabilityReading]] = [:]
     for candidate in candidates {
       guard let selection = expected[candidate.id],
         candidate.operatorNames.count == selection.operatorNames.count,
         Set(candidate.operatorNames) == Set(selection.operatorNames),
-        candidate.availability.total == selection.expectedChargingPoints,
-        candidate.availability.complete == (candidate.availability.unknown == 0)
+        candidate.availability.total == selection.expectedChargingPoints
       else { throw ChargingAvailabilityError.invalidResponse }
-      let availability = candidate.availability
+      let aggregate = try validatedValue(candidate.availability, generated: generated, expires: expires)
+      values[candidate.id] = aggregate
+      refreshes[candidate.id] = candidate.refresh
+      if let rows = candidate.operators, selection.operatorNames.count > 1 {
+        operators[candidate.id] = try? validatedOperators(
+          rows, selection: selection, aggregate: aggregate, generated: generated, expires: expires)
+      }
+    }
+    return ChargingAvailabilityBatch(
+      generatedAt: generated, contextExpiresAt: expires,
+      refreshPending: refreshPending, retryAfterSeconds: retryAfterSeconds, candidates: values,
+      candidateRefresh: refreshes, operators: operators
+    )
+  }
+
+  private func validatedOperators(
+    _ rows: [Operator], selection: ChargingAvailabilitySelection, aggregate: ParkAvailability,
+    generated: Date, expires: Date
+  ) throws -> [String: OperatorAvailabilityReading] {
+    guard rows.count == selection.operatorNames.count,
+      Set(rows.map(\.operatorName)) == Set(selection.operatorNames)
+    else { throw ChargingAvailabilityError.invalidResponse }
+    var free = aggregate.knownAvailableCount
+    var unavailable = aggregate.knownUnavailableCount
+    var unknown = aggregate.unknownCount
+    var result: [String: OperatorAvailabilityReading] = [:]
+    for row in rows {
+      let value = try validatedValue(row.availability, generated: generated, expires: expires)
+      guard value.knownAvailableCount <= free, value.knownUnavailableCount <= unavailable,
+        value.unknownCount <= unknown
+      else { throw ChargingAvailabilityError.invalidResponse }
+      free -= value.knownAvailableCount
+      unavailable -= value.knownUnavailableCount
+      unknown -= value.unknownCount
+      result[row.operatorName] = OperatorAvailabilityReading(value: value, refresh: row.refresh)
+    }
+    guard free == 0, unavailable == 0, unknown == 0 else {
+      throw ChargingAvailabilityError.invalidResponse
+    }
+    return result
+  }
+
+  private func validatedValue(
+    _ availability: CandidateSearchResponseDTO.AvailabilityDTO, generated: Date, expires: Date
+  ) throws -> ParkAvailability {
+      guard availability.total > 0, availability.complete == (availability.unknown == 0) else {
+        throw ChargingAvailabilityError.invalidResponse
+      }
       guard availability.knownAvailable >= 0, availability.knownUnavailable >= 0,
         availability.unknown >= 0,
         availability.knownAvailable <= availability.total,
@@ -259,22 +354,31 @@ private struct AvailabilityResponseDTO: Decodable {
             validUntil != nil || generated.timeIntervalSince($0) <= ParkAvailability.maximumLiveAge
           }) == true
       else { throw ChargingAvailabilityError.invalidResponse }
-      values[candidate.id] = try ParkAvailability(
+      return try ParkAvailability(
         knownAvailableCount: availability.knownAvailable,
         knownUnavailableCount: availability.knownUnavailable,
         unknownCount: availability.unknown, totalCount: availability.total,
         lastLiveObservationAt: observedAt, validUntil: validUntil, staleReportAt: staleReportAt
       )
-    }
-    return ChargingAvailabilityBatch(
-      generatedAt: generated, contextExpiresAt: expires,
-      refreshPending: refreshPending, retryAfterSeconds: retryAfterSeconds, candidates: values
-    )
   }
 
   private static func date(_ value: String) -> Date? {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+  }
+}
+
+extension ChargingAvailabilityRefresh: Decodable {
+  private enum Keys: CodingKey { case refreshPending, retryAfterSeconds }
+
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: Keys.self)
+    let pending = try fields.decode(Bool.self, forKey: .refreshPending)
+    let delay = try fields.decodeIfPresent(Int.self, forKey: .retryAfterSeconds)
+    guard delay.map({ pending && (1...60).contains($0) }) ?? true else {
+      throw ChargingAvailabilityError.invalidResponse
+    }
+    self.init(pending: pending, retryAfterSeconds: delay.map(TimeInterval.init))
   }
 }

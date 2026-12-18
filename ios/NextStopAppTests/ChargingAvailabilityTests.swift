@@ -459,6 +459,37 @@ final class ChargingAvailabilityTests: XCTestCase {
     }
   }
 
+  func testOperatorDisplayRechecksOnlyParksWithTheirOwnPendingStatus() async throws {
+    let final = try Fixture(), pending = try Fixture()
+    let outcome = RideCandidateSearchOutcome(
+      results: [final.result, pending.result], coverage: final.outcome().coverage,
+      availabilityContext: "context")
+    let fetcher = Fetcher { _, selections in
+      let first = selections.count == 2
+      return ChargingAvailabilityBatch(
+        generatedAt: final.now, contextExpiresAt: final.now.addingTimeInterval(300),
+        refreshPending: first, retryAfterSeconds: first ? 2 : nil,
+        candidates: try Dictionary(uniqueKeysWithValues: selections.map { item in
+          (item.id, try ParkAvailability(
+            knownAvailableCount: first ? 0 : 4, knownUnavailableCount: 0,
+            unknownCount: first ? 4 : 0, totalCount: 4, lastLiveObservationAt: first ? nil : final.now))
+        }),
+        candidateRefresh: first ? [
+          final.result.id: .init(pending: false, retryAfterSeconds: nil),
+          pending.result.id: .init(pending: true, retryAfterSeconds: 30),
+        ] : [:])
+    }
+    let controller = RideAvailabilityController(fetcher: fetcher, now: { final.now }) { seconds in
+      if seconds <= 60 { XCTAssertEqual(seconds, 30) } else { throw CancellationError() }
+    }
+    defer { controller.cancel() }
+    await controller.refresh(outcome)
+    XCTAssertEqual(fetcher.requests.count, 2)
+    XCTAssertEqual(fetcher.requests.last, pending.selection)
+    XCTAssertEqual(controller.availability(for: pending.result, operatorName: "Confirmed",
+      onDemand: true).knownAvailableCount, 4)
+  }
+
   func testPendingRetainsKnownReadingThroughConnectionLossAndTransientEmptyResponse() async throws {
     let fixture = try Fixture()
     var attempts = 0
@@ -673,6 +704,62 @@ final class ChargingAvailabilityTests: XCTestCase {
       } catch let error as ChargingAvailabilityError {
         XCTAssertEqual(error, .invalidResponse)
       }
+    }
+  }
+
+  func testScopedAvailabilityValidatesBreakdownWithoutDiscardingTheParkOnInvalidExtras() async throws {
+    let fixture = try Fixture()
+    let selection = ChargingAvailabilitySelection(
+      id: fixture.result.id, operatorNames: ["Confirmed", "Missing"], expectedChargingPoints: 6)
+    let timestamp = fixture.now.ISO8601Format()
+    let active: [String: Any] = [
+      "operatorName": "Confirmed", "refreshPending": true, "retryAfterSeconds": 12,
+      "availability": [
+        "knownAvailable": 2, "knownUnavailable": 0, "unknown": 2, "total": 4,
+        "complete": false, "observedAt": timestamp, "staleReportAt": timestamp,
+      ],
+    ]
+    let final: [String: Any] = [
+      "operatorName": "Missing", "refreshPending": false,
+      "availability": [
+        "knownAvailable": 0, "knownUnavailable": 2, "unknown": 0, "total": 2,
+        "complete": true, "observedAt": timestamp,
+      ],
+    ]
+    func decode(_ operators: Any) async throws -> ChargingAvailabilityBatch {
+      var body = mutateCandidate(try fixture.responseObject()) { candidate in
+        candidate["operatorNames"] = selection.operatorNames
+        candidate["refreshPending"] = true
+        candidate["retryAfterSeconds"] = 12
+        candidate["operators"] = operators
+        candidate["availability"] = [
+          "knownAvailable": 2, "knownUnavailable": 2, "unknown": 2, "total": 6,
+          "complete": false, "observedAt": timestamp,
+        ]
+      }
+      body["refreshPending"] = true
+      body["retryAfterSeconds"] = 2
+      let data = try JSONSerialization.data(withJSONObject: body)
+      let service = HTTPChargingAvailabilityService(
+        baseURL: URL(string: "https://example.invalid"), accessTokenProvider: TokenProvider(),
+        load: { _ in (data, response(status: 200)) })
+      return try await service.fetchAvailability(context: "context", candidates: [selection])
+    }
+    let decoded = try await decode([final, active])
+    XCTAssertEqual(decoded.refresh(for: selection.id).retryAfterSeconds, 12)
+    let rows = try XCTUnwrap(decoded.operators[selection.id])
+    XCTAssertEqual(rows["Confirmed"]?.value.staleReportAt, fixture.now)
+    XCTAssertEqual(rows["Missing"]?.value.knownUnavailableCount, 2)
+    XCTAssertEqual(rows["Missing"]?.refresh?.pending, false)
+    var wrong = final
+    wrong["availability"] = active["availability"]
+    var unrelated = final
+    unrelated["operatorName"] = "Unconfirmed"
+    for extras: Any in [[final], [active, active], [active, wrong], [active, unrelated], "malformed"] as [Any] {
+      let fallback = try await decode(extras)
+      XCTAssertNil(fallback.operators[selection.id])
+      XCTAssertEqual(fallback.candidates[selection.id]?.knownAvailableCount, 2)
+      XCTAssertEqual(fallback.refresh(for: selection.id).retryAfterSeconds, 12)
     }
   }
 

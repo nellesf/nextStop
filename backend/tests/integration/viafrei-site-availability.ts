@@ -60,6 +60,14 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     const codec = new AvailabilityContextCodec("test-only-cold-site-availability-secret");
     const signedRequest = { context: codec.encode({ projectionId, candidateKind:"park", minimumPowerKW:150,
       germanStatusPolicy:"lastReported", expiresAt:+now+3_600_000 }), candidates:[{id:park.id, operatorNames:[jet]}] };
+    const mixedRequest = { ...signedRequest, candidates: [{ id: park.id, operatorNames: ["Unrelated GmbH", jet] }] };
+    const siteOnly = new CandidateAvailability(codec, repo, {
+      signal: target => Promise.resolve(typeof target !== "string" && target.providerId === "viafrei"),
+    }, clock);
+    const cold = (await siteOnly.read(mixedRequest)).candidates[0];
+    assert.equal(cold?.refreshPending, true);
+    assert.deepEqual(cold.operators?.map(o => [o.operatorName, o.availability.unknown, o.refreshPending, o.retryAfterSeconds]),
+      [["Unrelated GmbH",1,false,undefined],[jet,2,true,2]]);
     let enqueues = 0, downloads = 0;
     const service = new CandidateAvailability(codec, repo, { signal: () => { enqueues++; return Promise.resolve(true); } }, clock);
     const offline = { read: () => { downloads++; return Promise.reject(new TypeError("fetch failed", {cause:{code:"ECONNRESET"}})); } };
@@ -67,6 +75,8 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     await refreshViaFreiSite(pool,target,offline,clock);
     const failed = await service.read(signedRequest);
     assert.equal(failed.candidates[0]?.availability.unknown,2);
+    assert.equal(failed.candidates[0]?.refreshPending,true);
+    assert.equal(failed.candidates[0]?.retryAfterSeconds,60);
     assert.equal(failed.refreshPending,true); assert.equal(failed.retryAfterSeconds,60);
     now.setTime(+now+298_500);
     assert.equal((await service.read(signedRequest)).retryAfterSeconds,2);
@@ -100,6 +110,7 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     await Promise.race([started.promise,first.then(() => assert.fail("site was not looked up"))]);
     const during = await read(150);
     assert.equal(during.siteRefreshPending,true); assert.equal(during.refreshSiteIds,undefined);
+    assert.equal((await siteOnly.read(mixedRequest)).candidates[0]?.operators?.[1]?.refreshPending,true);
     await refreshViaFreiSite(pool,target,probe,clock);
     finish.resolve(report); await first;
     await refreshViaFreiSite(pool,target,probe,clock); assert.equal(calls,1);
@@ -150,6 +161,16 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     const combined = (await read(150,[jet,"Unrelated GmbH"],"campus")).candidates[0]!.availability;
     assert.deepEqual([combined.knownAvailable,combined.knownUnavailable,combined.unknown],[1,1,1]);
     assert.equal(combined.staleReportAt,new Date(report.observedAt).toISOString());
+    const ready = (await siteOnly.read(mixedRequest)).candidates[0];
+    assert.equal(ready?.refreshPending,false);
+    assert.deepEqual(ready.operators?.map(o => [o.availability.knownAvailable, o.availability.knownUnavailable,
+      o.availability.unknown, o.availability.staleReportAt, o.refreshPending]),
+    [[0,0,1,undefined,false], [1,1,0,combined.staleReportAt,false]]);
+    now.setTime(+now+61_000);
+    const backgroundOnly = await siteOnly.read(mixedRequest);
+    assert.equal(backgroundOnly.refreshPending,true); // The legacy aggregate acknowledges a stale but complete site.
+    assert.equal(backgroundOnly.candidates[0]?.refreshPending,false);
+    now.setTime(requestClock);
 
     const refresh = async (observation: ViaFreiObservation | null) => {
       now.setTime(+now+61_000);

@@ -145,9 +145,16 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
       observedAt:changeTime,fetchedAt:changeTime,sha256:"3".repeat(64),quarantineCount:0,kind:"delta",relayCursorAt:changeTime,
     }) });
     assert.deepEqual(await counts(),[3,1,0,4]);
+    const unresolvedSources = async () => (await repo.read({ projectionId,candidateKind:"campus",minimumPowerKW:400,
+      expiresAt:+updated+3600000,germanStatusPolicy:"lastReported" },[{id:campuses[0]!.id,operatorNames:[operator]}],
+      new Date(+updated+61_000))).refreshScopes?.get(campuses[0]!.id)?.get(operator)?.providers;
+    assert.deepEqual(await unresolvedSources(),[]);
     await pool.query("UPDATE nextstop.availability_observations SET availability_state='occupied' WHERE provider_id=$1 AND provider_evse_key=$2",
       [provider,fixtures[1][1].replaceAll("*","")]);
     assert.deepEqual(await counts(),[2,1,1,4]);
+    // Both individual states are known. A new report can still resolve the
+    // ambiguity between the two possible assignments of the alternate cable.
+    assert.deepEqual(await unresolvedSources(),[provider]);
     // A competing site claiming only the secondary cable still invalidates the association.
     await pool.query(`INSERT INTO nextstop.german_site_inventories
       (provider_id,location_id,native_site_id,operator_name,postal_code,city,address,latitude,longitude,

@@ -43,7 +43,7 @@ def metadata(config, applied=False):
                                  "log_parameter_max_length_on_error": "0", "log_statement": "none",
                              }.items()]}},
         "sink": {"exclusions": [manifests["logging-exclusion"]]},
-        "queues": [{**manifests[name], "state": "RUNNING"} for name in ("queue", "site-queue")] if applied else [],
+        "queues": [{**copy.deepcopy(manifests[name]), "state": "RUNNING"} for name in ("queue", "site-queue")] if applied else [],
         "site-invoker": {"bindings": [{"role": "roles/run.invoker", "members": ["serviceAccount:" + render.account("tasks")]}]},
         "site-enqueuer": {"bindings": [{"role": "roles/cloudtasks.enqueuer", "members": ["serviceAccount:" + render.account("api")]}]},
         "schedules": [], "executions": [], "iam": {"bindings": []},
@@ -160,6 +160,8 @@ class ReleaseTests(unittest.TestCase):
         subsequent = release.definitions_plan(config, Path("/tmp/rendered"), True, site_queue_exists=True)
         self.assertNotEqual(plan["planSha256"], subsequent["planSha256"])
         self.assertEqual(plan["commands"][0][3:5], ["update", "nextstop-live"])
+        self.assertIn("--max-concurrent-dispatches=2", plan["commands"][0])
+        self.assertIn("--max-dispatches-per-second=0.1", plan["commands"][0])
         self.assertEqual(plan["commands"][1][3:5], ["create", "nextstop-sites"])
         self.assertEqual(subsequent["commands"][1][3:5], ["update", "nextstop-sites"])
         for flag in ("--max-concurrent-dispatches=2", "--max-dispatches-per-second=0.2",
@@ -190,6 +192,39 @@ class ReleaseTests(unittest.TestCase):
             retry["minBackoff"] = "60s"
             with self.assertRaisesRegex(release.ReleaseError, "sites queue"):
                 release.preflight(config, True, candidates_applied=True)
+
+    def test_existing_national_queue_upgrades_from_one_only_before_apply(self):
+        config = configuration()
+        for applied, concurrency, accepted in ((False, 1, True), (False, 3, False), (True, 1, False), (True, 2, True)):
+            with self.subTest(applied=applied, concurrency=concurrency):
+                data = metadata(config, applied=applied)
+                data["queues"] = metadata(config, applied=True)["queues"]
+                data["queues"][0]["rateLimits"]["maxConcurrentDispatches"] = concurrency
+                with patch.object(release, "json_command", side_effect=respond(data)):
+                    if accepted:
+                        release.preflight(config, True, applied, site_queue_exists=True)
+                    else:
+                        with self.assertRaisesRegex(release.ReleaseError, "live queue"):
+                            release.preflight(config, True, applied, site_queue_exists=True)
+
+    def test_live_queue_and_both_instance_limits_block_promotion_on_drift(self):
+        config = configuration()
+        for fault in ("rate", "concurrency", "target", "service-scale", "revision-scale", "worker-concurrency", "memory"):
+            with self.subTest(fault=fault):
+                data = metadata(config, applied=True)
+                queue = data["queues"][0]
+                worker = data["revisions"]["nextstop-live-" + render.release_id(config)]
+                if fault == "rate": queue["rateLimits"]["maxDispatchesPerSecond"] = 0.2
+                elif fault == "concurrency": queue["rateLimits"]["maxConcurrentDispatches"] = 3
+                elif fault == "target": queue["httpTarget"] = {"uriOverride": {}}
+                elif fault == "service-scale":
+                    row = next(s for s in data["services"] if s["metadata"]["name"] == "nextstop-live")
+                    row["metadata"]["annotations"]["run.googleapis.com/maxScale"] = "2"
+                elif fault == "revision-scale": worker["metadata"]["annotations"]["autoscaling.knative.dev/maxScale"] = "2"
+                elif fault == "worker-concurrency": worker["spec"]["containerConcurrency"] = 3
+                else: worker["spec"]["containers"][0]["resources"]["limits"]["memory"] = "2Gi"
+                with patch.object(release, "json_command", side_effect=respond(data)), self.assertRaises(release.ReleaseError):
+                    release.preflight(config, True, candidates_applied=True)
 
     def test_sites_iam_logging_limits_and_target_drift_block_promotion(self):
         config = configuration()

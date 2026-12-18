@@ -298,7 +298,7 @@ The optional minimum defaults to off for new and existing profiles and remains i
 1. Find static candidates along the actual route, apply the existing power, distance, park-size and restaurant criteria, and confirm eligible operators with the existing Apple place matcher.
 2. With the optional minimum enabled, evaluate **reported free + unknown** across all eligible operators of one charging campus. With a restaurant selected, apply the same rule to each fine park before building the final restaurant result. Occupied, reserved and out-of-service EVSEs contribute zero. Each power-qualified, deduplicated EVSE counts once.
 3. Check live status in actual driving-distance order, in batches limited by the open result slots. If a candidate fails, check the next one. Stop when five results qualify and no remaining candidate can displace the fifth. A straight-line lower bound can prove this only when it is strictly greater than the fifth driving distance. Restaurant groups may require additional static pages to establish their membership and the distance of their nearest qualifying park.
-4. On iPhone and CarPlay, show reported free and unknown EVSEs for each displayed operator alongside its navigation option (owner decision, 2026-12-08). A restaurant result combines that operator's counts across the qualifying parks in the result. A current search reading for the same candidate and operator can be reused. For a mixed park, request each displayed operator's count through the signed availability endpoint. A missing breakdown contributes unknown EVSEs to the affected operator's row. Later display updates preserve the completed search and Apple navigation targets.
+4. On iPhone and CarPlay, show reported free and unknown EVSEs for each displayed operator alongside its navigation option (owner decision, 2026-12-08). A restaurant result combines that operator's counts across the qualifying parks in the result. A current search reading for the same candidate and operator can be reused. The signed endpoint can return the complete operator breakdown for a mixed park alongside the total. Count each selected EVSE once in both views. A missing breakdown contributes unknown EVSEs to the affected operator's row until a separate read resolves it. Later display updates preserve the completed search and Apple navigation targets.
 
 With the minimum enabled, a pending lookup is part of the search. If the
 confirmed free count is below the minimum and the remaining unknown points
@@ -308,8 +308,8 @@ shared 40-second live check to expire before publishing results (owner decision,
 and any restart of the signed search. Route calculations and Apple place checks
 are separate. Recheck only undecided parks, respecting the server's retry delay.
 At the deadline, retain each current reading and count the unresolved remainder
-as unknown. Do not restart the check when displaying results. A mixed park can
-still need one read per operator to split its totals. If a
+as unknown. Do not restart the check when displaying results. Fall back to
+one read per operator only when a mixed park lacks a usable breakdown. If a
 park fails, fill its slot from the next candidates in driving-distance order.
 The search can accept a park immediately when enough points are confirmed
 free and reject it when even all unknown points would leave it short.
@@ -318,13 +318,27 @@ With the optional minimum off, availability remains informational and the app ca
 
 On Staging a separate private Cloud Run service and queue handle at most two
 site lookups concurrently (owner decision, 2026-12-18). A large catalogue
-update cannot occupy either of these slots. The national worker keeps its
-single dispatch limit. German task names use the issue minute of the signed
+update cannot occupy either of these slots. German task names use the issue minute of the signed
 search and the public refresh target. Rereading a result in a later minute
 does not enqueue the same work again. Swiss data can expire mid-search and
 retains the rolling task window. For Swiss demand, [ADR 0019](0019-demand-driven-staging-ingestion.md)
 defines the bounded set of public EVSE keys and status requests. No search
 token is included in a task.
+
+The owner approved four search optimizations on 2026-12-18.
+
+- Reuse a prepared read plan on each physical database connection. Bind the
+  selected operators, candidate IDs, projection, power and timestamps anew.
+- On Staging, the existing national queue can dispatch two jobs to one worker
+  at the original rate. Jobs take turns at a shared source, including reading
+  response bodies and respecting throttling. A second job for the same
+  provider still needs its lease. Production keeps its single dispatch.
+- Return separate pending and retry hints for each selected park. A pending
+  source elsewhere in the batch cannot delay an already resolved park. Honor
+  endpoint-wide throttling and the shared deadline. Older responses retain
+  their batch-level fallback.
+- Read the park totals and operator counts together. Reuse an exact, complete
+  breakdown for the initial display. Keep the park as the unit of eligibility.
 
 ## Attribution and operations
 

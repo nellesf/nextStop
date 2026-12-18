@@ -88,13 +88,23 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   // Every checkout uses the real API pool contract on a read-only database session.
   const readOnlyPool = new Pool({ ...pool.options, max: 1, options: "-c default_transaction_read_only=on -c jit=on" });
   try {
-    const sessionState = async () => (await readOnlyPool.query<{ pid: number; jit: string; ro: string }>(
-      "SELECT pg_backend_pid() AS pid, current_setting('jit') AS jit, current_setting('transaction_read_only') AS ro"
+    const sessionState = async () => (await readOnlyPool.query<{ pid: number; jit: string; ro: string; mode: string }>(
+      `SELECT pg_backend_pid() AS pid, current_setting('jit') AS jit,
+        current_setting('transaction_read_only') AS ro, current_setting('plan_cache_mode') AS mode`
     )).rows[0];
     const before = await sessionState();
     assert.equal(before?.jit, "on"); assert.equal(before?.ro, "on");
     const readOnly = new PostgresCandidateAvailability(readOnlyPool);
     assert.equal((await readOnly.read(context, selection, now)).candidates[0]?.availability.total, 2);
+    // The prepared plan survives COMMIT. Operator, power, clock and eligibility
+    // are still evaluated on every call, even on a reused connection.
+    const hidden = await readOnly.read({ ...context, minimumPowerKW: 50 }, [{ id: campusId, operatorNames: ["Hidden"] }], now);
+    assert.deepEqual(hidden.candidates, low.candidates);
+    assert.deepEqual((await readOnly.read(reportedContext, selection, swissExpiry)).candidates, atExpiry.candidates);
+    const usage = await readOnlyPool.query<{ generic: number; custom: number }>(
+      `SELECT generic_plans::int AS generic, custom_plans::int AS custom FROM pg_prepared_statements
+       WHERE name = 'nextstop_park_availability_v2'`);
+    assert.deepEqual(usage.rows, [{ generic: 3, custom: 0 }]);
     assert.deepEqual(await sessionState(), before);
     await assert.rejects(readOnly.read(context, [{id: "invalid-uuid", operatorNames: ["Operator"]}], now), /uuid/u);
     assert.deepEqual(await sessionState(), before);

@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { unconfirmedCatalogueRetrySeconds, type GermanLiveCursor, type GermanLiveProviderId } from "../../domain/live-provider.js";
 import { readJSON, type DownloadByteBudget } from "./read-json.js";
+import { TransferSlot } from "./transfer-slot.js";
 import { InventoryDrift, observeRelayRetries, readRelayPages, relayDownloadTimeoutMs, withRelayBackoff } from "./relay-pages.js";
 import { RelayError, relayFailure, type GermanSiteInventoryReporter } from "./relay-diagnostics.js";
 import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
@@ -42,11 +43,18 @@ async function evseInventoryAnchor(url: URL, fetcher: typeof fetch, signal: Abor
 
 interface FeedOptions {
   readonly fetchImplementation?: typeof fetch;
+  readonly slots?: { readonly relay: TransferSlot; readonly publication: TransferSlot };
   readonly now?: () => Date;
   readonly cursor?: GermanLiveCursor;
   readonly unconfirmedCatalogAt?: string;
   readonly reportInventory?: GermanSiteInventoryReporter;
   readonly waitForInventoryChange?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+/** Inject one instance per worker, shared across every provider and every task. */
+export function sharedGermanDownloader(): typeof downloadGermanLiveFeed {
+  const slots = { relay: new TransferSlot(), publication: new TransferSlot() };
+  return (provider, options) => downloadGermanLiveFeed(provider, { ...options, slots });
 }
 
 export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, options: FeedOptions = {}): Promise<GermanLiveFeed> {
@@ -70,7 +78,7 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
   };
   try {
     // The bulk relay can still return 429 after two attempts on the same national page.
-    const relayFetcher = withRelayBackoff(fetcher, undefined, provider === "ionity_ecomovement" ? 3 : 2);
+    const relayFetcher = withRelayBackoff(fetcher, undefined, provider === "ionity_ecomovement" ? 3 : 2, options.slots?.relay);
     const ecoMovement = provider === "ionity_ecomovement";
     const deadline = AbortSignal.timeout(ecoMovement ? ecoMovementCatalogueDeadlineMs : catalogueDeadlineMs);
     const budget = ecoMovement ? { remainingBytes: 64 * MiB } : undefined;
@@ -94,7 +102,8 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
   } catch (error) {
     if (provider !== "chargecloud" && provider !== "tesla_de") throw error;
     const url = `https://mobilithek.info/mdp-api/mdp-conn-server/v1/publication/${directPublications[provider].publication}/file/noauth`;
-    const payload = await readJSON(url, fetcher, AbortSignal.timeout(10_000), 24 * MiB);
+    const direct = options.slots ? withRelayBackoff(fetcher, undefined, 0, options.slots.publication) : fetcher;
+    const payload = await readJSON(url, direct, AbortSignal.timeout(10_000), 24 * MiB);
     const feed = readGermanDatex(provider, payload, now().toISOString());
     // DATEX describes status. It has no list of civic addresses, equipment or
     // competing sites. Keep the original OCPI receipt and cursor on transport

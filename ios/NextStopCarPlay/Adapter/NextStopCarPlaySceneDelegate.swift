@@ -754,6 +754,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
       return
     }
     availabilityContext = outcome.availabilityContext
+    availability.prepareForDisplay(outcome)
     let presentation = presenter.results(
       outcome, criteria: criteria, isLoading: operatorAvailabilityIsLoading, availability: operatorAvailability)
     resultsByID = Dictionary(

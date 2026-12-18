@@ -1,12 +1,19 @@
 import { gunzipSync } from "node:zlib";
 import { RelayError } from "./relay-diagnostics.js";
+import type { TransferSlot } from "./transfer-slot.js";
 
 /** A worker can discard a partial generation, but its transfer still consumes the task's budget. */
 export interface DownloadByteBudget {
   remainingBytes: number;
 }
 
-export async function readJSON(url: string, fetcher: typeof fetch, signal: AbortSignal, limit: number,
+export function readJSON(url: string, fetcher: typeof fetch & { readonly transferSlot?: TransferSlot },
+  signal: AbortSignal, limit: number, countBytes?: (size: number) => void, budget?: DownloadByteBudget): Promise<unknown> {
+  const read = () => readResponse(url, fetcher, signal, limit, countBytes, budget);
+  return fetcher.transferSlot ? fetcher.transferSlot.run(signal, read) : read();
+}
+
+async function readResponse(url: string, fetcher: typeof fetch, signal: AbortSignal, limit: number,
   countBytes?: (size: number) => void, budget?: DownloadByteBudget): Promise<unknown> {
   const maximum = Math.min(limit, budget?.remainingBytes ?? limit);
   const tooLarge = () => maximum < limit || maximum <= 0

@@ -26,6 +26,7 @@ final class RideAvailabilityController: ObservableObject {
     var nextRead: Date
     var pendingReads = 0
     var consecutiveFailures = 0
+    var sharedPending = false
   }
   @Published private var readings: [ChargingAvailabilitySelection: Reading] = [:]
   @Published private var loading: Set<ChargingAvailabilitySelection> = []
@@ -51,6 +52,17 @@ final class RideAvailabilityController: ObservableObject {
     stopTasks()
     loading = []
     readings = [:]
+  }
+
+  /// Seed the first iPhone render and CarPlay template before their async refresh starts.
+  func prepareForDisplay(_ outcome: RideCandidateSearchOutcome) {
+    guard let context = outcome.availabilityContext, startedContext != context,
+      !outcome.initialAvailability.isEmpty else { return }
+    stopTasks()
+    readings = [:]
+    startedContext = context
+    let missing = missingSelections(outcome, at: now())
+    loading = fetcher == nil ? [] : Set(missing)
   }
 
   private func stopTasks() {
@@ -126,6 +138,29 @@ final class RideAvailabilityController: ObservableObject {
       validUntil: hasReportedValidity ? deadlines.min() : nil, staleReportAt: staleReports.min())
   }
 
+  private func missingSelections(
+    _ outcome: RideCandidateSearchOutcome, at displayTime: Date
+  ) -> [ChargingAvailabilitySelection] {
+    let selections = outcome.results.flatMap(ChargingAvailabilitySelection.operatorSelections)
+    let operatorCounts = Dictionary(grouping: selections, by: \.id).mapValues(\.count)
+    return selections.filter { selection in
+      let initial = outcome.initialReading(for: selection)
+      if let initial, initial.expiresAt > displayTime, readings[selection] == nil {
+        readings[selection] = (initial.value, initial.expiresAt)
+      }
+      if readings[selection]?.value.isComplete == true { return false }
+      if let retryAt = outcome.availabilityRetryAt, retryAt > displayTime { return false }
+      // Older backends can omit a mixed park's breakdown. A timeout permits one
+      // missing breakdown read, never a second poll of a supplied operator.
+      if outcome.liveCheckTimedOut {
+        return initial == nil && operatorCounts[selection.id, default: 0] > 1
+      }
+      guard let initial else { return true }
+      return initial.refreshPending || initial.refreshAfter <= displayTime
+        || (initial.value.unknownCount < initial.value.totalCount && initial.expiresAt <= displayTime)
+    }
+  }
+
   func refresh(
     _ outcome: RideCandidateSearchOutcome,
     isActive: Bool = true,
@@ -152,29 +187,14 @@ final class RideAvailabilityController: ObservableObject {
         generation: currentGeneration, snapshotDeadlines: deadlines, onChange: onChange)
       return
     }
-    let selections = outcome.results.flatMap(ChargingAvailabilitySelection.operatorSelections)
-    let operatorCounts = Dictionary(grouping: selections, by: \.id).mapValues(\.count)
-    let missing = selections.filter { selection in
-      let initial = outcome.initialAvailability[selection]
-      if let initial, initial.expiresAt > displayTime, readings[selection] == nil {
-        readings[selection] = (initial.value, initial.expiresAt)
-      }
-      if readings[selection]?.value.isComplete == true { return false }
-      if let retryAt = outcome.availabilityRetryAt, retryAt > displayTime { return false }
-      // The filter already used its shared deadline. A mixed park can still
-      // need one breakdown read, but must not start another polling cycle.
-      if outcome.liveCheckTimedOut { return operatorCounts[selection.id, default: 0] > 1 }
-      guard let initial else { return true }
-      return initial.refreshPending || initial.refreshAfter <= displayTime
-        || (initial.value.unknownCount < initial.value.totalCount && initial.expiresAt <= displayTime)
-    }
+    let missing = missingSelections(outcome, at: displayTime)
     loading = fetcher == nil ? [] : Set(missing)
     onChange()
     scheduleExpiration(generation: currentGeneration, onChange: onChange)
     guard let fetcher, !missing.isEmpty else { return }
     var schedule: [ChargingAvailabilitySelection: ScheduledRead] = [:]
     for selection in missing {
-      let initial = outcome.initialAvailability[selection]
+      let initial = outcome.initialReading(for: selection)
       let nextRead = initial?.refreshPending == true ? initial?.refreshAfter : nil
       schedule[selection] = ScheduledRead(nextRead: nextRead ?? displayTime)
     }
@@ -213,7 +233,8 @@ final class RideAvailabilityController: ObservableObject {
       guard !Task.isCancelled, generation == expectedGeneration, pollTime < deadline else { return }
       let due = schedule.compactMap { $0.value.nextRead <= pollTime ? $0.key : nil }
       let batches = ChargingAvailabilitySelection.displayBatches(due).flatMap { batch in
-        ChargingAvailabilitySelection.retryBatches(batch, pass: pass)
+        let legacy = batch.contains { schedule[$0]?.sharedPending == true }
+        return ChargingAvailabilitySelection.retryBatches(batch, pass: legacy ? pass : 0)
       }.sorted { lhs, rhs in
         // After an endpoint-wide backoff, let previously deferred batches go first.
         lhs.compactMap { schedule[$0]?.nextRead }.min()! < rhs.compactMap { schedule[$0]?.nextRead }.min()!
@@ -232,9 +253,11 @@ final class RideAvailabilityController: ObservableObject {
           for selection in batch {
             guard let value = response.candidates[selection.id] else { continue }
             store(value, for: selection, from: response)
-            if allowRetries, response.refreshPending, !value.isComplete, var entry = schedule[selection] {
+            let refresh = response.refresh(for: selection.id)
+            if allowRetries, refresh.pending, !value.isComplete, var entry = schedule[selection] {
               let delay = Self.retryDelays[min(entry.pendingReads, Self.retryDelays.count - 1)]
-              entry.nextRead = pollTime.addingTimeInterval(max(delay, response.retryAfterSeconds ?? 0))
+              entry.nextRead = pollTime.addingTimeInterval(max(delay, refresh.retryAfterSeconds ?? 0))
+              entry.sharedPending = response.candidateRefresh[selection.id] == nil
               entry.pendingReads += 1
               entry.consecutiveFailures = 0
               schedule[selection] = entry
@@ -275,7 +298,8 @@ final class RideAvailabilityController: ObservableObject {
     from response: ChargingAvailabilityBatch
   ) {
     let displayTime = now()
-    if response.refreshPending, let previous = readings[selection], previous.expiresAt > displayTime,
+    if response.refresh(for: selection.id).pending,
+      let previous = readings[selection], previous.expiresAt > displayTime,
       value.unknownCount > previous.value.unknownCount,
       value.knownAvailableCount <= previous.value.knownAvailableCount,
       value.knownUnavailableCount <= previous.value.knownUnavailableCount

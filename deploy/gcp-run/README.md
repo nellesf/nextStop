@@ -20,14 +20,15 @@ full shadow import must be measured before accepting the migration.
 | `nextstop-gateway` | `dist/src/gateway-server.js` | `nextstop-run-gateway` | None; invokes only API and auth |
 | `nextstop-api` | `dist/src/server.js` | `nextstop-run-api` | Read-only search DSN, restricted support DSN, snapshot and access-token keys |
 | `nextstop-auth` | `dist/src/auth-server.js` | `nextstop-run-auth` | Auth DSN and access-token key |
-| `nextstop-live` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN; one task at a time |
+| `nextstop-live` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent provider tasks on staging |
 | `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent ViaFrei tasks on staging |
 | `nextstop-broker` | `dist/src/simulator-token-server.js` | `nextstop-run-broker` | Access-token key only; no database |
 
 All identities are service accounts in the isolated staging project. Each service
 uses one vCPU, port 8080, request-based CPU and zero to one instance.
 The live worker has 1 GiB of memory for the German catalogue and database publication.
-The other services have 512 MiB each. The maximum instance count controls concurrency.
+The other services have 512 MiB each. The live worker shares a two-connection
+publication pool and a single control connection between provider tasks.
 Readiness is tested explicitly; platform probes use `/health` and do not poll the
 database. Cloud Run supplies `PORT`; the image binds `0.0.0.0`.
 
@@ -92,9 +93,18 @@ validation. Use a dedicated cache bucket with uniform access, public access
 prevention, no versioning/soft delete, and a finite lifecycle such as90days. This
 can cause an occasional safe redownload for objects unchanged beyond90days.
 
-The private `nextstop-live` queue permits one concurrent dispatch at 0.1 dispatches
-per second. The Eco-Movement task can run for nine minutes to read its German
-catalogue sequentially. Other providers retain their five-minute task deadlines.
+The private `nextstop-live` queue permits two concurrent dispatches on staging
+and one on production. Both retain a rate of 0.1 dispatches per second. The
+Eco-Movement task can run for nine minutes to read its German catalogue.
+Other providers retain their five-minute task deadlines. On staging one worker
+handles both tasks. It serializes MobiData page transfers in arrival order
+through body completion or cancellation and shares HTTP 429 backoff and
+`Retry-After` across providers. Mobilithek fallback downloads have their own
+single slot. Each provider still needs its database lease. The slots and
+cooldowns are process-local. Switch live revisions with the queue idle.
+Before promotion the preflight checks the live queue, both instance caps and
+the candidate worker limits. Only the pre-apply inspection accepts the older
+single-dispatch staging queue.
 The staging API routes new ViaFrei requests to the independent `nextstop-sites`
 queue using `SITE_REFRESH_TASK_QUEUE` and `SITE_REFRESH_TASK_TARGET`. Its worker
 accepts only site tasks (`LIVE_REFRESH_SCOPE=sites`). It uses its own stable

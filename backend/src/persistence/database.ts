@@ -7,6 +7,7 @@ export interface DatabasePoolOptions {
   readonly queryTimeoutMilliseconds?: number;
   readonly statementTimeoutMilliseconds?: number;
   readonly connectionTimeoutMilliseconds?: number;
+  readonly reusePreparedPlans?: boolean;
 }
 
 export function createDatabasePool(
@@ -35,7 +36,9 @@ export function databasePoolConfiguration(
     // A suspended remote database may need to resume before accepting a socket.
     connectionTimeoutMillis: cloud ? Math.max(options.connectionTimeoutMilliseconds ?? 10_000, 10_000)
       : options.connectionTimeoutMilliseconds ?? 5_000,
-    idleTimeoutMillis: cloud ? 1_000 : 30_000,
+    // The availability API rereads pending parks after 2–15 seconds. Dropping
+    // its connection after one second also drops its session-local query plan.
+    idleTimeoutMillis: cloud ? (options.reusePreparedPlans ? 20_000 : 1_000) : 30_000,
     application_name: options.applicationName ?? "nextstop-backend",
   };
   const transport = environment.DATABASE_TRANSPORT ?? "direct-tls";

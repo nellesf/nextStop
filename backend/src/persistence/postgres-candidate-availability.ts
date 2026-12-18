@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import type { ParkAvailability } from "../domain/candidate-search.js";
 import type { LiveProviderId } from "../domain/live-provider.js";
 import { germanReadingKeySQL } from "./chargepoint-outlet-identity.js";
 import { pointLiveProvidersSQL } from "./point-live-providers.js";
@@ -6,10 +7,11 @@ import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-si
 import { siteInventoryMembershipsSQL } from "./site-inventory-availability.js";
 import { eroundDirectoryParameter, viaFreiTargetsSQL, viaFreiOperatorSQL } from "./viafrei-targets.js";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext,
-  type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection } from "../application/candidate-availability.js";
+  type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection,
+  type OperatorRefreshScope } from "../application/candidate-availability.js";
 
 interface Row {
-  readonly id: string; readonly operatorNames: string[]; readonly total: number;
+  readonly id: string; readonly operatorName: string; readonly total: number;
   readonly knownAvailable: number; readonly knownUnavailable: number; readonly observedAt: Date | null;
   readonly swissObservedAt: Date | null;
   readonly swissEVSEKey: string[] | null;
@@ -20,6 +22,29 @@ interface Row {
   readonly siteRetryAt: Date | null;
   readonly missingStatusSiteIds: string[];
   readonly refreshProviders: LiveProviderId[];
+  readonly unresolvedProviders: LiveProviderId[];
+  readonly unresolvedSwissEVSEKeys: string[];
+  readonly unresolvedSiteIds: string[];
+  readonly unresolvedSitePending: boolean;
+}
+
+function availability(rows: readonly Row[], context: AvailabilityContext): ParkAvailability {
+  let total = 0, knownAvailable = 0, knownUnavailable = 0;
+  let observed = Infinity, staleReport = Infinity, validUntil = context.expiresAt;
+  for (const row of rows) {
+    if (row.total < 1 || row.knownAvailable + row.knownUnavailable > row.total) throw new InvalidAvailabilityContextError();
+    total += row.total;
+    knownAvailable += row.knownAvailable;
+    knownUnavailable += row.knownUnavailable;
+    if (row.observedAt) observed = Math.min(observed, +row.observedAt);
+    if (row.staleReportAt) staleReport = Math.min(staleReport, +row.staleReportAt);
+    if (row.swissObservedAt) validUntil = Math.min(validUntil, +row.swissObservedAt + availabilityLimits.maximumAgeSeconds * 1_000);
+  }
+  const unknown = total - knownAvailable - knownUnavailable;
+  return { knownAvailable, knownUnavailable, unknown, total, complete: unknown === 0,
+    ...(Number.isFinite(staleReport) ? { staleReportAt: new Date(staleReport).toISOString() } : {}),
+    ...(context.germanStatusPolicy === "lastReported" && Number.isFinite(observed) ? { validUntil: new Date(validUntil).toISOString() } : {}),
+    ...(Number.isFinite(observed) ? { observedAt: new Date(observed).toISOString() } : {}) };
 }
 
 /** Read-only, bounded by selected public candidates. Canonical EVSE ownership matches the power projections. */
@@ -33,33 +58,40 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
       context.minimumPowerKW, JSON.stringify(candidates), new Date(now.getTime() - availabilityLimits.maximumAgeSeconds * 1_000),
       new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now, reviewedSiteParameter,
       context.germanStatusPolicy === "lastReported",eroundDirectoryParameter]);
-    if (result.rows.length !== candidates.length || result.rows.some((row) => {
-      const requested = candidates.find(({ id }) => id === row.id);
-      return requested === undefined || row.operatorNames.length !== requested.operatorNames.length ||
-        !requested.operatorNames.every((name) => row.operatorNames.includes(name));
-    })) throw new InvalidAvailabilityContextError();
+    if (result.rows.length !== candidates.reduce((n, candidate) => n + candidate.operatorNames.length, 0)) {
+      throw new InvalidAvailabilityContextError();
+    }
+    const grouped = new Map<string, Map<string, Row>>();
+    for (const row of result.rows) {
+      const byOperator = grouped.get(row.id) ?? new Map<string, Row>();
+      if (byOperator.has(row.operatorName)) throw new InvalidAvailabilityContextError();
+      byOperator.set(row.operatorName, row);
+      grouped.set(row.id, byOperator);
+    }
     // Retention can begin between validation and aggregation; never return partially pruned counts.
     const retained = await this.pool.query(`SELECT id FROM nextstop.projection_versions
       WHERE id = $1 AND status IN ('active','retired') AND search_pruned_at IS NULL`, [context.projectionId]);
     if (retained.rowCount !== 1) throw new InvalidAvailabilityContextError();
+    const refreshScopes = new Map<string, Map<string, OperatorRefreshScope>>();
     const values: AvailabilityResponse["candidates"] = candidates.map((selection) => {
-      const row = result.rows.find(({ id }) => id === selection.id);
-      if (row === undefined) throw new InvalidAvailabilityContextError();
-      const unknown = row.total - row.knownAvailable - row.knownUnavailable;
-      const validUntil = row.swissObservedAt === null ? context.expiresAt : Math.min(context.expiresAt,
-        row.swissObservedAt.getTime() + availabilityLimits.maximumAgeSeconds * 1_000);
-      return { ...selection, availability: { knownAvailable: row.knownAvailable, knownUnavailable: row.knownUnavailable,
-        unknown, total: row.total, complete: unknown === 0,
-        ...(row.staleReportAt == null ? {} : { staleReportAt: row.staleReportAt.toISOString() }),
-        ...(context.germanStatusPolicy === "lastReported" && row.observedAt !== null ? { validUntil: new Date(validUntil).toISOString() } : {}),
-        ...(row.observedAt === null ? {} : { observedAt: row.observedAt.toISOString() }) } };
+      const scopes = new Map<string, OperatorRefreshScope>();
+      const rows = selection.operatorNames.map(name => {
+        const row = grouped.get(selection.id)?.get(name);
+        if (!row) throw new InvalidAvailabilityContextError();
+        scopes.set(name, { providers: row.unresolvedProviders, swissEVSEKeys: row.unresolvedSwissEVSEKeys,
+          siteIds: row.unresolvedSiteIds, siteRefreshPending: row.unresolvedSitePending, siteRetryAt: row.siteRetryAt });
+        return row;
+      });
+      refreshScopes.set(selection.id, scopes);
+      return { ...selection, availability: availability(rows, context),
+        ...(rows.length > 1 ? { operators: rows.map(row => ({ operatorName: row.operatorName, availability: availability([row], context) })) } : {}) };
     });
     const refreshSiteIds = [...new Set(result.rows.flatMap((row) => row.refreshSiteIds))];
     const swissEVSEKeys = [...new Set(result.rows.flatMap(row => row.swissEVSEKey ?? []))];
     const powerGroupSiteIds = [...new Set(result.rows.flatMap((row) => row.powerGroupSiteIds))];
     const missingStatusSiteIds = result.rows.flatMap((row) => row.missingStatusSiteIds);
     const retryAt = Math.min(...result.rows.flatMap((row) => row.siteRetryAt ? [row.siteRetryAt.getTime()] : []));
-    return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort(),
+    return { candidates: values, refreshScopes, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort(),
       ...(swissEVSEKeys.length ? { swissEVSEKeys } : {}),
       ...(refreshSiteIds.length ? { refreshSiteIds } : {}),
       ...(powerGroupSiteIds.length ? { powerGroupSiteIds } : {}),
@@ -68,14 +100,15 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
       ...(result.rows.some((row) => row.siteRefreshPending) ? { siteRefreshPending: true } : {}) };
   }
 
-  // PostgreSQL otherwise compiles hundreds of expressions for a handful of signed candidates.
-  // The setting must be in effect when PostgreSQL plans this parameterized statement.
+  // Keep the plan on the physical pool connection. Only the plan is shared:
+  // every read binds its own projection, selections, power and observation times.
+  // Both planner settings revert at the end of the read-only transaction.
   private async readBoundedInventory(values: unknown[]) {
     const client = await this.pool.connect();
     let discard = false;
     try {
-      await client.query("BEGIN READ ONLY; SET LOCAL jit = off");
-      const result = await client.query<Row>(availabilityQuery, values);
+      await client.query("BEGIN READ ONLY; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan");
+      const result = await client.query<Row>({ name: "nextstop_park_availability_v2", text: availabilityQuery, values });
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -104,7 +137,7 @@ WITH requested AS (
   JOIN nextstop.charging_park_location_memberships membership
     ON membership.projection_id = campus.projection_id AND membership.park_id = campus.park_id
 ), register_memberships AS (
-  SELECT locations.id, point.charging_point_id, location.operator_name, ${germanReadingKeySQL} AS provider_evse_key,
+  SELECT locations.id, locations.location_id, point.charging_point_id, location.operator_name, ${germanReadingKeySQL} AS provider_evse_key,
     ${pointLiveProvidersSQL("$7","snap.status='active'")} AS live_provider_ids,
     CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
       WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id
@@ -126,6 +159,7 @@ WITH requested AS (
       THEN 'unknown' ELSE min(observation.availability_state) END AS state,
     min(observation.observed_at) FILTER (WHERE observation.availability_state <> 'unknown') AS observed_at,
     count(observation.source_reference) > 0 AS has_observation,
+    array_agg(DISTINCT source.provider_id) FILTER (WHERE observation.source_reference IS NOT NULL) AS reporting_providers,
     min(LEAST(observation.observed_at, snapshot.observed_at)) FILTER (
       WHERE source.provider_id = 'ich_tanke_strom' AND observation.availability_state <> 'unknown') AS swiss_observed_at,
     min(membership.provider_evse_key) FILTER (WHERE source.provider_id = 'ich_tanke_strom'
@@ -171,55 +205,81 @@ WITH requested AS (
 ), selected_evses AS (
   SELECT evses.* FROM evses JOIN requested ON requested.id = evses.id
     AND evses.operator_name = ANY(requested."operatorNames")
-), possible_shared_totals AS (
+), reviewed_cabinets AS (
   -- The reviewed cabinet has two CCS outlets and one alternate cable. Exactly one
   -- CCS state must be replaced with its combined state. Across the two possible
   -- wirings, count the lowest supported free and unavailable totals independently.
-  SELECT id, sum(available)::int AS available, sum(unavailable)::int AS unavailable,
-    min(observed_at) FILTER (WHERE available + unavailable > 0) AS observed_at FROM (
-    SELECT id, possible_shared_site,
-      sum(ccs_free) + min(shared_free - ccs_free) AS available,
-      sum(ccs_unavailable) + min(shared_unavailable - ccs_unavailable) AS unavailable,
-      min(observed_at) AS observed_at
-    FROM selected_evses CROSS JOIN LATERAL (SELECT
-      (ccs_state IS NOT DISTINCT FROM 'available')::int AS ccs_free,
-      (state IS NOT DISTINCT FROM 'available')::int AS shared_free,
-      ((ccs_state IN ('occupied','reserved','out_of_service')) IS TRUE)::int AS ccs_unavailable,
-      ((state IN ('occupied','reserved','out_of_service')) IS TRUE)::int AS shared_unavailable
-    ) states WHERE possible_shared_site IS NOT NULL GROUP BY id, possible_shared_site
-  ) reviewed_cabinets GROUP BY id
+  SELECT id, operator_name, possible_shared_site, count(*) AS total,
+    sum(ccs_free) + min(shared_free - ccs_free) AS available,
+    sum(ccs_unavailable) + min(shared_unavailable - ccs_unavailable) AS unavailable,
+    min(observed_at) AS observed_at
+  FROM selected_evses CROSS JOIN LATERAL (SELECT
+    (ccs_state IS NOT DISTINCT FROM 'available')::int AS ccs_free,
+    (state IS NOT DISTINCT FROM 'available')::int AS shared_free,
+    ((ccs_state IN ('occupied','reserved','out_of_service')) IS TRUE)::int AS ccs_unavailable,
+    ((state IN ('occupied','reserved','out_of_service')) IS TRUE)::int AS shared_unavailable
+  ) states WHERE possible_shared_site IS NOT NULL GROUP BY id, operator_name, possible_shared_site
+), possible_shared_totals AS (
+  SELECT id, operator_name, sum(available)::int AS available, sum(unavailable)::int AS unavailable,
+    min(observed_at) FILTER (WHERE available + unavailable > 0) AS observed_at
+  FROM reviewed_cabinets GROUP BY id, operator_name
 ), ${viaFreiTargetsSQL}, site_totals AS (
-  SELECT id, sum(known_available)::int AS available, sum(known_unavailable)::int AS unavailable,
+  SELECT id, operator_name, sum(known_available)::int AS available, sum(known_unavailable)::int AS unavailable,
     min(observed_at) AS observed_at,
     min(observed_at) FILTER (WHERE reported_stale AND known_available + known_unavailable > 0) AS stale_report_at,
     array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh) AS refresh_sites,
     array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh AND requires_group) AS group_sites,
     array_agg(DISTINCT anchor_id ORDER BY anchor_id) FILTER (WHERE needs_refresh AND missing_status) AS missing_sites,
+    array_agg(DISTINCT anchor_id) FILTER (WHERE needs_refresh AND known_available + known_unavailable < cardinality(evse_keys)) AS unresolved_sites,
     min(retry_at) AS retry_at,
+    bool_or(refresh_pending AND known_available + known_unavailable < cardinality(evse_keys)) AS unresolved_pending,
     bool_or(refresh_pending) AS refresh_pending
-  FROM viafrei_targets GROUP BY id
+  FROM viafrei_targets GROUP BY id, operator_name
+), provider_demand AS (
+  -- A stale feed for a known point does not make a different point resolvable.
+  -- When reports conflict, only a contributor can change that conflict.
+  SELECT evse.id, evse.operator_name, source.provider,
+    coalesce(cabinet.available + cabinet.unavailable < cabinet.total, evse.state = 'unknown')
+      AND (NOT evse.has_observation OR source.provider = ANY(evse.reporting_providers)) AS can_resolve
+  FROM selected_evses evse CROSS JOIN LATERAL unnest(evse.refresh_providers) source(provider)
+  LEFT JOIN reviewed_cabinets cabinet USING (id,operator_name,possible_shared_site)
+  WHERE NOT $9 OR evse.has_observation OR (coalesce(${viaFreiOperatorSQL("evse.operator_name")},'') NOT IN ('jet','edri')
+    AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=evse.id AND t.operator_name=evse.operator_name
+      AND evse.evse_key=ANY(t.evse_keys)))
+  UNION ALL
+  SELECT catalog.id, catalog.operator_name, catalog.provider, EXISTS (
+    SELECT FROM register_memberships reg JOIN selected_evses evse USING (id,operator_name,evse_key)
+    WHERE reg.id=catalog.id AND reg.operator_name=catalog.operator_name AND evse.state='unknown' AND NOT evse.has_observation
+      AND (reg.location_id=catalog.location_id OR (catalog.location_id IS NULL AND EXISTS (
+        SELECT FROM plenitude_points p WHERE p.id=reg.id AND p.charging_point_id=reg.charging_point_id))))
+  FROM catalog_refresh catalog
+  WHERE coalesce(${viaFreiOperatorSQL("catalog.operator_name")},'') NOT IN ('jet','edri')
+    AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=catalog.id AND t.operator_name=catalog.operator_name
+      AND catalog.location_id=ANY(t.member_ids))
+), provider_totals AS (
+  SELECT id, operator_name, array_agg(DISTINCT provider) AS providers,
+    array_agg(DISTINCT provider) FILTER (WHERE can_resolve) AS unresolved_providers
+  FROM provider_demand GROUP BY id, operator_name
 ), candidate_totals AS (
-SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS "operatorNames", count(*)::int AS total,
+SELECT selected.id, selected.operator_name, count(*)::int AS total,
   count(*) FILTER (WHERE possible_shared_site IS NULL AND state = 'available')::int AS available,
   count(*) FILTER (WHERE possible_shared_site IS NULL AND state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
   min(observed_at) FILTER (WHERE possible_shared_site IS NULL AND state <> 'unknown') AS observed_at,
   min(swiss_observed_at) FILTER (WHERE state <> 'unknown') AS "swissObservedAt",
   array_agg(DISTINCT swiss_refresh_key) FILTER (WHERE swiss_refresh_key IS NOT NULL) AS "swissEVSEKey",
-  ARRAY(SELECT unnest(evse.refresh_providers) FROM selected_evses evse WHERE evse.id = selected.id
-      AND (NOT $9 OR evse.has_observation OR (coalesce(${viaFreiOperatorSQL("evse.operator_name")},'') NOT IN ('jet','edri')
-        AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=evse.id AND t.operator_name=evse.operator_name
-          AND evse.evse_key=ANY(t.evse_keys))))
-    UNION SELECT catalog.provider FROM catalog_refresh catalog WHERE catalog.id=selected.id
-      AND coalesce(${viaFreiOperatorSQL("catalog.operator_name")},'') NOT IN ('jet','edri')
-      AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=catalog.id AND t.operator_name=catalog.operator_name
-        AND catalog.location_id=ANY(t.member_ids)) ORDER BY 1) AS "refreshProviders"
-FROM selected_evses selected GROUP BY selected.id
+  array_agg(DISTINCT swiss_refresh_key) FILTER (WHERE swiss_refresh_key IS NOT NULL AND state='unknown') AS unresolved_swiss
+FROM selected_evses selected GROUP BY selected.id, selected.operator_name
 )
-SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swissObservedAt", candidate."swissEVSEKey", candidate."refreshProviders",
+SELECT candidate.id, candidate.operator_name AS "operatorName", candidate.total, candidate."swissObservedAt", candidate."swissEVSEKey",
+  coalesce(demand.providers, '{}'::text[]) AS "refreshProviders", coalesce(demand.unresolved_providers, '{}'::text[]) AS "unresolvedProviders",
+  coalesce(candidate.unresolved_swiss, '{}'::text[]) AS "unresolvedSwissEVSEKeys",
+  coalesce(site.unresolved_sites, '{}'::uuid[]) AS "unresolvedSiteIds", coalesce(site.unresolved_pending,false) AS "unresolvedSitePending",
   candidate.available + coalesce(site.available,0) + coalesce(cabinet.available,0) AS "knownAvailable",
   candidate.unavailable + coalesce(site.unavailable,0) + coalesce(cabinet.unavailable,0) AS "knownUnavailable",
   least(candidate.observed_at, site.observed_at, cabinet.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",
   coalesce(site.refresh_sites, '{}'::uuid[]) AS "refreshSiteIds", coalesce(site.group_sites, '{}'::uuid[]) AS "powerGroupSiteIds",
   coalesce(site.missing_sites, '{}'::uuid[]) AS "missingStatusSiteIds", site.retry_at AS "siteRetryAt",
   coalesce(site.refresh_pending,false) AS "siteRefreshPending"
-FROM candidate_totals candidate LEFT JOIN site_totals site USING (id) LEFT JOIN possible_shared_totals cabinet USING (id)`;
+FROM candidate_totals candidate LEFT JOIN site_totals site USING (id,operator_name)
+  LEFT JOIN possible_shared_totals cabinet USING (id,operator_name)
+  LEFT JOIN provider_totals demand USING (id,operator_name)`;

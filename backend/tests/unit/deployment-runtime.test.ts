@@ -36,6 +36,9 @@ void test("cloud pools bound connections, allow cold DB connection time and enfo
   assert.equal(configuration.max, 4);
   assert.equal(configuration.connectionTimeoutMillis, 10_000);
   assert.equal(configuration.idleTimeoutMillis, 1_000);
+  const search = databasePoolConfiguration(url, { reusePreparedPlans: true }, cloud);
+  assert.equal(search.idleTimeoutMillis, 20_000);
+  assert.equal(search.max, 2);
   assert.equal(configuration.statement_timeout, 1_000);
   assert.deepEqual(configuration.ssl, { rejectUnauthorized: true });
   assert.equal(new URL(configuration.connectionString ?? "").searchParams.has("sslmode"), false);

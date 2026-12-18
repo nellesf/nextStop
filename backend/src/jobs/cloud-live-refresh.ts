@@ -9,11 +9,22 @@ import { createRefreshWorkerApp } from "./demand-live-refresh.js";
 
 /** No background promise: Cloud Tasks receives success only after publication and lease completion. */
 export class CloudLiveRefresh {
+  private active = 0;
+
   constructor(private readonly control: LiveRefreshLeasing,
-    private readonly refresh: (lease: LiveRefreshLease, swissEVSEKeys?: readonly string[]) => Promise<unknown>) {}
+    private readonly refresh: (lease: LiveRefreshLease, swissEVSEKeys?: readonly string[]) => Promise<unknown>,
+    private readonly concurrency: 1 | 2 = 1) {}
 
   async run(providerId: LiveProviderId, swissEVSEKeys?: readonly string[]): Promise<"completed" | "retry"> {
     if (swissEVSEKeys !== undefined && providerId !== "ich_tanke_strom") throw new Error("Non-Swiss EVSE scope.");
+    // A timed-out Cloud Run request can still be unwinding. Count it until lease cleanup completes.
+    if (this.active >= this.concurrency) return "retry";
+    this.active++;
+    try { return await this.runWithLease(providerId, swissEVSEKeys); }
+    finally { this.active--; }
+  }
+
+  private async runWithLease(providerId: LiveProviderId, swissEVSEKeys?: readonly string[]): Promise<"completed" | "retry"> {
     const claim = await this.control.acquire(providerId, swissEVSEKeys);
     if (claim.lease === undefined) return claim.pending || claim.retryable === true ? "retry" : "completed";
     let success = false;

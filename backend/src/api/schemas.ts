@@ -378,16 +378,25 @@ export const availabilityRequestSchema = {
     candidates: { type: "array", minItems: 1, maxItems: 50, items: availabilitySelectionSchema },
   },
 } as const;
+const refreshProperties = {
+  refreshPending: { type: "boolean" },
+  retryAfterSeconds: { type: "integer", minimum: 1, maximum: 60 },
+} as const;
 export const availabilityResponseSchema = {
   type: "object", additionalProperties: false,
   required: ["context", "generatedAt", "expiresAt", "refreshPending", "candidates"],
   properties: {
     context: { type: "string" }, generatedAt: { type: "string", format: "date-time" },
-    expiresAt: { type: "string", format: "date-time" }, refreshPending: { type: "boolean" },
-    retryAfterSeconds: { type: "integer", minimum: 1, maximum: 60 },
+    expiresAt: { type: "string", format: "date-time" }, ...refreshProperties,
     candidates: { type: "array", maxItems: 50, items: {
       ...availabilitySelectionSchema, required: ["id", "operatorNames", "availability"],
-      properties: { ...availabilitySelectionSchema.properties, availability: availabilitySchema },
+      properties: { ...availabilitySelectionSchema.properties, availability: availabilitySchema, ...refreshProperties,
+        operators: { type: "array", minItems: 1, maxItems: 20, items: {
+          type: "object", additionalProperties: false, required: ["operatorName", "availability"],
+          properties: { operatorName: availabilitySelectionSchema.properties.operatorNames.items,
+            availability: availabilitySchema, ...refreshProperties },
+        } },
+      },
     } },
   },
 } as const;

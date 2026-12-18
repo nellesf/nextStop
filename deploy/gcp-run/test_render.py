@@ -188,7 +188,7 @@ else:
 
     def test_queue_does_not_retry_inside_ten_minute_lease(self):
         queue = render.render(configuration())["queue"]
-        self.assertEqual(queue["rateLimits"]["maxConcurrentDispatches"], 1)
+        self.assertEqual(queue["rateLimits"]["maxConcurrentDispatches"], 2)
         self.assertEqual(queue["retryConfig"]["maxAttempts"], 3)
         self.assertEqual(queue["retryConfig"]["minBackoff"], "660s")
         self.assertEqual(queue["retryConfig"]["maxRetryDuration"], "0s")
@@ -202,7 +202,9 @@ else:
         self.assertEqual(site["containerConcurrency"], 2)
         self.assertEqual(site["timeoutSeconds"], 300)
         self.assertEqual(site["containers"][0]["args"], ["dist/src/live-refresh-server.js"])
-        self.assertEqual(output["live"]["spec"]["template"]["spec"]["containerConcurrency"], 1)
+        live = output["live"]["spec"]["template"]["spec"]
+        self.assertEqual(live["containerConcurrency"], 2)
+        self.assertEqual(live["containers"][0]["resources"]["limits"], {"cpu": "1", "memory": "1Gi"})
         site_env, live_env, api_env = (env(output[n]) for n in ("sites", "live", "api"))
         self.assertEqual(site_env["DATABASE_URL"], live_env["DATABASE_URL"])
         self.assertEqual([k for k, v in site_env.items() if "valueFrom" in v], ["DATABASE_URL"])
@@ -221,7 +223,7 @@ else:
                 self.assertEqual(values["LIVE_REFRESH_TASK_" + suffix]["value"], expected)
                 self.assertEqual(api_env[prefix + "_REFRESH_TASK_" + suffix]["value"], expected)
         self.assertEqual(output["site-queue"]["rateLimits"], {"maxConcurrentDispatches": 2, "maxDispatchesPerSecond": 0.2})
-        self.assertEqual(output["queue"]["rateLimits"], {"maxConcurrentDispatches": 1, "maxDispatchesPerSecond": 0.1})
+        self.assertEqual(output["queue"]["rateLimits"], {"maxConcurrentDispatches": 2, "maxDispatchesPerSecond": 0.1})
         for key in ("stackdriverLoggingConfig", "retryConfig"):
             self.assertEqual(output["site-queue"][key], output["queue"][key])
 

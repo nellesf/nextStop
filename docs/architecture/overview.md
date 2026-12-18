@@ -378,8 +378,9 @@ ordering, selection or original Apple lookup evidence. The candidate database
 role remains read-only. The internal worker signal is the staging-only exception
 to the listenerless worker described above. With the minimum enabled, the app uses the
 same endpoint while selecting results as specified in [ADR 0022](../adr/0022-german-live-and-park-availability.md).
-The result overlay requests counts for each confirmed operator that appears in
-the results. Where a restaurant groups multiple surviving parks, each row combines
+The API reads the park and operator counts together. The search tracks pending
+work per park and reuses the verified operator counts for display. Older
+responses allow a separate operator lookup. Where a restaurant groups multiple surviving parks, each row combines
 only that operator's EVSEs. Both the iPhone and CarPlay use the same breakdown.
 
 [ADR 0020](../adr/0020-cloud-run-cloud-sql-staging.md) moves this opt-in staging
