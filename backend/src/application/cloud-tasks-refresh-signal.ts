@@ -1,3 +1,4 @@
+import { siteStatusLimits, type SiteStatusTask } from "./site-status-task.js";
 import { createHash } from "node:crypto";
 import { CloudTasksClient, type protos } from "@google-cloud/tasks";
 import type { LiveRefreshSignaling } from "./candidate-availability.js";
@@ -78,6 +79,15 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
       ? `viafrei:${body.projectionId}:${body.anchorLocationId}${body.includePowerGroups ? ":groups" : ""}`
       : "evseKeys" in body ? `ich_tanke_strom:${body.evseKeys.join(",")}` : body.providerId;
     const id = createHash("sha256").update(`${key}\0${destination.queue}\0${window}`).digest("hex");
+    return this.once(id, body, destination);
+  }
+
+  async enqueueSite(task: SiteStatusTask): Promise<boolean> {
+    if (!this.configuration.sites) throw new Error("Missing private site queue.");
+    return this.once(task.receiptKey, task, this.configuration.sites);
+  }
+
+  private async once(id: string, body: LiveRefreshRequest | SiteStatusTask, destination: CloudLiveRefreshConfiguration) {
     // Coalesce the RPC itself, too. After eviction or replica changes the same
     // Cloud Tasks name still deduplicates delivery. Never cache a failed enqueue.
     const previous = this.acknowledgements.get(id);
@@ -97,7 +107,7 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
     }
   }
 
-  private async enqueue(id: string, body: LiveRefreshRequest, destination: CloudLiveRefreshConfiguration): Promise<boolean> {
+  private async enqueue(id: string, body: LiveRefreshRequest | SiteStatusTask, destination: CloudLiveRefreshConfiguration): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const operation = this.client.createTask({
@@ -105,7 +115,7 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
         responseView: "BASIC",
         task: {
           name: `${destination.queue}/tasks/${id}`,
-          dispatchDeadline: { seconds: body.providerId === "ionity_ecomovement"
+          dispatchDeadline: { seconds: "receiptKey" in body ? siteStatusLimits.taskSeconds : body.providerId === "ionity_ecomovement"
             ? cloudLiveRefreshLimits.ecoMovementDispatchSeconds : cloudLiveRefreshLimits.dispatchSeconds },
           httpRequest: {
             httpMethod: "POST", url: destination.target,
@@ -128,7 +138,7 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
       // gRPC ALREADY_EXISTS includes tasks completed recently. Repeated calls
       // must neither create another job nor reveal task metadata to the app.
       const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-      if (body.providerId === "viafrei" && typeof code === "number" && [1, 2, 4, 8, 10, 13, 14].includes(code)) {
+      if (("receiptKey" in body || body.providerId === "viafrei") && typeof code === "number" && [1, 2, 4, 8, 10, 13, 14].includes(code)) {
         throw new Error("Site task acknowledgement temporarily unavailable.", { cause: error });
       }
       return code === 6;

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { SwissLiveClient } from "../../src/providers/ich-tanke-strom/swiss-live-client.js";
 import {
-  OcpiStatusRateLimitError, OcpiStatusOverflowError, readOcpiStatusRecord, type OcpiStatusKey,
+  OcpiStatusRateLimitError, readOcpiStatusRecord, type OcpiStatusKey,
 } from "../../src/providers/ich-tanke-strom/ocpi-status.js";
 
 const current = "2026-12-18T10:00:00.000Z";
@@ -31,7 +31,7 @@ void test("targeted Swiss queries reuse only the public directory and never the 
   assert.equal(singles, 2);
 });
 
-void test("a Swiss delta covers only exact requested identifiers and quiet points are individually checked", async () => {
+void test("only a legacy unscoped job uses a delta and returns exact matches, never a countrywide detail sweep", async () => {
   let changes = 0;
   const detail: string[] = [];
   const client = new SwissLiveClient({ now, locations, changes: from => {
@@ -42,29 +42,84 @@ void test("a Swiss delta covers only exact requested identifiers and quiet point
         ...ids.slice(0, 7).map((_, i) => row(key(i)))] });
   }, status: id => { detail.push(id.evse_uid); return Promise.resolve(row(id, "AVAILABLE")); } });
   const values = (await client.read(ids.slice(0, 8))).observations;
-  assert.equal(changes, 1);
-  assert.deepEqual(detail, ["7"]);
+  assert.equal(changes, 0);
+  assert.deepEqual(detail, ids.slice(0, 8).map((_, i) => String(i)));
   assert.deepEqual(values.map(r => r.providerEVSEKey), ids.slice(0, 8));
-  assert.equal(values[7]?.state, "available");
-  await client.read();
-  assert.deepEqual(detail, ["7"]);
+  assert.ok(values.every(value => value.state === "available"));
+  const legacy = await client.read();
+  assert.equal(changes, 1);
+  assert.equal(detail.length, 8);
+  assert.deepEqual(legacy.observations.map(r => r.providerEVSEKey), [...ids.slice(0, 7), ids[9]]);
 });
 
-void test("incomplete delta falls back in pairs, never accepts a mismatched status or invalid demand", async () => {
+void test("even large selections read only requested EVSEs in pairs and reject invalid demand", async () => {
   let count = 0, peak = 0;
-  const client = new SwissLiveClient({ now, locations, changes: () => Promise.reject(new OcpiStatusOverflowError()),
+  const client = new SwissLiveClient({ now, locations, changes: () => assert.fail("Unexpected bulk request"),
     status: async id => {
       peak = Math.max(peak, ++count);
       await Promise.resolve();
       count--;
       return row(id);
     } });
-  assert.equal((await client.read(ids)).observations.length, ids.length);
+  const signal = new AbortController().signal;
+  assert.equal((await client.readTargeted(ids, signal)).length, ids.length);
   assert.equal(peak, 2);
+  await assert.rejects(client.readTargeted(Array<string>(65).fill(ids[0]!), signal), /Invalid Swiss demand/u);
+  await assert.rejects(client.readTargeted(ids, AbortSignal.abort()), { name: "AbortError" });
   await assert.rejects(client.read(["../"]), /Invalid Swiss demand/u);
   await assert.rejects(client.read([]), /Invalid Swiss demand/u);
   const mismatch = new SwissLiveClient({ now, locations, status: () => Promise.resolve(row(key(1))) });
   await assert.rejects(mismatch.read([ids[0]!]), /status request failed/u);
+});
+
+void test("a new search repeats all Swiss requests after known values, misses and individual failures", async () => {
+  const seen: string[] = [];
+  const signal = new AbortController().signal;
+  const client = new SwissLiveClient({ now, locations, status: id => {
+    seen.push(id.evse_uid);
+    if (seen.length <= 3) return Promise.resolve(id.evse_uid === "0" ? undefined : row(id));
+    if (id.evse_uid === "1") throw new Error("offline");
+    return Promise.resolve(row(id, "AVAILABLE"));
+  } });
+  const keys = ids.slice(0, 3);
+  assert.deepEqual((await client.readTargeted(keys, signal)).map(o => o.state), ["unknown", "occupied", "occupied"]);
+  const second = await client.readTargeted(keys, signal);
+  assert.deepEqual(second.map(o => [o.providerEVSEKey, o.state]), [[ids[0], "available"], [ids[2], "available"]]);
+  assert.deepEqual(seen, ["0", "1", "2", "0", "1", "2"]);
+});
+
+void test("parallel searches on legacy projections share a cold directory but fetch separate statuses", async () => {
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof locations>>>();
+  const signal = new AbortController().signal;
+  const cancelled = new AbortController();
+  let directories = 0, singles = 0;
+  const client = new SwissLiveClient({ now, locations: () => { directories++; return pending.promise; },
+    status: id => { singles++; return Promise.resolve(row(id)); } });
+  const keys = [ids[0]!];
+  const first = client.readTargeted(keys, signal, [null]);
+  const second = client.readTargeted(keys, signal, [null]);
+  const third = client.readTargeted(keys, cancelled.signal, [null]);
+  cancelled.abort();
+  await assert.rejects(third, { name: "AbortError" });
+  pending.resolve(await locations());
+  await Promise.all([first, second]);
+  assert.equal(directories, 1);
+  assert.equal(singles, 2);
+});
+
+void test("throttling preserves received statuses, stops other requests and blocks a new search until cooldown", async () => {
+  let t = +now(), calls = 0;
+  const signal = new AbortController().signal;
+  const client = new SwissLiveClient({ now: () => new Date(t), locations, status: id => {
+    if (++calls === 2) throw new OcpiStatusRateLimitError();
+    return Promise.resolve(row(id));
+  } });
+  assert.deepEqual((await client.readTargeted(ids, signal)).map(o => o.state), ["occupied"]);
+  await assert.rejects(client.readTargeted(ids, signal), OcpiStatusRateLimitError);
+  assert.equal(calls, 2);
+  t += 300_000;
+  await client.readTargeted(ids.slice(0, 1), signal);
+  assert.equal(calls, 3);
 });
 
 void test("rate limits on the BFE directory or status stop subsequent requests to either endpoint", async () => {

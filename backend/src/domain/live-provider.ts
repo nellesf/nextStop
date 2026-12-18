@@ -76,6 +76,8 @@ export interface GermanSiteInventory {
 export interface GermanGeographicClaim {
   readonly issuerEvidence?: { readonly code: string; readonly legalName: string; readonly evseKeys: readonly string[];
     readonly sourceHash: string; readonly directoryHash: string };
+  /** A lookup address for independently identified EVSEs. Cannot certify site capacity or a shared outlet. */
+  readonly exactIdentity?: { readonly exactEVSEKeys: readonly string[]; readonly exactObservedAt: string; readonly exactSourceHash: string };
   readonly locationId: string;
   readonly operatorNames: readonly string[];
   readonly latitude: number | null;

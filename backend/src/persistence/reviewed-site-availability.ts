@@ -5,7 +5,7 @@ import { reviewedGermanSites } from "../providers/mobilithek/reviewed-sites.js";
 // Only reviewed inventories are eligible. Look them up by the same immutable
 // register IDs as the importer. No geographic nearest-neighbour join is used.
 export const reviewedSiteParameter = JSON.stringify(reviewedGermanSites.map(site => ({
-  id: site.id, provider: site.providerId, operator: site.operatorName,
+  id: site.id, relay_location: site.locationId, provider: site.providerId, operator: site.operatorName,
   power: site.powerKW, keys: site.evseKeys, source_keys: site.sourceKeys,
   shared_primary: site.sharedOutlet?.primary.replaceAll("*", ""), shared_secondary: site.sharedOutlet?.secondary.replaceAll("*", ""),
   address: { postalCode: site.registryPostalCode, city: site.registryCity,
@@ -25,7 +25,7 @@ export const reviewedSiteParameter = JSON.stringify(reviewedGermanSites.map(site
 export const reviewedSiteMembershipsSQL = `
 site_definitions AS (
   SELECT * FROM jsonb_to_recordset($8::jsonb) AS site(
-    id text, provider text, operator text, power integer, keys text[], source_keys text[],
+    id text, relay_location text, provider text, operator text, power integer, keys text[], source_keys text[],
     shared_primary text, shared_secondary text, address jsonb, stations jsonb)
 ), site_stations AS (
   SELECT locations.id AS candidate_id, site.id AS site_id, station.id AS location_id

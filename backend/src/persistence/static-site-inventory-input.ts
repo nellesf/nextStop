@@ -13,13 +13,15 @@ export async function readStaticSiteInventories(pool: Pool | PoolClient, asOf: D
     SELECT site.provider_id AS "providerId", site.location_id AS "locationId", site.native_site_id AS "nativeSiteId",
            site.operator_name AS "operatorName", site.postal_code AS "postalCode", site.city, site.address,
            site.latitude, site.longitude, site.points,
-           COALESCE(receipt.fetched_at=snapshot.german_site_catalog_at, false) AS "hasNeighbourhoodReceipt", site.observed_at AS "observedAt", site.fetched_at AS "fetchedAt",
+           (receipt.fetched_at IS NOT NULL) AS "hasNeighbourhoodReceipt", site.observed_at AS "observedAt", site.fetched_at AS "fetchedAt",
            site.source_url AS "sourceUrl", site.content_hash AS "contentHash"
     FROM nextstop.german_site_inventories site
-    JOIN nextstop.availability_snapshots snapshot ON snapshot.provider_id = site.provider_id AND snapshot.status = 'active'
     LEFT JOIN nextstop.german_geographic_catalogues receipt ON receipt.provider_id=site.provider_id
+    -- Older imports that lack a geographic receipt retain only ordinary equipment evidence.
+    LEFT JOIN nextstop.availability_snapshots snapshot ON receipt.provider_id IS NULL
+      AND snapshot.provider_id = site.provider_id AND snapshot.status = 'active'
     WHERE site.observed_at BETWEEN $1 AND site.fetched_at
-      AND snapshot.german_site_catalog_at BETWEEN site.fetched_at AND $2
+      AND COALESCE(receipt.fetched_at, snapshot.german_site_catalog_at) BETWEEN site.fetched_at AND $2
     ORDER BY site.provider_id COLLATE "C", site.location_id COLLATE "C"`,
   [new Date(asOf.getTime() - maximumStaticImportAgeMs), asOf]);
   return rows.map(({ hasNeighbourhoodReceipt, observedAt, fetchedAt, ...site }) => ({

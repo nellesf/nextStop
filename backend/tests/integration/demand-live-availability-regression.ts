@@ -73,14 +73,21 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   // Search publishes immediately with no live join. The secondary call alone signals demand.
   const key = "integration-availability-signing-key-at-least32", codec = new AvailabilityContextCodec(key);
   const search = new PostGISCandidateSearch(pool, new SignedPaginationCodec(key), () => now, codec);
-  const found = await search.search({ requestId: randomUUID(), route: { type: "LineString", coordinates: [[10, 52], [10.2, 52]] },
-    criteria: { distanceRangeMeters: { minimum: 15_000, maximum: 50_000 }, minimumChargingPoints: 2, minimumPowerKW: 150 } });
+  const initial = { requestId: randomUUID(), route: { type: "LineString", coordinates: [[10, 52], [10.2, 52]] },
+    criteria: { distanceRangeMeters: { minimum: 15_000, maximum: 50_000 }, minimumChargingPoints: 2, minimumPowerKW: 150 } } as const;
+  const found = await search.search(initial);
   assert.ok(found.availabilityContext); assert.equal(found.candidates.length, 1);
   assert.equal(found.candidates[0]?.availability.knownAvailable, 0);
   assert.equal(found.coverage.status, "complete");
-  assert.deepEqual(codec.decode(found.availabilityContext, now), context);
+  const {nonce} = codec.decode(found.availabilityContext, now);
+  assert.ok(nonce);
+  assert.deepEqual(codec.decode(found.availabilityContext, now), { ...context, nonce });
+  const repeated = await search.search({ ...initial, requestId: randomUUID() });
+  assert.ok(repeated.availabilityContext);
+  assert.notEqual(codec.decode(repeated.availabilityContext, now).nonce, nonce);
+  assert.equal(new SignedPaginationCodec(key).decodeSnapshot(found.snapshotToken).availabilityNonce, nonce);
   assert.ok(found.reportedAvailabilityContext);
-  assert.deepEqual(codec.decode(found.reportedAvailabilityContext, now), reportedContext);
+  assert.deepEqual(codec.decode(found.reportedAvailabilityContext, now), { ...reportedContext, nonce });
   let signals = 0;
   const application = new CandidateAvailability(codec, repository, { signal: () => { signals += 1; return Promise.resolve(true); } }, () => now);
   assert.equal((await application.read({ context: found.availabilityContext, candidates: selection })).refreshPending, false);

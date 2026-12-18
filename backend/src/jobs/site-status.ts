@@ -1,0 +1,54 @@
+import type { Pool } from "pg";
+import { siteStatusLimits, type SiteStatusTask } from "../application/site-status-task.js";
+import { maximumSwissRefreshEVSEs } from "../application/live-refresh-request.js";
+import type { GermanSiteStatusClient } from "../providers/mobilithek/site-status.js";
+import type { SwissLiveClient } from "../providers/ich-tanke-strom/swiss-live-client.js";
+import type { ViaFreiClient } from "../providers/viafrei/client.js";
+import { readViaFreiSite } from "../persistence/viafrei-cache.js";
+
+interface Sources {
+  readonly german: Pick<GermanSiteStatusClient, "read">;
+  readonly swiss: Pick<SwissLiveClient, "readTargeted">;
+  readonly viaFrei: Pick<ViaFreiClient, "read">;
+}
+
+async function readSite(pool: Pool, task: SiteStatusTask, sources: Sources, signal: AbortSignal, now: () => Date) {
+  if (task.providerId === "viafrei") {
+    const observation = await readViaFreiSite(pool, task, { read: site => sources.viaFrei.read(site, signal) }, now);
+    return { observation };
+  }
+  if (task.providerId === "ich_tanke_strom") {
+    const { rows } = await pool.query<{key: string; identity: string | null}>(`
+      SELECT provider_evse_key AS key, source_reference->>'swissStatusIdentity' AS identity
+      FROM nextstop.normalized_charging_points WHERE projection_id=$1 AND location_id=ANY($2::uuid[])
+        AND provider_id='ich_tanke_strom' AND provider_evse_key ~ '^[A-Z0-9]{4,64}$'
+      LIMIT $3`, [task.projectionId,task.locationIds,maximumSwissRefreshEVSEs+1]);
+    return { points: await sources.swiss.readTargeted(rows.map(row => row.key), signal, rows.map(row => row.identity)) };
+  }
+  return { points: await sources.german.read(task.providerId, task.locationId, signal, task.inventoryHash) };
+}
+
+/** The site queue already bounds dispatch to two parallel transfers. A task may
+ * be redelivered. Claim its unique reply key before contacting the publisher.
+ * Never hold a connection during remote I/O. Failed transfers finish as unknown. */
+export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, sources: Sources,
+  report: (error: unknown) => void, now: () => Date = () => new Date()) {
+  const started = now();
+  if (task.deadline <= +started || task.deadline > +started + siteStatusLimits.taskSeconds * 1_000 + siteStatusLimits.clockSkewMilliseconds) return;
+  await pool.query(`DELETE FROM nextstop.site_status_receipts WHERE receipt_key IN (
+    SELECT receipt_key FROM nextstop.site_status_receipts WHERE expires_at <= $1
+    ORDER BY expires_at LIMIT ${siteStatusLimits.cleanupBatch} FOR UPDATE SKIP LOCKED)`, [started]);
+  const claim = await pool.query(`INSERT INTO nextstop.site_status_receipts(receipt_key,expires_at,payload)
+    VALUES ($1,$2,'{"pending":true}') ON CONFLICT DO NOTHING RETURNING receipt_key`,
+  [task.receiptKey,new Date(+started + siteStatusLimits.receiptLifetimeMilliseconds)]);
+  if (!claim.rowCount) return;
+  let payload: object = {};
+  try {
+    const remaining = task.deadline - +now();
+    if (remaining > 0) payload = await readSite(pool, task, sources, AbortSignal.timeout(remaining), now);
+  } catch (error) {
+    report(error);
+  }
+  await pool.query(`UPDATE nextstop.site_status_receipts SET payload=$2 WHERE receipt_key=$1 AND payload ? 'pending'`,
+    [task.receiptKey, JSON.stringify(+now() <= task.deadline ? payload : {})]);
+}

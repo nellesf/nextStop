@@ -8,6 +8,8 @@ import { PostgresCandidateAvailability } from "../../src/persistence/postgres-ca
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { refreshViaFreiSite } from "../../src/persistence/viafrei-cache.js";
 import { AvailabilityContextCodec, CandidateAvailability } from "../../src/application/candidate-availability.js";
+import type { SiteStatusTask } from "../../src/application/site-status-task.js";
+import { publishSiteStatus } from "../../src/jobs/site-status.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
 import type { ViaFreiObservation, ViaFreiSite } from "../../src/providers/viafrei/client.js";
 
@@ -158,6 +160,57 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     now.setTime(requestClock);
     await cacheState(original.observation,original.next_attempt_at);
     assert.deepEqual(await counts(),[1,1,0]); assert.deepEqual(await counts(300),[0,0,2]); // Source minimum is 200.
+    // Both searches start at the same instant, inside the old site's cooldown.
+    // A redelivery and polls may reuse only the first search's own response.
+    const queued: SiteStatusTask[] = [], upstream: ViaFreiSite[] = [], failures: unknown[] = [];
+    let legacySignals = 0;
+    const targeted = new CandidateAvailability(codec, new PostgresCandidateAvailability(pool, {
+      enqueueSite: task => { queued.push(task); return Promise.resolve(true); },
+    }), { signal: () => { legacySignals++; return Promise.resolve(false); } }, clock);
+    const search = () => ({ ...signedRequest, context: codec.encode({
+      ...codec.decode(signedRequest.context, now), nonce: randomUUID(),
+    }) });
+    const currentCounts = async (request: ReturnType<typeof search>) => {
+      const response = await targeted.read(request), candidate = response.candidates[0]!;
+      assert.equal(candidate.refreshPending, response.refreshPending);
+      const { knownAvailable, knownUnavailable, unknown } = candidate.availability;
+      return [knownAvailable, knownUnavailable, unknown, candidate.refreshPending];
+    };
+    const unavailable = new TypeError("site offline");
+    const deliver = (task: SiteStatusTask, online: boolean) => publishSiteStatus(pool, task, {
+      german: { read: () => assert.fail("unexpected MobiData request") },
+      swiss: { readTargeted: () => assert.fail("unexpected Swiss request") },
+      viaFrei: { read: site => {
+        upstream.push(site);
+        return online ? Promise.resolve({ ...report, observedAt: time, stale: false, knownAvailable: 0, knownUnavailable: 2 })
+          : Promise.reject(unavailable);
+      } },
+    }, error => failures.push(error), clock);
+    try {
+      const firstSearch = search();
+      assert.deepEqual(await currentCounts(firstSearch), [0,0,2,true]);
+      assert.equal(queued.length, 1);
+      const job = queued[0]!;
+      assert.equal(job.providerId, "viafrei");
+      assert.equal(job.anchorLocationId, anchor);
+      await deliver(job, true);
+      await deliver(job, true);
+      assert.deepEqual(await currentCounts(firstSearch), [0,2,0,false]);
+      assert.equal(queued.length, 1);
+      assert.deepEqual(upstream.map(site => [site.operator,site.address,site.total]), [["jet","Kässbohrerstraße 2",2]]);
+      const secondSearch = search();
+      assert.deepEqual(await currentCounts(secondSearch), [0,0,2,true]);
+      assert.equal(queued.length, 2);
+      assert.notEqual(queued[1]!.receiptKey, job.receiptKey);
+      await deliver(queued[1]!, false);
+      assert.deepEqual(await currentCounts(secondSearch), [0,0,2,false]);
+      assert.deepEqual(await currentCounts(firstSearch), [0,2,0,false]);
+      assert.deepEqual([upstream.length,queued.length,legacySignals], [2,2,0]);
+      assert.deepEqual(failures, [unavailable]);
+    } finally {
+      await pool.query("DELETE FROM nextstop.site_status_receipts WHERE receipt_key=ANY($1::text[])", [queued.map(t => t.receiptKey)]);
+    }
+    assert.deepEqual(await counts(),[1,1,0], "the site worker must leave legacy readings unchanged");
     const combined = (await read(150,[jet,"Unrelated GmbH"],"campus")).candidates[0]!.availability;
     assert.deepEqual([combined.knownAvailable,combined.knownUnavailable,combined.unknown],[1,1,1]);
     assert.equal(combined.staleReportAt,new Date(report.observedAt).toISOString());

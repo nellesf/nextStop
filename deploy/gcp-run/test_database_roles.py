@@ -163,7 +163,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
         for role, expected in (("nextstop_worker", "t|t|t|t"), ("nextstop_api", "t|f|f|f"),
                                ("nextstop_backup", "t|f|f|f"), ("nextstop_support", "f|f|f|f"),
                                ("nextstop_auth", "f|f|f|f")):
-            for table in ("german_site_inventories", "viafrei_site_cache", "eround_catalogue", "german_geographic_catalogues", "german_site_claims"):
+            for table in ("german_site_inventories", "viafrei_site_cache", "eround_catalogue", "german_geographic_catalogues", "german_site_claims", "site_status_receipts"):
                 grants = ", ".join(f"has_table_privilege(current_user,'nextstop.{table}','{privilege}')"
                                    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"))
                 self.assertEqual(self.sql(role, "SELECT " + grants).stdout.strip(), expected, (role, table))
@@ -262,7 +262,8 @@ class RestrictedBootstrapTests(unittest.TestCase):
                                 cwd=ROOT / "backend", env=self.environment, capture_output=True, text=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_backup_dump_excludes_report_object_without_reading_its_rows(self):
+    def test_backup_dump_excludes_report_object_and_site_status_data(self):
+        self.sql("nextstop_worker", "INSERT INTO nextstop.site_status_receipts VALUES (repeat('f',64), now(), '{}'::jsonb)")
         self.sql("nextstop_app", "INSERT INTO nextstop.app_attest_challenges VALUES ('11111111-1111-1111-1111-111111111111', decode(repeat('11',32),'hex'),'attestation',decode(repeat('22',32),'hex'),now(),now()+interval '1 minute'); INSERT INTO nextstop.user_error_reports VALUES ('22222222-2222-2222-2222-222222222222',decode(repeat('33',32),'hex'),decode(repeat('44',32),'hex'),'{\"synthetic\":true}',1,now(),now()+interval '1 day')")
         archive = self.base / "backup.dump"
         archive.touch(mode=0o600)
@@ -275,9 +276,12 @@ class RestrictedBootstrapTests(unittest.TestCase):
         # any report access; its schema must be supplied from reviewed metadata.
         self.command("pg_dump", "-U", "nextstop_backup", "--dbname=nextstop", "--format=custom",
                      "--schema=nextstop", "--no-owner", "--no-privileges",
+                     "--exclude-table-data=nextstop.site_status_receipts",
                      "--exclude-table=nextstop.user_error_reports", "--file=" + str(archive))
         listing = self.command("pg_restore", "--list", str(archive)).stdout
         self.assertNotIn("user_error_reports", listing)
+        self.assertIn("TABLE nextstop site_status_receipts", listing)
+        self.assertNotIn("TABLE DATA nextstop site_status_receipts", listing)
         self.assertIn("TABLE DATA nextstop app_attest_keys", listing)
         supplement = self.command("psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "nextstop_backup",
                                   "-f", str(ROOT / "backend/operations/export-report-schema.sql")).stdout
@@ -291,6 +295,8 @@ class RestrictedBootstrapTests(unittest.TestCase):
                          "--no-privileges", "--single-transaction", "--exit-on-error", str(archive))
             self.sql("nextstop_app", supplement, database="restored")
             self.assertEqual(self.sql("nextstop_app", "SELECT count(*) FROM nextstop.user_error_reports", database="restored").stdout.strip(), "0")
+            self.assertEqual(self.sql("nextstop_app", "SELECT count(*) FROM nextstop.site_status_receipts", database="restored").stdout.strip(), "0")
+            self.assertEqual(self.sql("nextstop_app", "SELECT relpersistence FROM pg_class WHERE oid='nextstop.site_status_receipts'::regclass", database="restored").stdout.strip(), "u")
             self.assertEqual(self.sql("nextstop_app", "SELECT count(*) FROM nextstop.app_attest_challenges", database="restored").stdout.strip(), "1")
             for query in [
                 "SELECT attname,format_type(atttypid,atttypmod),attnotnull FROM pg_attribute WHERE attrelid='nextstop.user_error_reports'::regclass AND attnum>0 ORDER BY attnum",
@@ -300,6 +306,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
                 self.assertEqual(self.sql("nextstop_app", query).stdout, self.sql("nextstop_app", query, database="restored").stdout)
         finally:
             self.sql("test_super", "DROP DATABASE restored", database="postgres")
+            self.sql("nextstop_worker", "DELETE FROM nextstop.site_status_receipts")
             self.sql("nextstop_app", "DELETE FROM nextstop.app_attest_challenges; DELETE FROM nextstop.user_error_reports")
 
     def test_report_schema_export_rejects_unreviewed_features(self):

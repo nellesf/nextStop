@@ -219,7 +219,9 @@ pending_site_locations AS MATERIALIZED (
   SELECT p.id,p.charging_point_id,p.operator_name,cable.key,ARRAY['ionity_ecomovement'],p.evse_key,
     NULL::text,jsonb_array_length(p.keys)>1,NULL::text,true
   FROM plenitude_matches p CROSS JOIN LATERAL jsonb_array_elements_text(p.keys) cable(key)
-), due_catalogs AS (
+)`;
+
+export const legacyCatalogueDemandSQL = `due_catalogs AS (
   SELECT provider FROM unnest(ARRAY[${providers}]) AS source(provider)
   WHERE NOT EXISTS (
     SELECT FROM nextstop.availability_snapshots current WHERE current.provider_id=source.provider

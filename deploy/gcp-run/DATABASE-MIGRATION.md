@@ -92,7 +92,7 @@ the deployment files include that source. The Cloud Run migration job executes
 and verification as the restricted owner. It does not create or administer roles.
 
 After restore, apply the migrations in the candidate's reviewed manifest as
-`nextstop_app`. The German site inventory requires schema 24 and the ViaFrei site cache requires schema 25. Geographic matching needs schema 26 and complete catalogue receipts. Then run:
+`nextstop_app`. The German site inventory requires schema 24 and the ViaFrei site cache requires schema 25. Geographic matching needs schema 26 and complete catalogue receipts. Search-scoped status reads require schema 32 with an unlogged worker response table and an index for exact EVSE claims. Then run:
 
 ```sh
 psql -Xq -v ON_ERROR_STOP=1 --dbname=service=nextstop_staging_cloudsql \
@@ -114,12 +114,18 @@ staging writers for the final snapshot, preserve staging signing keys, and delet
 the exact temporary copies after verification. A normal `backup` excludes report
 contents under ADR 0017. Instance backups/PITR must not reintroduce their retention.
 
+Both archive types keep the definition of `nextstop.site_status_receipts` and omit
+its rows. The transfer plan for schema 32 supplies
+`--exclude-table-data=nextstop.site_status_receipts`. The backup role needs SELECT
+to lock the table for the schema export. Check for zero rows after restoring the
+unlogged table and before accepting traffic. A new search issues new receipt keys.
+
 Prepare a private directory and command plan; this executes no database commands:
 
 ```sh
 python3 deploy/gcp-run/database-transfer.py plan \
   --directory /private/tmp/nextstop-staging-transfer \
-  --purpose backup --source-migrations 24 \
+  --purpose backup --source-migrations 32 \
   --connection-name nextstop-tech-testing:europe-west1:nextstop-staging
 ```
 
@@ -131,11 +137,11 @@ restoration, bounded lock waits, and no provider downloads. After dumping:
 ```sh
 python3 deploy/gcp-run/database-transfer.py prepare \
   --directory /private/tmp/nextstop-staging-transfer \
-  --purpose backup --source-migrations 24
+  --purpose backup --source-migrations 32
 ```
 
 `prepare` checks the exact TABLE DATA inventory for the supplied source migration
-count (17 through 24), hashes the archive, and writes private `restore.list`
+count (17 through 32), hashes the archive, and writes private `restore.list`
 and receipt files. Schema 24 includes the public German site inventories in both
 backup and handoff archives. Use the actual source version for older archives. It cannot attest to
 endpoint identity or arbitrary archive SQL safety; use only the operator's trusted

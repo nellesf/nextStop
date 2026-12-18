@@ -1,9 +1,35 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { GermanSiteCatalogue, maximumStaticImportAgeMs } from "../providers/mobilithek/site-inventories.js";
 import { list, record, sourceInstant } from "../providers/mobilithek/observations.js";
-import type { GermanGeographicClaim, GermanSiteInventory } from "../domain/live-provider.js";
+import type { GermanGeographicClaim, GermanLiveProviderId, GermanSiteInventory } from "../domain/live-provider.js";
 
-/** Reconcile the complete location catalogue in the same transaction as the live snapshot. */
+/** Publish a complete static source and its neighbourhood receipt together.
+ * The monthly job owns the maintenance lock. No live snapshot is required or modified. */
+export async function publishGermanSiteCatalogue(pool: Pool, providerId: GermanLiveProviderId,
+  catalogue: ReturnType<GermanSiteCatalogue["reconciliation"]>, fetchedAt: Date): Promise<void> {
+  const { siteInventories, geographicClaims } = catalogue;
+  const revision = siteInventories[0]?.observedAt;
+  if (!revision || siteInventories.some(site => site.observedAt !== revision ||
+    Date.parse(site.fetchedAt) < Date.parse(revision) || Date.parse(site.fetchedAt) > +fetchedAt)) {
+    throw new Error("Missing or inconsistent static inventory revision.");
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const newer = await client.query(`SELECT FROM nextstop.german_site_inventories
+      WHERE provider_id=$1 AND (observed_at > $2 OR fetched_at > $3)
+      UNION ALL SELECT FROM nextstop.german_geographic_catalogues WHERE provider_id=$1 AND fetched_at > $3
+      LIMIT 1`, [providerId, revision, fetchedAt]);
+    if (newer.rowCount) throw new Error("Out-of-order static inventory publication.");
+    await replaceGermanSiteInventories(client, providerId, siteInventories, geographicClaims, fetchedAt);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally { client.release(); }
+}
+
+/** Reconcile the complete location catalogue inside the caller's publication transaction. */
 export async function replaceGermanSiteInventories(client: PoolClient, providerId: string,
   sites: readonly GermanSiteInventory[], claims: readonly GermanGeographicClaim[] | undefined, fetchedAt: Date): Promise<void> {
   if (sites.some(site => site.providerId !== providerId)) throw new Error("Foreign operator inventory in feed.");
@@ -43,8 +69,11 @@ export async function replaceGermanSiteInventories(client: PoolClient, providerI
   for (let offset=0; offset<claims.length; offset+=250) {
     await client.query(`INSERT INTO nextstop.german_site_claims AS existing (provider_id,location_id,operator_names,coordinate,issuer_evidence)
       SELECT $1,"locationId","operatorNames",ST_SetSRID(ST_MakePoint(longitude,latitude),4326)::geography,
-        "issuerEvidence" || jsonb_build_object('catalogueUnixSeconds',extract(epoch FROM $3::timestamptz))
-      FROM jsonb_to_recordset($2::jsonb) AS claim("locationId" text,"operatorNames" text[],latitude double precision,longitude double precision,"issuerEvidence" jsonb)
+        CASE WHEN "issuerEvidence" IS NOT NULL OR "exactIdentity" IS NOT NULL THEN
+          coalesce("issuerEvidence",'{}'::jsonb) || coalesce("exactIdentity",'{}'::jsonb)
+            || jsonb_build_object('catalogueUnixSeconds',extract(epoch FROM $3::timestamptz)) END
+      FROM jsonb_to_recordset($2::jsonb) AS claim("locationId" text,"operatorNames" text[],latitude double precision,
+        longitude double precision,"issuerEvidence" jsonb,"exactIdentity" jsonb)
       ON CONFLICT (provider_id,location_id) DO UPDATE SET operator_names=excluded.operator_names,coordinate=excluded.coordinate,issuer_evidence=excluded.issuer_evidence
       WHERE (existing.operator_names,existing.coordinate,existing.issuer_evidence) IS DISTINCT FROM (excluded.operator_names,excluded.coordinate,excluded.issuer_evidence)`,
     [providerId,JSON.stringify(claims.slice(offset,offset+250)),fetchedAt]);

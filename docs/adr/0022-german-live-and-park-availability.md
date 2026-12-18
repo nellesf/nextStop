@@ -4,6 +4,44 @@
 - Date: 2026-12-07
 - Owner decision: introduce a minimum number of free EVSEs in Germany and Switzerland, count unknown EVSEs toward it, and stop evaluating additional parks once the closest qualifying results are established.
 
+## Search-scoped site reads
+
+On 2026-12-18 the owner chose targeted live reads for every new search.
+For Cloud Run staging this supersedes the shared snapshot, delta, status
+cooldown and previous-report fallback rules below and in ADR 0019. Keep
+the VM and production transports compatible during rollout.
+
+- During the existing monthly charging import, update each German location
+  catalogue and its static identity and neighbourhood evidence atomically.
+  Discard embedded statuses. Incomplete equipment may only provide a unique
+  lookup key for a register EVSE with its own exact identifier. For anonymous
+  groups require a complete local proof and revalidate the entire upstream
+  inventory on every targeted read. A changed inventory cannot supply a
+  previous group's counts. Require a successful catalogue within 40 days
+  for monthly neighbourhood proofs. A failed import keeps its original date.
+- Resolve confirmed operators on the selected parks after static filtering.
+  Query MobiData by public location ID for all outlets there. Keep only the
+  qualified identities when counting. ViaFrei uses verified public sites
+  and equipment groups. BFE supplies status by individual EVSE, grouped in
+  private jobs of at most 64 public register locations per candidate and
+  operator. Store the static Swiss addressing tuple during import. A previous
+  projection may still need a directory lookup. No search calls a nationwide
+  status feed or creates a fallback task for one.
+- Pin a fresh random nonce in the signed initial search and retain it across
+  pages. Only a separate hash per public target goes to the private queue.
+  Repeated polls and task deliveries share that key within the search.
+  Never expose a route or nonce to an upstream source. The read-only API
+  and private worker exchange normalized observations using short-lived
+  unlogged rows in schema 32. They expire for reads after 60 seconds, are
+  excluded from backup data and are pruned on subsequent work. This allows
+  for the app's single 40-second live budget and transport overhead.
+- A new search requests fresh status even after an unknown result or an
+  outage. Respect publisher throttling. Failure, ambiguity and missing
+  readings yield unknown. German status-change timestamps still describe
+  the event, not the fetch. The publisher may lag behind the physical site.
+  Source-flagged stale reports retain their existing indication. The
+  park-wide filter, partial display and pre-display deadline remain unchanged.
+
 ## Data sources
 
 The Bundesnetzagentur register remains Germany's static source. chargecloud and Tesla Germany publish EVSE status through the German national access point. The worker first tries the materialized MobiData BW feed for the operator and falls back to its anonymous DATEX II publication. The two transports describe the same operator data. Switzerland uses the BFE OCPI Locations and EVSE Status modules under the owner-approved change of 2026-12-18. This extends [ADR 0008](0008-initial-charging-data-sources.md).

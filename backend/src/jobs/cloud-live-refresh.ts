@@ -1,3 +1,4 @@
+import { siteTaskSchemas, type SiteStatusTask } from "../application/site-status-task.js";
 import type { FastifyInstance } from "fastify";
 import { OAuth2Client } from "google-auth-library";
 import type { LiveProviderId } from "../domain/live-provider.js";
@@ -59,16 +60,22 @@ export class GoogleTaskAuthenticator implements SearchAuthenticating {
 }
 
 export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefined, authenticator: SearchAuthenticating,
-  failure: (provider: LiveRefreshRequest["providerId"], error: unknown) => void = () => {}, refreshSite?: SiteRefreshHandler): FastifyInstance {
-  const app = createRefreshWorkerApp(5_000, controller !== undefined);
+  failure: (provider: LiveRefreshRequest["providerId"], error: unknown) => void = () => {}, refreshSite?: SiteRefreshHandler,
+  targeted?: (task: SiteStatusTask) => Promise<void>): FastifyInstance {
+  const app = createRefreshWorkerApp(5_000, controller !== undefined, targeted !== undefined);
   app.get("/health", () => ({ status: "ok" }));
-  app.post<{ Body: LiveRefreshRequest }>("/refresh", {
+  app.post<{ Body: LiveRefreshRequest | SiteStatusTask }>("/refresh", {
     onRequest: async (request, reply) => {
       if (!await authenticator.isAuthorized(request.headers.authorization)) return reply.status(401).send({ status: "rejected" });
     },
-    schema: { body: liveRefreshRequestSchema },
+    schema: { body: targeted ? { oneOf: [...liveRefreshRequestSchema.oneOf,...siteTaskSchemas] } : liveRefreshRequestSchema },
   }, async (request, reply) => {
     try {
+      if ("receiptKey" in request.body) {
+        if (!targeted) return reply.status(400).send({ status: "rejected" });
+        await targeted(request.body);
+        return reply.status(204).send();
+      }
       if (request.body.providerId === "viafrei") {
         if (refreshSite === undefined) return reply.status(503).send({ status: "unavailable" });
         await refreshSite(request.body);

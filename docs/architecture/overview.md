@@ -382,8 +382,10 @@ progress or straight-line distance.
 The opt-in staging flow in [ADR 0019](../adr/0019-demand-driven-staging-ingestion.md)
 uses a separate availability endpoint during search. The app sends selected
 candidate IDs and confirmed exact operator names with a signed context bound
-to the static projection, candidate mode and power threshold. A shared provider
-cache and privately signaled worker supply the readings. The candidate database
+to the static projection, candidate mode and power threshold. Each search has its
+own signed nonce. The API resolves site IDs against the static inventory and
+dispatches only the requested sites. The private worker returns normalized
+readings under opaque per-target keys that change with every search. The candidate database
 role remains read-only. The internal worker signal is the staging-only exception
 to the listenerless worker described above.
 
@@ -404,9 +406,9 @@ combines only that operator's EVSEs.
 
 [ADR 0020](../adr/0020-cloud-run-cloud-sql-staging.md) moves this opt-in staging
 runtime to separate IAM-protected Cloud Run services and small Cloud SQL. The
-secret-free public gateway pins private API/auth revisions. Cloud Tasks carries
-only a fixed provider identifier; the handler acknowledges after atomic
-publication. Scheduled bounded jobs replace idle timers, while the candidate
+secret-free public gateway pins private API/auth revisions. The staging site queue carries only bounded public
+identifiers, inventory evidence, a deadline and an opaque reply key. The
+handler acknowledges after completing the reply. Scheduled bounded jobs replace idle timers, while the candidate
 database role remains read-only. [ADR 0021](../adr/0021-native-cloud-run-production-and-staging.md) extends this architecture to an independent production project and selects the stable native gateway in each environment. The existing production VM provides the controlled return path.
 
 Each completed search retains the results, driving distances, food matches,

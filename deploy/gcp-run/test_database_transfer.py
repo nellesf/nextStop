@@ -15,7 +15,8 @@ spec.loader.exec_module(transfer)
 
 
 def listing(purpose="handoff", migrations=17):
-    return "\n".join(f"{index}; 0 {index} TABLE DATA nextstop {name} nextstop_app"
+    ddl = "90; 1259 90 TABLE nextstop site_status_receipts nextstop_app\n" if migrations >= 32 else ""
+    return ddl + "\n".join(f"{index}; 0 {index} TABLE DATA nextstop {name} nextstop_app"
                      for index, name in enumerate(sorted(transfer.expected_tables(purpose, migrations)), 1))
 
 
@@ -47,8 +48,8 @@ class TransferTests(unittest.TestCase):
         self.assertIn("; 2; 0 0 SCHEMA", filtered)
 
     def test_schema_versions_preserve_the_exact_data_inventory(self):
-        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28, 29, 30, 32, 32, 32, 33, 33, 33)),
-                                ("backup", (24, 25, 25, 25, 26, 27, 27, 28, 29, 31, 31, 31, 32, 32, 32))):
+        for purpose, counts in (("handoff", (25, 26, 26, 26, 27, 28, 28, 29, 30, 32, 32, 32, 33, 33, 33, 33)),
+                                ("backup", (24, 25, 25, 25, 26, 27, 27, 28, 29, 31, 31, 31, 32, 32, 32, 32))):
             self.assertEqual(len(counts), len(transfer.SUPPORTED_MIGRATIONS))
             for migrations, count in zip(transfer.SUPPORTED_MIGRATIONS, counts):
                 with self.subTest(purpose=purpose, migrations=migrations):
@@ -77,22 +78,44 @@ class TransferTests(unittest.TestCase):
                               (listing("handoff", 17), "handoff")):
             with self.assertRaises(ValueError):
                 transfer.validate_listing(text, purpose, 19)
-        for migrations in (16, 32):
+        for migrations in (16, 33):
             with self.assertRaises(ValueError):
                 transfer.expected_tables("handoff", migrations)
 
-    def test_schema_31_cli_plan_is_local_and_rejects_unreviewed_schema(self):
+    def test_schema_32_retains_receipt_ddl_and_rejects_search_data(self):
+        for purpose in ("handoff", "backup"):
+            with self.subTest(purpose=purpose), tempfile.TemporaryDirectory() as value:
+                directory = Path(value)
+                plan = transfer.plan("nextstop-tech-testing:europe-west1:stage-db", directory, purpose, 32)
+                self.assertIn("--exclude-table-data=nextstop.site_status_receipts", plan["dumpArgv"])
+                self.assertEqual(transfer.expected_tables(purpose, 31), transfer.expected_tables(purpose, 32))
+                toc = listing(purpose, 32)
+                with self.assertRaises(ValueError):
+                    transfer.validate_listing(listing(purpose, 31), purpose, 32)
+                with self.assertRaises(ValueError):
+                    transfer.validate_listing(toc + "\n99; 0 99 TABLE DATA nextstop site_status_receipts nextstop_app", purpose, 32)
+                archive = directory / (purpose + ".dump")
+                archive.write_bytes(b"synthetic archive")
+                archive.chmod(0o600)
+                if purpose == "backup":
+                    toc += "\n91; 1259 91 TABLE nextstop user_error_reports nextstop_app"
+                with patch.object(transfer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, toc, "")):
+                    receipt = transfer.prepare(archive, directory, purpose, 32)
+                self.assertIn("nextstop.site_status_receipts", receipt["excludedTableData"])
+                self.assertIn("TABLE nextstop site_status_receipts", (directory / "restore.list").read_text())
+
+    def test_schema_32_cli_plan_is_local_and_rejects_unreviewed_schema(self):
         with tempfile.TemporaryDirectory() as value:
             directory = Path(value)
             args = [sys.executable, "-B", str(HERE / "database-transfer.py"), "plan", "--directory", str(directory),
-                    "--purpose", "handoff", "--source-migrations", "31",
+                    "--purpose", "handoff", "--source-migrations", "32",
                     "--connection-name", "nextstop-tech-testing:europe-west1:stage-db"]
             result = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout), {"prepared": "plan", "cloudOrDatabaseActions": 0})
             plan = json.loads((directory / "plan.json").read_text())
-            self.assertEqual(plan["sourceMigrations"], 31)
-            args[args.index("--source-migrations") + 1] = "32"
+            self.assertEqual(plan["sourceMigrations"], 32)
+            args[args.index("--source-migrations") + 1] = "33"
             rejected = subprocess.run(args, capture_output=True, text=True, timeout=10)
             self.assertEqual(rejected.returncode, 2)
             self.assertEqual(json.loads((directory / "plan.json").read_text()), plan)

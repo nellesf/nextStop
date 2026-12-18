@@ -1,3 +1,4 @@
+import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
 import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
 import { verifyMotorwayServiceAreas } from "./motorway-service-areas.js";
@@ -29,6 +30,7 @@ import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
 import { verifyAvailabilityRetention } from "./availability-retention-regression.js";
 import { verifyDemandLiveAvailability } from "./demand-live-availability-regression.js";
+import { verifyTargetedSwiss } from "./targeted-swiss.js";
 import { verifyFoodProjectionStatistics } from "./food-projection-statistics-regression.js";
 import { verifyMonthlyIngestion } from "./monthly-ingestion-regression.js";
 import { randomUUID } from "node:crypto";
@@ -116,6 +118,9 @@ void test(
     await context.test("demand availability preserves exact operators, snapshots and cross-worker leases", async () => {
       await verifyDemandLiveAvailability(pool, swissStaticObservations());
     });
+    await context.test("Swiss searches fetch each power-qualified EVSE afresh and tolerate task redelivery", async () => {
+      await verifyTargetedSwiss(pool);
+    });
     await context.test("German provider publication, demand and both exact-EVSE availability read paths", async () => {
       const fixture = swissStaticObservations()[0]; assert.ok(fixture);
       await verifyGermanLiveAvailability(pool, fixture);
@@ -164,6 +169,7 @@ void test(
     });
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);
+      await verifySearchScopedAvailability(pool);
       await verifyConfirmedSiteCapacity(pool);
     });
     await context.test("Plenitude requires globally unique cable IDs and the verified physical connector pairing", async () => {

@@ -53,7 +53,7 @@ const pool =
 const availabilityCodec = signingKey === undefined ? undefined : new AvailabilityContextCodec(signingKey);
 const refreshTransport = demandLiveEnabled ? await liveRefreshTransport(runtime) : undefined;
 const candidateAvailability = pool !== undefined && availabilityCodec !== undefined && refreshTransport !== undefined
-  ? new CandidateAvailability(availabilityCodec, new PostgresCandidateAvailability(pool), refreshTransport.signal) : undefined;
+  ? new CandidateAvailability(availabilityCodec, new PostgresCandidateAvailability(pool, refreshTransport.sites), refreshTransport.signal) : undefined;
 const candidateSearch =
   pool === undefined || signingKey === undefined
     ? undefined

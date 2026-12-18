@@ -6,19 +6,23 @@ refresh timing is not an availability safeguard.
 
 ## Live status in Germany and Switzerland
 
-The static projection provides the list of EVSEs and the power-qualified counts.
-In demand mode the secondary availability endpoint reads the selected parks
-from current provider snapshots and eligible site reports. The API can return
-cached counts and a pending flag while a worker downloads updates. Shared
-refreshes use a fenced ten-minute database lease. An upstream failure retains
-the last accepted snapshot. German status-change timestamps do not expire.
-The German refresh interval uses the last successful check. Swiss refreshes
-track each EVSE separately and expire after five minutes, including during
-an outage.
+Cloud Run staging requires schema 32 and a configured private site queue.
+Run the monthly job only on its regular schedule. Inspect the per-source
+catalogue receipts, inventory counts and static publication times. A failed
+source must leave the preceding complete catalogue intact. The catalogue
+provides public IDs, equipment and matching evidence only. German OCPI
+Locations also carries embedded statuses that the monthly job discards.
 
-To check a cold JET site, use a single search for each scenario. Repeating the
-search with a warm cache can hide a timing bug. Keep the provider's observation
-time separate from the time the worker fetched it.
+With a new signed context, verify one fresh observation request per selected
+MobiData location, a targeted ViaFrei read for eligible sites and only the
+selected Swiss keys. A repeated poll with the same context must reuse the
+worker response. A second search within the same minute must produce a
+different task name for the same site, including after failure. Verify that
+neither national snapshots nor old ViaFrei counts answer the request.
+The worker claims an opaque reply key before contacting the source. It
+completes failed reads as unknown. Replies expire after 60 seconds and
+subsequent worker calls delete expired rows in bounded batches. The API
+has read-only access. Backups and handoffs exclude the reply data.
 
 - With a free-EVSE minimum, check that the search waits for pending statuses
   even at parks with enough confirmed free points. A park that fails must
@@ -31,8 +35,8 @@ time separate from the time the worker fetched it.
   no availability request or change in counts. Start a new search to refresh.
 
 Before handing a filter build to a driver, exercise a cold, mixed-operator
-search in the simulator with at least seven ordered parks. Hold a national
-refresh open while two independent sites finish. Record the elapsed live time,
+search in the simulator with at least seven ordered parks. Probe two independent
+sites and verify no national status refresh starts. Record the elapsed live time,
 time to first list, reread batches, distinct task names per queue and number of
 worker starts separately. Include a poll across a UTC minute boundary, a
 stalled request, a replacement and a partial reading. Use a controlled transport
@@ -40,15 +44,14 @@ to repeat the long failure case without contacting providers. A warm second
 search or a successful HTTP response alone cannot establish this result.
 
 - One signed search must create at most one German task per distinct public
-  target, even on different API instances. Check the five national feeds and a
-  site with the cold-search regression in `cloud-live-refresh.test.ts`.
+  target, even on different API instances. Check the private task boundary in
+  `site-status-task.test.ts` and the PostGIS fixtures for Augsburg, JET and BFE.
 - The filter spends at most 40 seconds on availability across all batches.
   At expiry, verify occupied points still count zero and only unresolved points
   count as unknown. Check the first five results and per-operator rows. The
   list must not restart polling after the deadline.
 - For Staging, both `nextstop-live` and `nextstop-sites` allow two concurrent
-  dispatches each. Check that a short provider update can run between pages
-  of a national import and that targeted sites can finish independently.
+  dispatches each. Search demand must reach only the site queue.
   At a shared source, hold the request slot until the body finishes and
   respect throttling across jobs. Observe queue metadata without request
   bodies. Do not reset a provider lease or clear a shared cache to force a miss.
@@ -56,7 +59,7 @@ search or a successful HTTP response alone cannot establish this result.
 For repeated reads compare the first and subsequent calls on one API pool
 connection. The API keeps an idle connection for 20 seconds to bridge polling
 intervals. Check `pg_prepared_statements` in the same session for reuse of
-`nextstop_park_availability_v2` and verify fresh results after changing the
+`nextstop_site_status_v1` and verify fresh results after changing the
 power, operator or observation time. Record planning and execution separately.
 Check the mixed-operator case for a single response containing both the park
 counts and the breakdown. Confirm that a second park with a longer retry delay
@@ -65,8 +68,8 @@ all retries and replacement candidates.
 
 | Worker provider ID | Operator publication | Delivery |
 | --- | --- | --- |
-| `chargecloud` | [chargecloud, Mobilithek](https://mobilithek.info/offers/980862594474274816) | MobiData BW source `datex2_chargecloud`, then anonymous DATEX II fallback |
-| `tesla_de` | [Tesla Germany, Mobilithek](https://mobilithek.info/offers/953843379766972416) | MobiData BW source `datex2_tesla`, then anonymous DATEX II fallback |
+| `chargecloud` | [chargecloud, Mobilithek](https://mobilithek.info/offers/980862594474274816) | MobiData BW source `datex2_chargecloud` |
+| `tesla_de` | [Tesla Germany, Mobilithek](https://mobilithek.info/offers/953843379766972416) | MobiData BW source `datex2_tesla` |
 | `ewe_go` | [EWE, Mobilithek](https://mobilithek.info/offers/1006184570533171200) | MobiData BW source `datex2_ewe`, German EWE EVSEs |
 | `enbw` | [EnBW AG, Mobilithek](https://mobilithek.info/offers/907575401287241728) | MobiData BW source `datex2_enbw`, German EBW EVSEs |
 | `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, all operators at published German locations. The original task and database ID is retained across upgrades. |
@@ -92,38 +95,24 @@ A CPO can have a foreign `country_code`. Count each EVSE once and exclude
 `REMOVED` and `PLANNED`. Inspect duplicate IDs, missing power and implausible
 coordinates in quarantine. The directory can include empty locations.
 
-**Live demand.** Verify the signed selection, then check only the public keys
-the server derives for the eligible points. The private task accepts 1–64 keys.
-A cold worker reads the Locations directory once and caches the identity
-mapping for one hour per instance. A directory refresh leaves the published
-static projection unchanged. Never use `Locations.evses[].status` for live counts.
-
-1. Match the normalized public EVSE ID to exactly one CPO country, party,
-   location ID and EVSE UID. Keep case and punctuation in the opaque IDs.
-2. With eight or more mapped keys, request `/status?date_from=…&limit=5000`
-   for the last 30 minutes. Use only matching changes. An incomplete delta
-   cannot establish a full inventory.
-3. For smaller selections and points missing from the delta, query
-   `/status/{country_code}/{party_id}/{location_id}/evses/{evse_uid}`.
-   Allow at most two concurrent requests. Directory and status requests
-   share a 32-second deadline per task. A legacy provider-only job may
-   read a delta without issuing individual requests.
-4. Check per-EVSE observation times after publication. A reading is warm
-   for 60 seconds and expires five minutes after the BFE status response. A partial update must preserve the observation times
-   of untouched points. An old CPO `last_updated` can describe a current
-   state. An unmatched ID or a documented missing status stays unknown.
-
-**Recovery checks.** Start with a cold selection, then repeat within one
-minute. Select another site and check that its missing points can refresh
-without waiting for the first site's readings to expire. Simulate an outage
-and advance the clock five minutes. Verify that only expired readings turn
-unknown. Use fixtures for failure tests. BFE documents 2,000 requests per IP
-per five minutes and can return HTTP 403 without a JSON error. On 403 or
-429 pause requests on the affected worker instance for five minutes. Never
-force retries by clearing a shared lease. Inspect counts and elapsed times
-without logging task bodies or the driver's route.
+**Live demand.** The private worker resolves up to 64 public register
+locations per task. Check the opaque identity in the new projection or the
+temporary directory mapping on pre-OCPI projections. Fetch each selected
+EVSE through `/status/{country_code}/{party_id}/{location_id}/evses/{evse_uid}`
+with up to two concurrent requests per task. No delta is used for selected
+keys. A BFE response expires after five minutes. Its last status change
+may be older. On 403 or 429 pause requests on that instance for five minutes.
+Simulate an outage and check that previously known points return unknown
+when the new search has no report.
 
 ### German publications
+
+For staging, fetch `/ocpi/3.0/locations/{locationId}` once per selected
+source location. Confirm its publisher, publication scope, identifiers and
+equipment. Record provider errors without target IDs or route data. Check
+publication lag separately from the last change at an individual EVSE.
+The national status publication, delta and shared cache instructions below
+apply only to legacy jobs. The identity and conflict rules continue to apply.
 
 The worker checks the source identifier, license, real-time import health and
 timestamp in the [MobiData BW source catalogue](https://api.mobidata-bw.de/ocpdb/api/public/v1/sources).

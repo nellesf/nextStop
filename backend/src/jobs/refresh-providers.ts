@@ -3,9 +3,11 @@ import type { LiveRefreshLease } from "../persistence/live-refresh-control.js";
 import { fileURLToPath } from "node:url";
 
 import type { Pool } from "pg";
-import { liveProviderIds, type GermanLiveProviderId, type LiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
+import { germanLiveProviderIds, liveProviderIds, type GermanLiveProviderId, type LiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 import { downloadGermanLiveFeed } from "../providers/mobilithek/live-provider.js";
 import type { GermanSiteInventoryDiagnostic } from "../providers/mobilithek/relay-diagnostics.js";
+import type { germanStaticCatalogueReader } from "../providers/mobilithek/site-inventories.js";
+import { publishGermanSiteCatalogue } from "../persistence/german-site-inventory-writer.js";
 
 import {
   importStaticProjection,
@@ -51,6 +53,7 @@ export interface ProviderRefreshDependencies {
   readonly reportInventory?: (provider: GermanLiveProviderId, diagnostic: GermanSiteInventoryDiagnostic) => void;
   readonly downloadBundesnetzagentur?: () => Promise<BundesnetzagenturDatasetArtifact>;
   readonly downloadGermanFeed?: typeof downloadGermanLiveFeed;
+  readonly readGermanCatalogue?: ReturnType<typeof germanStaticCatalogueReader>;
   readonly downloadSwissFeed?: (kind: "static" | "live") => Promise<IchTankeStromFeed>;
   readonly downloadSwissLocations?: typeof downloadOcpiLocations;
   readonly swissEVSEKeys?: readonly string[];
@@ -127,6 +130,18 @@ export async function refreshStaticProviders(
     }
     if (datasets.length === 0) {
       throw new Error("No static charging provider could be refreshed.");
+    }
+    // Only the scheduled static job supplies this reader, after validating
+    // the authority feeds and before pinning site proofs for the new projection.
+    if (bundesnetzagentur && dependencies.readGermanCatalogue) {
+      for (const provider of germanLiveProviderIds) {
+        const catalogue = await dependencies.readGermanCatalogue(provider, diagnostic => {
+          try { dependencies.reportInventory?.(provider, diagnostic); } catch { /* No effect on publication. */ }
+        });
+        // A provider outage cannot replace a complete directory with an empty
+        // catalogue or advance the timestamp of its last successful check.
+        if (catalogue?.siteInventories.length) await publishGermanSiteCatalogue(pool, provider, catalogue, now());
+      }
     }
     return await importStaticProjection(pool, datasets, unavailableSources, now, dependencies.onProgress);
   } finally {

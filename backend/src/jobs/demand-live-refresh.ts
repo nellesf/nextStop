@@ -1,3 +1,4 @@
+import { siteStatusLimits } from "../application/site-status-task.js";
 import { timingSafeEqual } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { LiveProviderId } from "../domain/live-provider.js";
@@ -40,20 +41,21 @@ export class DemandLiveRefresh {
 }
 
 /** Shared by the VM and Cloud Tasks workers. Only scoped Swiss requests need more than 256 bytes. */
-export function createRefreshWorkerApp(requestTimeout: number, allowSwiss: boolean): FastifyInstance {
+export function createRefreshWorkerApp(requestTimeout: number, allowSwiss: boolean, allowSiteTask = false): FastifyInstance {
   const defaultLimit = 256;
-  const app = Fastify({ logger: false, bodyLimit: defaultLimit, requestTimeout,
+  const app = Fastify({ logger: false, bodyLimit: allowSiteTask ? siteStatusLimits.bodyBytes : defaultLimit, requestTimeout,
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false, useDefaults: false } } });
   app.setErrorHandler((_error, _request, reply) => reply.status(400).send({ status: "rejected" }));
-  if (!allowSwiss) return app;
+  if (!allowSwiss && !allowSiteTask) return app;
   // 64 keys of up to 64 ASCII bytes plus the JSON envelope. Measure the actual
   // body, including whitespace, even if the caller used chunked transfer.
   const parse = app.getDefaultJsonParser("error", "error");
   app.removeContentTypeParser("application/json");
-  app.addContentTypeParser<string>("application/json", { parseAs: "string", bodyLimit: 4_352 }, (request, raw, done) => {
+  app.addContentTypeParser<string>("application/json", { parseAs: "string", bodyLimit: allowSwiss ? 4_352 : siteStatusLimits.bodyBytes }, (request, raw, done) => {
     void parse(request, raw, (error, body: unknown) => {
       if (error) return done(error);
-      if (typeof body === "object" && body !== null && "providerId" in body && body.providerId === "ich_tanke_strom" &&
+      if (allowSiteTask && typeof body === "object" && body !== null && "receiptKey" in body && Buffer.byteLength(raw) <= siteStatusLimits.bodyBytes) return done(null, body);
+      if (allowSwiss && typeof body === "object" && body !== null && "providerId" in body && body.providerId === "ich_tanke_strom" &&
           "evseKeys" in body && Array.isArray(body.evseKeys)) {
         let previous = "";
         for (const key of body.evseKeys as unknown[]) {

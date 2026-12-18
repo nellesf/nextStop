@@ -6,6 +6,7 @@ import { refreshLiveProvider } from "../../src/jobs/refresh-providers.js";
 import { AvailabilitySnapshotWriter } from "../../src/persistence/availability-snapshot-writer.js";
 import type { GermanPublication } from "../../src/persistence/german-availability-state.js";
 import { readStaticSiteInventories, staticSiteInventoryFingerprint } from "../../src/persistence/static-site-inventory-input.js";
+import { publishGermanSiteCatalogue } from "../../src/persistence/german-site-inventory-writer.js";
 import { reviewedGermanSites } from "../../src/providers/mobilithek/reviewed-sites.js";
 import { verifyNationalDeltaMerge } from "./national-delta-merge.js";
 import { verifyGermanRegistryKeys } from "./german-registry-keys.js";
@@ -262,8 +263,33 @@ async function verifyCatalogPublication(pool: Pool): Promise<void> {
     assert.equal((await sites()).rowCount, 0);
     assert.equal((await readStaticSiteInventories(pool, new Date(at(5)))).some(site => site.providerId === providerId), false);
     assert.deepEqual(pinned.filter(site => site.providerId === providerId), [inventory]);
+
+    await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId]);
+    const catalogue = { siteInventories: [inventory], geographicClaims: [{
+      locationId: "300001", operatorNames: ["ENBW"], latitude: null, longitude: null,
+      exactIdentity: { exactEVSEKeys: ["DEEBWE1111"], exactObservedAt: inventory.observedAt, exactSourceHash: "b".repeat(64) },
+    }] };
+    const readStandalone = async () => (await readStaticSiteInventories(pool, new Date(at(10))))
+      .filter(site => site.providerId === providerId);
+    await publishGermanSiteCatalogue(pool, providerId, catalogue, new Date(at(6)));
+    assert.deepEqual(await readStandalone(), [{ ...inventory, hasNeighbourhoodReceipt: true }]);
+    const exactLookup = () => pool.query(`SELECT claim.location_id FROM nextstop.german_site_claims claim
+      JOIN nextstop.german_geographic_catalogues cat USING (provider_id)
+      WHERE claim.provider_id=$1 AND claim.issuer_evidence @> jsonb_build_object('exactEVSEKeys',jsonb_build_array($2::text))
+        AND claim.issuer_evidence->'catalogueUnixSeconds'=to_jsonb(extract(epoch FROM cat.fetched_at))`,
+    [providerId, "DEEBWE1111"]);
+    assert.deepEqual((await exactLookup()).rows, [{ location_id: "300001" }]);
+    assert.equal((await pool.query("SELECT FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId])).rowCount, 0);
+    assert.equal((await pool.query("SELECT FROM nextstop.availability_observations WHERE provider_id=$1", [providerId])).rowCount, 0);
+    const revised = { ...inventory, locationId: "309619", observedAt: at(7), fetchedAt: at(8) };
+    await publishGermanSiteCatalogue(pool, providerId, { geographicClaims: [], siteInventories: [revised] }, new Date(at(9)));
+    await assert.rejects(publishGermanSiteCatalogue(pool, providerId, catalogue, new Date(at(10))), /Out-of-order/u);
+    assert.deepEqual((await exactLookup()).rows, []);
+    assert.deepEqual(await readStandalone(), [{ ...revised, hasNeighbourhoodReceipt: true }]);
   } finally {
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE provider_id=$1", [providerId]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id=$1", [providerId]);
+    await pool.query("DELETE FROM nextstop.german_site_claims WHERE provider_id=$1", [providerId]);
+    await pool.query("DELETE FROM nextstop.german_geographic_catalogues WHERE provider_id=$1", [providerId]);
   }
 }

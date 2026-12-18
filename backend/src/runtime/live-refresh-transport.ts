@@ -1,8 +1,10 @@
+import type { SiteStatusDispatch } from "../application/site-status-task.js";
 import { HTTPRefreshSignal, type LiveRefreshSignaling } from "../application/candidate-availability.js";
 import type { DeploymentRuntime, RuntimeEnvironment } from "./deployment-runtime.js";
 
 export async function liveRefreshTransport(runtime: DeploymentRuntime, environment: RuntimeEnvironment = process.env): Promise<{
   readonly signal: LiveRefreshSignaling;
+  readonly sites?: SiteStatusDispatch;
   readonly close: () => Promise<void>;
 }> {
   const expected = runtime === "cloud-run" ? "cloud-tasks" : "vm-http";
@@ -15,6 +17,10 @@ export async function liveRefreshTransport(runtime: DeploymentRuntime, environme
   };
   // Keep the cloud SDK out of the default VM startup path.
   const { CloudTasksRefreshSignal, cloudLiveRefreshConfiguration } = await import("../application/cloud-tasks-refresh-signal.js");
-  const signal = new CloudTasksRefreshSignal(cloudLiveRefreshConfiguration(environment));
-  return { signal, close: () => signal.close() };
+  const configuration = cloudLiveRefreshConfiguration(environment);
+  if (environment.NEXTSTOP_ENVIRONMENT === "staging" && !configuration.sites) {
+    throw new Error("Staging live availability requires a separate private site queue.");
+  }
+  const signal = new CloudTasksRefreshSignal(configuration);
+  return { signal, ...(configuration.sites ? { sites: signal } : {}), close: () => signal.close() };
 }

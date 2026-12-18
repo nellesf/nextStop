@@ -40,6 +40,8 @@ export interface SourceReference {
   readonly motorwayServiceArea?: true;
   /** Local negative lookup against a complete public OCPI identity directory. */
   readonly lookupFailure?: "unmapped" | "not_found";
+  /** Opaque Swiss status address validated when the public EVSE was imported. */
+  readonly swissStatusIdentity?: string;
   readonly eroundMeteredPair?: ERoundMeteredPair;
   /** Distinct, nationally unique operator cable IDs, in the order of the connectors on this register EVSE. */
   readonly plenitudeCableKeys?: readonly string[];

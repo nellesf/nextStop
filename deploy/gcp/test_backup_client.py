@@ -204,6 +204,7 @@ class BackupClientTests(unittest.TestCase):
                 self.assertIsNone(kwargs["input"])
         self.assertEqual(len(connected), 2)
         self.assertIn("--exclude-table-data=nextstop.user_error_reports", connected[1])
+        self.assertIn("--exclude-table-data=nextstop.site_status_receipts", connected[1])
         self.assertEqual(records[-1][0][-1], "--list")
         self.assertTrue(all(args == ["docker", "rm", "--force", "nextstop-backup-client-" + "c" * 32] for args in cleanups))
 

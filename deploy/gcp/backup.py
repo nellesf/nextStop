@@ -177,7 +177,8 @@ def main(client, archive, uid, gid):
     descriptor = os.open(archive, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, 'wb') as output:
         client_run('pg_dump', connection + ['-Fc', '--no-owner', '--no-privileges', '--lock-wait-timeout=500ms',
-                   '--exclude-table-data=nextstop.user_error_reports'], connected=True, output=output)
+                   '--exclude-table-data=nextstop.user_error_reports',
+                   '--exclude-table-data=nextstop.site_status_receipts'], connected=True, output=output)
     with archive.open('rb') as source:
         client_run('pg_restore', ['--list'], source=source, output=subprocess.DEVNULL)
     if database_identity() != database:

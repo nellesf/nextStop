@@ -12,7 +12,7 @@ import stat
 import subprocess
 
 PROJECT = "nextstop-tech-testing"
-SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)
+SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)
 BASE_TABLES = frozenset({
     "availability_observations", "availability_snapshots", "charging_campus_park_memberships",
     "charging_campus_power_projection", "charging_campus_projection", "charging_park_food_poi_matches",
@@ -50,6 +50,8 @@ def expected_tables(purpose, migrations):
         tables.update(("german_geographic_catalogues", "german_site_claims"))
     if migrations >= 29:
         tables.add("eround_catalogue")
+    # 0032 adds a schema-only table. Worker responses are scoped to one
+    # active search and must not survive either kind of transfer.
     if purpose == "backup":
         tables.remove("user_error_reports")
     return tables
@@ -80,6 +82,8 @@ def plan(connection, directory, purpose, migrations):
             "--no-owner", "--no-privileges", "--lock-wait-timeout=500ms", "--file=" + str(archive)]
     if purpose == "backup":
         dump.append("--exclude-table=nextstop.user_error_reports")
+    if migrations >= 32:
+        dump.append("--exclude-table-data=nextstop.site_status_receipts")
     return {"version": 1, "purpose": purpose, "sourceProject": PROJECT,
             "targetConnectionName": connection, "sourceMigrations": migrations,
             "durableStorageAllowed": purpose == "backup", "maximumHandoffHours": 4,
@@ -129,6 +133,9 @@ def checked_listing(listing, expected):
 
 
 def validate_listing(listing, purpose, migrations):
+    if migrations >= 32 and not re.search(
+            r"^\d+; \d+ \d+ TABLE nextstop site_status_receipts [a-z_]+$", listing, re.MULTILINE):
+        raise ValueError("Missing site status receipt table definition.")
     return checked_listing(listing, expected_tables(purpose, migrations))
 
 
@@ -196,6 +203,8 @@ def prepare(archive, directory, purpose, migrations, pg_restore="pg_restore"):
         receipt["restoreSupplementRequired"] = not embedded_report_schema
         receipt["excludedTables"] = ["nextstop.user_error_reports"] if not embedded_report_schema else []
         receipt["excludedTableData"] = ["nextstop.user_error_reports"]
+    if migrations >= 32:
+        receipt.setdefault("excludedTableData", []).append("nextstop.site_status_receipts")
     if purpose == "backup" and receipt["restoreSupplementRequired"]:
         supplement = directory / "report-schema.sql"
         if supplement.is_symlink() or not supplement.is_file():

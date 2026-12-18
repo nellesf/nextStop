@@ -23,6 +23,7 @@ void test("backup uses the restricted socket identity and excludes the complete 
   assert.equal(config.pg.PGHOST,"/cloudsql/nextstop-tech-testing:europe-west1:nextstop-staging");
   assert.match(config.pg.PGOPTIONS ?? "",/default_transaction_read_only=on/u);
   assert.ok(backupArguments.includes("--exclude-table=nextstop.user_error_reports"));
+  assert.ok(backupArguments.includes("--exclude-table-data=nextstop.site_status_receipts"));
   assert.doesNotMatch(backupArguments.join(" "),/synthetic-backup-password|postgresql:\/\//u);
   assert.equal(config.pg.SEARCH_ACCESS_TOKEN_SIGNING_KEY,undefined);
 });

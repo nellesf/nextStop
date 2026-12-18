@@ -9,7 +9,8 @@ import { databasePoolConfiguration } from "../persistence/database.js";
 import { deploymentRuntime } from "../runtime/deployment-runtime.js";
 
 export const backupArguments = ["--format=custom", "--schema=nextstop", "--no-owner", "--no-privileges",
-  "--lock-wait-timeout=500ms", "--exclude-table=nextstop.user_error_reports"] as const;
+  "--lock-wait-timeout=500ms", "--exclude-table=nextstop.user_error_reports",
+  "--exclude-table-data=nextstop.site_status_receipts"] as const;
 
 /** Re-read the exact GCS generation before a production migration trusts its receipt. */
 export async function verifyBackupBytes(source: AsyncIterable<unknown>, bytes: number, sha256: string): Promise<void> {
@@ -99,6 +100,7 @@ export async function runDatabaseBackup(environment: NodeJS.ProcessEnv = process
     await receiptFile.save(JSON.stringify({ version: 1, createdAt: now.toISOString(), ...(production && { execution }),
       archive: `${name}.dump`, generation: metadata.generation, bytes, sha256: archiveHash,
       excludedTables: ["nextstop.user_error_reports"],
+      excludedTableData: ["nextstop.user_error_reports", "nextstop.site_status_receipts"],
       reportSchema: { object: `${name}.report-schema.sql`, generation: schemaMetadata.generation,
         sha256: schemaHash },
     }), { resumable: false, validation: "crc32c", preconditionOpts: { ifGenerationMatch: 0 },

@@ -5,6 +5,7 @@ export interface SnapshotPayload {
   readonly availabilityAsOf?: number;
   readonly germanStatusPolicy?: "lastReported";
   readonly availabilityExpiresAt?: number;
+  readonly availabilityNonce?: string;
   readonly kind: "snapshot";
   readonly version: 3;
   readonly projectionId: string;
@@ -58,6 +59,7 @@ export class SignedPaginationCodec {
       (value.availabilityAsOf !== undefined &&
         (!Number.isSafeInteger(value.availabilityAsOf) || value.availabilityAsOf <= 0 ||
           value.availabilityAsOf > 8_640_000_000_000_000 || value.availabilitySnapshotIds.length === 0)) ||
+      (value.availabilityNonce !== undefined && (!isUUID(value.availabilityNonce) || !value.availabilityExpiresAt)) ||
       (value.availabilityExpiresAt !== undefined &&
         (!Number.isSafeInteger(value.availabilityExpiresAt) || value.availabilityExpiresAt <= 0 ||
           value.availabilitySnapshotIds.length !== 0))

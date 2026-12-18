@@ -7,6 +7,13 @@
   availability on demand in staging, validate costs early, and do not exceed the
   previous staging cost. The owner supplied approximately EUR 70/month.
 
+## Cloud Run staging amendment of 2026-12-18
+
+[ADR 0022](0022-german-live-and-park-availability.md#search-scoped-site-reads)
+supersedes the previous shared status cache, rolling refresh and Swiss
+delta rules for new staging searches. Preserve the existing monthly schedule,
+site queue limits and single pre-display search deadline.
+
 ## Decision
 
 The subsequent owner-approved hosting migration is recorded in

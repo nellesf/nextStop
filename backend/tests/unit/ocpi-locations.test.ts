@@ -145,6 +145,7 @@ void test("maps EVSEs, preserves OCPI provenance and never uses Locations status
   assert.deepEqual(evse.availability, { state: "unknown", isLive: false });
   assert.deepEqual(evse.sourceReference, {
     sourceRecordId: point.evse_id, sourceUrl: `${endpoint}/FR/073/LOC_TEST`, providerId: "ich_tanke_strom",
+    swissStatusIdentity: JSON.stringify(ocpiLocationIndex(payload).get("FR073EABC1")),
     observedAt: observed, fetchedAt: fetched, qualityTier: "authority",
     contentHash: createHash("sha256").update(JSON.stringify(rawPayload)).digest("hex"),
   });
@@ -218,11 +219,14 @@ void test("a Swiss candidate's normalized public ID reads only its exact OCPI ad
   });
   const [first] = readOcpiLocations(feed.payload, feed.observedAt, feed.fetchedAt);
   assert.ok(first?.kind === "observation");
-  const key = first.observation.location.chargingPoints[0]?.providerEVSEKey;
+  const evse = first.observation.location.chargingPoints[0];
+  const key = evse?.providerEVSEKey;
+  const stored = evse?.sourceReference.swissStatusIdentity;
+  assert.ok(stored);
   assert.ok(key);
   const calls: string[] = [];
   const client = new SwissLiveClient({
-    now, locations: () => Promise.resolve(feed), changes: () => assert.fail("Unexpected bulk request"),
+    now, locations: () => assert.fail("Unexpected static download"), changes: () => assert.fail("Unexpected bulk request"),
     status: (address, options) => downloadOcpiStatus(address, {
       ...options,
       fetchImplementation: url => {
@@ -235,10 +239,16 @@ void test("a Swiss candidate's normalized public ID reads only its exact OCPI ad
       },
     }),
   });
-  const result = await client.read([key]);
+  const signal = new AbortController().signal;
+  const result = await client.readTargeted([key], signal, [stored]);
   assert.deepEqual(calls, ["https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/status/FR/073/LOC_TEST/evses/uId-041"]);
-  assert.equal(result.observations.length, 1);
-  assert.equal(result.observations[0]?.providerEVSEKey, key);
-  assert.equal(result.observations[0]?.state, "occupied");
-  assert.equal(result.observations[0]?.nativeIdentity, point.evse_id);
+  assert.equal(result.length, 1);
+  assert.equal(result[0]?.providerEVSEKey, key);
+  assert.equal(result[0]?.state, "occupied");
+  assert.equal(result[0]?.nativeIdentity, point.evse_id);
+  assert.equal((await client.readTargeted(["FR073EABC2"], signal, [stored]))[0]?.state, "unknown");
+  await assert.rejects(client.readTargeted([key], signal, [stored.replace(point.uid, "..")]), /identity/u);
+  await assert.rejects(client.readTargeted([key], signal, [stored, stored.replace(point.uid, second.uid)]), /Conflicting/u);
+  await assert.rejects(client.readTargeted([key], signal, [stored, stored.replace(point.evse_id, second.evse_id)]), /Conflicting/u);
+  assert.equal(calls.length, 1);
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GermanLiveProviderId } from "../../src/domain/live-provider.js";
 import { downloadGermanLiveFeed } from "../../src/providers/mobilithek/live-provider.js";
-import { GermanSiteCatalogue } from "../../src/providers/mobilithek/site-inventories.js";
+import { GermanSiteCatalogue, germanStaticCatalogueReader } from "../../src/providers/mobilithek/site-inventories.js";
 import { providers, relayBase } from "../../src/providers/mobilithek/sources.js";
 
 const staticTime = "2026-12-08T01:00:00.000Z";
@@ -21,6 +21,89 @@ function location(provider: GermanLiveProviderId, cpo = "EBW") {
     charging_pool: [{ evses: [point("E906627*1", 150, "AVAILABLE"), point("E906627*2", 150, "CHARGING")] },
       { evses: [point("E906628*1", 300, "AVAILABLE"), point("E906628*2", 300, "CHARGING")] }] };
 }
+
+void test("monthly catalogue reads only German locations and ignores changing embedded occupancy", async () => {
+  for (const [provider, cpo] of [["chargecloud", "XYZ"], ["tesla_de", "TSL"], ["ewe_go", "EWE"],
+    ["enbw", "EBW"], ["ionity_ecomovement", "IOY"]] as const) {
+    const operator = providers[provider], site = location(provider, cpo);
+    const requests: string[] = [];
+    const reader = germanStaticCatalogueReader(() => new Date(fetchedAt), target => {
+      const request = new URL(target instanceof Request ? target.url : target);
+      requests.push(request.pathname);
+      if (request.href === relayBase + "/v1/sources") return Promise.resolve(Response.json({items: [{
+        uid: operator.relay, attribution_license: operator.license, attribution_contributor: operator.contributor,
+        static_status: "ACTIVE", static_error_count: 0, static_data_updated_at: staticTime,
+        realtime_status: "FAILED", realtime_error_count: 99,
+      }]}));
+      assert.equal(request.origin + request.pathname, relayBase + "/ocpi/3.0/locations");
+      assert.equal(request.searchParams.get("source_uid"), operator.relay);
+      assert.equal(request.searchParams.get("country"), "DEU");
+      assert.equal(request.searchParams.has("last_updated_since"), false);
+      if (provider === "ionity_ecomovement") assert.equal(request.searchParams.get("limit"), "1000");
+      return Promise.resolve(Response.json({ items: [site], total_count: 1, next_offset: null }));
+    });
+    const before = await reader(provider, () => {});
+    assert.equal(before?.siteInventories[0]?.points.length, 4);
+    assert.equal(requests.length, 3);
+    site.charging_pool[0]!.evses[0]!.status = "CHARGING";
+    assert.deepEqual(await reader(provider, () => {}), before);
+    assert.doesNotMatch(JSON.stringify(before), /AVAILABLE|CHARGING|status_last_updated/u);
+  }
+});
+
+void test("monthly catalogue rejects unhealthy, unlicensed, incomplete or changing static sources", async () => {
+  for (const scenario of ["unhealthy", "license", "partial", "drift"]) {
+    const source = providers.enbw;
+    let checks = 0;
+    const reader = germanStaticCatalogueReader(() => new Date(fetchedAt), url => {
+      if (url === relayBase + "/v1/sources") {
+        checks++;
+        return Promise.resolve(Response.json({items: [{
+          uid: source.relay, attribution_license: scenario === "license" ? "" : source.license, attribution_contributor: source.contributor,
+          static_status: "ACTIVE", static_error_count: scenario === "unhealthy" ? 1 : 0,
+          static_data_updated_at: scenario === "drift" && checks > 1 ? fetchedAt : staticTime,
+        }]}));
+      }
+      return Promise.resolve(Response.json({ items: [location("enbw")], total_count: scenario === "partial" ? 2 : 1 }));
+    });
+    const outcomes: string[] = [];
+    assert.equal(await reader("enbw", diagnostic => outcomes.push(diagnostic.outcome)), undefined);
+    assert.deepEqual(outcomes, ["failure"]);
+  }
+});
+
+void test("monthly import keeps only unique exact EVSE addresses for sites lacking a complete inventory", async () => {
+  const complete = location("enbw");
+  const rejected = { ...location("enbw"), id: "300001", original_id: "bad", address: "" };
+  const duplicate = { ...location("enbw"), id: "300002", original_id: "bad2", address: "" };
+  const a = rejected.charging_pool.flatMap(pool => pool.evses);
+  const b = duplicate.charging_pool.flatMap(pool => pool.evses);
+  a.forEach((point, index) => { point.evse_id = "DE*EBW*EA*" + index; point.uid = "A" + index; });
+  b.forEach((point, index) => { point.evse_id = "DE*EBW*EB*" + index; point.uid = "B" + index; });
+  b[0]!.evse_id = a[1]!.evse_id;
+  b[0]!.presence = "REMOVED";
+  a[2]!.presence = "PLANNED";
+  b[1]!.evse_id = b[2]!.evse_id;
+  b[3]!.uid = "";
+  const source = providers.enbw;
+  const items = [complete, rejected, duplicate];
+  const read = germanStaticCatalogueReader(() => new Date(fetchedAt), url => Promise.resolve(Response.json(
+    url === relayBase + "/v1/sources" ? { items: [{
+      uid: source.relay, attribution_license: source.license, attribution_contributor: source.contributor,
+      static_status: "ACTIVE", static_error_count: 0, static_data_updated_at: staticTime,
+    }] } : { items, total_count: items.length }
+  )));
+  const result = await read("enbw", () => {});
+  assert.deepEqual(result?.siteInventories.map(site => site.locationId), [complete.id]);
+  const proof = result?.geographicClaims.find(claim => claim.locationId === rejected.id)?.exactIdentity;
+  assert.deepEqual(proof?.exactEVSEKeys, ["DEEBWEA0", "DEEBWEA3"]);
+  assert.equal(proof?.exactObservedAt, staticTime);
+  assert.match(proof.exactSourceHash, /^[a-f0-9]{64}$/u);
+  assert.equal(result?.geographicClaims.find(claim => claim.locationId === duplicate.id)?.exactIdentity, undefined);
+  items.reverse();
+  a[0]!.status = "CHARGING";
+  assert.deepEqual(await read("enbw", () => {}), result);
+});
 
 void test("mixed complete inventories from every licensed German operator source retain connector/power per EVSE", () => {
   for (const [provider, cpo] of [["chargecloud", "XYZ"], ["tesla_de", "TSL"], ["ewe_go", "EWE"],

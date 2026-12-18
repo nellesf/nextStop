@@ -6,7 +6,7 @@ import { InventoryDrift, observeRelayRetries, readRelayPages, relayDownloadTimeo
 import { RelayError, relayFailure, type GermanSiteInventoryReporter } from "./relay-diagnostics.js";
 import { directPublications, relayBase, relaySourceMetadata, providers } from "./sources.js";
 import { reviewedGermanSites, reviewedSiteReadings, verifyReportedSiteInventories } from "./reviewed-sites.js";
-import { GermanSiteCatalogue, maximumStaticImportAgeMs, readGermanSiteInventories } from "./site-inventories.js";
+import { catalogueLimits, GermanSiteCatalogue, maximumStaticImportAgeMs, readGermanSiteInventories } from "./site-inventories.js";
 import { readGermanDatex } from "./datex.js";
 import { digest, relayEVSEKey, list, LiveObservations, ocpiStatus, record, sourceInstant, type GermanLiveFeed } from "./observations.js";
 export type { GermanLiveProviderId } from "../../domain/live-provider.js";
@@ -16,12 +16,6 @@ const MiB = 1_024 * 1_024;
 const fullReconciliationIntervalMs = 24 * 60 * 60 * 1_000;
 // The overlap protects changes during an import. A periodic full reconciliation also discovers deletions and backdated updates.
 const cursorOverlapMs = 2 * 60 * 1_000;
-// The national status download keeps its three-minute deadline. When due, the optional location
-// catalogue can use the fourth minute of the same 300-second task, leaving time for publication.
-const catalogueDeadlineMs = 240_000;
-// The nationwide Eco-Movement baseline spans about 18 bulk pages. Its dedicated
-// task allows 540 s, reserving 90 s for publication before the lease expires.
-const ecoMovementCatalogueDeadlineMs = 450_000;
 const ecoMovementRestartDelayMs = 10_000;
 const locationsPath = new URL(relayBase + "/ocpi/3.0/locations").pathname;
 
@@ -78,9 +72,10 @@ export async function downloadGermanLiveFeed(provider: GermanLiveProviderId, opt
   };
   try {
     // The bulk relay can still return 429 after two attempts on the same national page.
-    const relayFetcher = withRelayBackoff(fetcher, undefined, provider === "ionity_ecomovement" ? 3 : 2, options.slots?.relay);
+    const limits = catalogueLimits(provider);
+    const relayFetcher = withRelayBackoff(fetcher, undefined, limits.retries, options.slots?.relay);
     const ecoMovement = provider === "ionity_ecomovement";
-    const deadline = AbortSignal.timeout(ecoMovement ? ecoMovementCatalogueDeadlineMs : catalogueDeadlineMs);
+    const deadline = AbortSignal.timeout(limits.deadlineMs);
     const budget = ecoMovement ? { remainingBytes: 64 * MiB } : undefined;
     try {
       return await readRelay(provider, relayFetcher, now, options.cursor, deadline, true, inspectSource, budget, options);

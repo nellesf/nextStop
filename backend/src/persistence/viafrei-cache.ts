@@ -1,3 +1,4 @@
+import { siteCataloguesSQL, withSiteCatalogues } from "./targeted-sources.js";
 import { viaFreiGeographicSiteSQL } from "./viafrei-geographic-site.js";
 import type { GeographicCoordinate } from "../domain/geodesy.js";
 import { proveERoundClaim } from "./eround-catalogue.js";
@@ -91,36 +92,8 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     ORDER BY cache.next_attempt_at LIMIT 64 FOR UPDATE OF cache SKIP LOCKED)`,
   [new Date(+start-keepInactiveCacheDays*86_400_000)]);
   let received: StoredObservation | null;
-  const missingNumber = !site.registerHouseNumber?.trim() || site.registerHouseNumber.trim() === '0';
-  let verifiedPin: GeographicCoordinate | undefined;
-  let distantRegisterPinIds: readonly string[] | undefined;
-  const verifyGeographicSite = async (source: GeographicCoordinate, signal: AbortSignal, ids?: readonly string[]): Promise<boolean> => {
-    if (signal.aborted || !Number.isFinite(source.latitude) || !Number.isFinite(source.longitude) ||
-      source.latitude < 47 || source.latitude > 56 || source.longitude < 5 || source.longitude > 16) return false;
-    const check = await pool.query<{ verified: boolean }>(geographicProof,
-      [projectionId,registerLocationIds,site.registerOperator,site.operator,source.longitude,source.latitude,now(),ids ? JSON.stringify(ids) : null]);
-    if (signal.aborted || !check.rows[0]?.verified) return false;
-    distantRegisterPinIds = ids;
-    verifiedPin = {latitude: source.latitude, longitude: source.longitude};
-    return true;
-  };
-  const eroundProof: ERoundProof = async (claim, signal) => {
-    if (claim.differentAddress || claim.meteredPair) {
-      // Only a site requiring the shared catalogue can outlive an ordinary site lease.
-      const leaseExpiresAt = new Date(+now() + leaseSeconds * 1000 + eroundCatalogueTransferMilliseconds);
-      const extended = await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4
-        WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`, [projectionId, anchorLocationId, token, leaseExpiresAt]);
-      if (!extended.rowCount) return null;
-    }
-    return proveERoundClaim(pool, projectionId, site, claim, signal, now, catalogueFetcher);
-  };
-  const input: ViaFreiSite = { ...site, ...(missingNumber ? {verifyGeographicSite} : {}), ...(includePowerGroups ? {includePowerGroups} : {}),
-    ...(site.operator === "eround" ? {eroundProof} : {}) };
   try {
-    received = await client.read(input);
-    if (received?.geographicSite && (!verifiedPin || received.geographicSite.latitude !== verifiedPin.latitude ||
-      received.geographicSite.longitude !== verifiedPin.longitude)) received = null;
-    if (received && missingNumber && !received.geographicSite && !(site.operator === 'eround' && received.inventoryHash)) received = null;
+    received = await verifiedReading(pool, target, client, now, catalogueFetcher, site, registerLocationIds, token);
   }
   catch (error) {
     // Keep an earlier reading stale after any failed attempt. Only a transport loss
@@ -134,7 +107,6 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
     [projectionId,anchorLocationId,token,new Date(+now()+backoffSeconds*1000),retryable]);
     return;
   }
-  if (received?.geographicSite && distantRegisterPinIds) received = {...received, distantRegisterPinIds};
   const checkedAt = includePowerGroups ? now().toISOString() : undefined;
   let observation: StoredObservation | null = received && checkedAt ? { ...received, powerGroupsCheckedAt: checkedAt } : received;
   let conflict = previous.conflict_at;
@@ -161,4 +133,54 @@ export async function refreshViaFreiSite(pool: Pool, target: Pick<ViaFreiRefresh
       next_attempt_at=$6,lease_token=NULL,last_attempt_failed=false
     WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`,
   [projectionId,anchorLocationId,token,observation ? JSON.stringify(observation) : null,conflict,new Date(+now()+cooldown*1000)]);
+}
+
+type DemandSite = Pick<ViaFreiRefresh, "projectionId" | "anchorLocationId" | "includePowerGroups">;
+const scopedGeographicProof = `WITH ${siteCataloguesSQL("$7")} ${withSiteCatalogues(geographicProof)}`;
+const scopedWorkerSite = viaFreiWorkerSiteSQL.replace("WITH ", `WITH ${siteCataloguesSQL("$4")}, `);
+/** Search-scoped requests share static eRound evidence only. */
+export async function readViaFreiSite(pool: Pool, target: DemandSite, client: Pick<ViaFreiClient, "read">,
+  now: () => Date = () => new Date(), catalogueFetcher: typeof fetch = fetch) {
+  const row = (await pool.query<ViaFreiSite & {registerLocationIds: string[]}>(withSiteCatalogues(scopedWorkerSite, "$4"),
+    [target.projectionId, target.anchorLocationId, eroundDirectoryParameter, now()])).rows[0];
+  if (!row) return null;
+  const {registerLocationIds, ...site} = row;
+  return verifiedReading(pool, target, client, now, catalogueFetcher, site, registerLocationIds);
+}
+
+async function verifiedReading(pool: Pool, target: DemandSite, client: Pick<ViaFreiClient, "read">, now: () => Date,
+  catalogueFetcher: typeof fetch, site: ViaFreiSite, registerLocationIds: string[], token?: string) {
+  const { projectionId, anchorLocationId, includePowerGroups } = target;
+  let received: StoredObservation | null;
+  const missingNumber = !site.registerHouseNumber?.trim() || site.registerHouseNumber.trim() === '0';
+  let verifiedPin: GeographicCoordinate | undefined;
+  let distantRegisterPinIds: readonly string[] | undefined;
+  const verifyGeographicSite = async (source: GeographicCoordinate, signal: AbortSignal, ids?: readonly string[]): Promise<boolean> => {
+    if (signal.aborted || !Number.isFinite(source.latitude) || !Number.isFinite(source.longitude) ||
+      source.latitude < 47 || source.latitude > 56 || source.longitude < 5 || source.longitude > 16) return false;
+    const check = await pool.query<{ verified: boolean }>(token ? geographicProof : scopedGeographicProof,
+      [projectionId,registerLocationIds,site.registerOperator,site.operator,source.longitude,source.latitude,now(),ids ? JSON.stringify(ids) : null]);
+    if (signal.aborted || !check.rows[0]?.verified) return false;
+    distantRegisterPinIds = ids;
+    verifiedPin = {latitude: source.latitude, longitude: source.longitude};
+    return true;
+  };
+  const eroundProof: ERoundProof = async (claim, signal) => {
+    if (token && (claim.differentAddress || claim.meteredPair)) {
+      // Only a site requiring the shared catalogue can outlive an ordinary site lease.
+      const leaseExpiresAt = new Date(+now() + leaseSeconds * 1000 + eroundCatalogueTransferMilliseconds);
+      const extended = await pool.query(`UPDATE nextstop.viafrei_site_cache SET next_attempt_at=$4
+        WHERE projection_id=$1 AND anchor_id=$2 AND lease_token=$3`, [projectionId, anchorLocationId, token, leaseExpiresAt]);
+      if (!extended.rowCount) return null;
+    }
+    return proveERoundClaim(pool, projectionId, site, claim, signal, now, catalogueFetcher);
+  };
+  const input: ViaFreiSite = { ...site, ...(missingNumber ? {verifyGeographicSite} : {}), ...(includePowerGroups ? {includePowerGroups} : {}),
+    ...(site.operator === "eround" ? {eroundProof} : {}) };
+  received = await client.read(input);
+  if (received?.geographicSite && (!verifiedPin || received.geographicSite.latitude !== verifiedPin.latitude ||
+      received.geographicSite.longitude !== verifiedPin.longitude)) received = null;
+  if (received && missingNumber && !received.geographicSite && !(site.operator === 'eround' && received.inventoryHash)) received = null;
+  if (received?.geographicSite && distantRegisterPinIds) received = {...received, distantRegisterPinIds};
+  return received;
 }

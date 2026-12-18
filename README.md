@@ -137,8 +137,11 @@ it can receive reports.
 
 Staging can opt into [monthly static imports and demand-driven
 availability](docs/adr/0019-demand-driven-staging-ingestion.md). The app requests
-status during the search. Shared snapshots and worker leases replace idle live
-polling. Production keeps its existing schedule until separately released.
+status for selected sites during each search. The monthly import stores site
+and EVSE identities. Only polls in the same signed search can read a worker
+reply. A new search never triggers a national status import or falls back to
+an earlier search's response. Production keeps its existing schedule until
+separately released.
 The subsequent staging hosting
 decision uses [Cloud Run and small Cloud SQL](docs/adr/0020-cloud-run-cloud-sql-staging.md),
 with bounded jobs and private provider caches. Application instances can scale to

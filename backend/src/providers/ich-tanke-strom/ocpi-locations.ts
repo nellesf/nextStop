@@ -84,6 +84,33 @@ export function ocpiLocationIndex(payload: unknown): ReadonlyMap<string, Identit
   return index;
 }
 
+/** A projection stores the already checked public ID and opaque status address together.
+ * Revalidate the binding before using any part of it in an upstream URL. */
+export function importedStatusIndex(rows: readonly unknown[]): ReadonlyMap<string, Identity> {
+  const index = new Map<string, Identity>();
+  const owners = new Map<string, string>();
+  for (const encoded of rows) {
+    if (encoded == null) continue;
+    if (typeof encoded !== "string" || encoded.length > 512) throw new Error("Invalid imported Swiss identity.");
+    const data: unknown = JSON.parse(encoded);
+    const nativeIdentity = isRecord(data) ? data.nativeIdentity : undefined;
+    if (typeof nativeIdentity !== "string" || !/^[A-Za-z0-9*]{1,64}$/u.test(nativeIdentity)) {
+      throw new Error("Invalid imported Swiss public ID.");
+    }
+    const key = normalizeOICPEVSEIdentity(nativeIdentity);
+    if (!key) throw new Error("Invalid imported Swiss public ID.");
+    const address = readOcpiStatusKey(data);
+    const urlKey = ocpiStatusKey(address);
+    const previous = index.get(key);
+    if ((previous && ocpiStatusKey(previous) !== urlKey) || (owners.has(urlKey) && owners.get(urlKey) !== key)) {
+      throw new Error("Conflicting imported Swiss identities.");
+    }
+    index.set(key, { ...address, nativeIdentity });
+    owners.set(urlKey, key);
+  }
+  return index;
+}
+
 function coordinate(raw: unknown): NormalizedChargingLocation["coordinate"] | undefined {
   if (!isRecord(raw)) return undefined;
   const { latitude, longitude } = raw;
@@ -160,7 +187,8 @@ export function readOcpiLocations(
         nativeIdentity: sourceRecordId, providerEVSEKey: publicKey,
         canonicalEVSEIdentity: publicKey, identityDecision: "exact",
         maximumPowerKW: connectors.reduce((max, plug) => Math.max(max, plug.maximumPowerKW), 0), connectors,
-        availability: { state: "unknown", isLive: false }, sourceReference,
+        availability: { state: "unknown", isLive: false },
+        sourceReference: { ...sourceReference, swissStatusIdentity: JSON.stringify(identity) },
       }],
     };
     results.push({ kind: "observation", observation: { location, rawPayload } });

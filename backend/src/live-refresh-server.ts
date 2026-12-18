@@ -1,3 +1,5 @@
+import { GermanSiteStatusClient } from "./providers/mobilithek/site-status.js";
+import { publishSiteStatus } from "./jobs/site-status.js";
 import { cloudLiveRefreshConfiguration } from "./application/cloud-tasks-refresh-signal.js";
 import { CloudLiveRefresh, createCloudLiveRefreshApp, GoogleTaskAuthenticator } from "./jobs/cloud-live-refresh.js";
 import { refreshLiveProvider } from "./jobs/refresh-providers.js";
@@ -43,9 +45,13 @@ const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresL
     ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
   }), parallel ? 2 : 1);
 const viaFrei = new ViaFreiClient();
+const sources = { viaFrei, swiss: swissLiveClient, german: new GermanSiteStatusClient() };
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), (provider, error) => {
   process.stderr.write(JSON.stringify({ event: "live_task_refresh_failed", provider, ...relayFailure(error) }) + "\n");
-}, (site) => refreshViaFreiSite(pool, site, viaFrei));
+}, (site) => refreshViaFreiSite(pool, site, viaFrei),
+sitesOnly ? task => publishSiteStatus(pool,task,sources, error => {
+  process.stderr.write(JSON.stringify({ event: "site_lookup_failed", provider: task.providerId, ...relayFailure(error) }) + "\n");
+}) : undefined);
 app.addHook("onClose", async () => { await controlPool?.end(); await pool.end(); });
 installHTTPShutdown(app, { graceMilliseconds: httpShutdownGraceMilliseconds(runtime) });
 await app.listen({ host: "0.0.0.0", port });

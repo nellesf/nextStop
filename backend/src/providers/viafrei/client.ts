@@ -23,7 +23,9 @@ export class ViaFreiClient {
     this.transport = new ViaFreiTransport(fetcher, now);
   }
 
-  async read(site: ViaFreiSite): Promise<ViaFreiObservation | null> {
+  async read(site: ViaFreiSite, signal?: AbortSignal): Promise<ViaFreiObservation | null> {
+    signal?.throwIfAborted();
+    const timeout = (ms: number) => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
     const now = this.now().getTime();
     while (this.started.length && this.started[0]! <= now - 60_000) this.started.shift();
     if (this.active >= maximumConcurrentReads || this.started.length >= maximumReadsPerMinute) {
@@ -33,10 +35,10 @@ export class ViaFreiClient {
     this.started.push(now);
     try {
       if (site.operator === "eround") {
-        const proofDeadline = AbortSignal.timeout(eroundRegisterCheckMilliseconds + eroundCatalogueTransferMilliseconds);
+        const proofDeadline = timeout(eroundRegisterCheckMilliseconds + eroundCatalogueTransferMilliseconds);
         const target = await eroundDirectoryTarget(site, proofDeadline);
         if (!target) return null;
-        const deadline = AbortSignal.timeout(12_000);
+        const deadline = timeout(12_000);
         const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode,
           verifiedERound: {siteId:target.siteId, operator:target.publisherOperator, numberless:target.numberless} };
         const result = await this.transport.search(target, 1, deadline);
@@ -50,7 +52,7 @@ export class ViaFreiClient {
         if (!site.includePowerGroups) return full;
         return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now, target.verifiedOutlets);
       }
-      const deadline = AbortSignal.timeout(12_000);
+      const deadline = timeout(12_000);
       if (site.operator === "vaylens") {
         const directory = await this.transport.search(site, candidateLimit, deadline, "LEW");
         const target = namedDirectoryTarget(directory, site);

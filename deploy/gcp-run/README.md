@@ -21,7 +21,7 @@ full shadow import must be measured before accepting the migration.
 | `nextstop-api` | `dist/src/server.js` | `nextstop-run-api` | Read-only search DSN, restricted support DSN, snapshot and access-token keys |
 | `nextstop-auth` | `dist/src/auth-server.js` | `nextstop-run-auth` | Auth DSN and access-token key |
 | `nextstop-live` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent provider tasks on staging |
-| `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent ViaFrei tasks on staging |
+| `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent targeted site tasks on staging |
 | `nextstop-broker` | `dist/src/simulator-token-server.js` | `nextstop-run-broker` | Access-token key only; no database |
 
 All identities are service accounts in the isolated staging project. Each service
@@ -105,7 +105,7 @@ cooldowns are process-local. Switch live revisions with the queue idle.
 Before promotion the preflight checks the live queue, both instance caps and
 the candidate worker limits. Only the pre-apply inspection accepts the older
 single-dispatch staging queue.
-The staging API routes new ViaFrei requests to the independent `nextstop-sites`
+After migration 0032 the staging API routes German, ViaFrei and Swiss status requests to the independent `nextstop-sites`
 queue using `SITE_REFRESH_TASK_QUEUE` and `SITE_REFRESH_TASK_TARGET`. Its worker
 accepts only site tasks (`LIVE_REFRESH_SCOPE=sites`). It uses its own stable
 service origin as the OIDC audience and its own queue in `LIVE_REFRESH_TASK_QUEUE`.
@@ -114,6 +114,14 @@ rate of 0.2 per second. Both queues permit three attempts with 660 seconds
 between retries and disabled task logging. Existing live jobs, including older
 ViaFrei tasks, drain through the original handler. Idle searches start no imports.
 Production retains its single queue and five services.
+
+Apply migration 0032 and grants before enabling the new API. The site worker
+must accept the new task schema before switching API traffic. Check two
+polls with the same signed context, then a different context for the same
+site within one minute. Require one provider read per search and no new
+national publication. The schema-only site reply table needs to be empty
+after restore. Verify the full backup and restore path after the schema
+change. Roll back API traffic before draining and rolling back site tasks.
 
 Expired availability retention runs in the existing hourly cleanup job, outside
 the live task's publication/acknowledgement path. It visits at most 64 expired

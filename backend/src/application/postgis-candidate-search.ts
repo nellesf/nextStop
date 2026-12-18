@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { availabilityLimits, type AvailabilityContextCodec } from "./candidate-availability.js";
 
 import type { Pool } from "pg";
@@ -104,6 +104,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
     private readonly now: () => Date = () => new Date(),
     private readonly availabilityContext?: AvailabilityContextCodec,
     private readonly demandLiveAvailability = availabilityContext !== undefined,
+    private readonly nextAvailabilityNonce: () => string = randomUUID,
   ) {
     if (demandLiveAvailability && availabilityContext === undefined) {
       throw new Error("Demand availability requires a context codec.");
@@ -151,7 +152,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       availabilitySnapshotIds,
       requestFingerprint,
       ...(availabilitySnapshotIds.length > 0 ? { availabilityAsOf: queryTime.getTime(), germanStatusPolicy: "lastReported" } : {}),
-      ...(!demandLiveAvailability ? {} : { availabilityExpiresAt: this.now().getTime() + availabilityLimits.contextLifetimeSeconds * 1_000 }),
+      ...(!demandLiveAvailability ? {} : { availabilityNonce: this.nextAvailabilityNonce(), availabilityExpiresAt: this.now().getTime() + availabilityLimits.contextLifetimeSeconds * 1_000 }),
     };
     const rows = await this.candidates(
       projection.id,
@@ -188,6 +189,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
     const context = snapshot.availabilityExpiresAt === undefined ? undefined : {
       projectionId: projection.id, candidateKind: request.criteria.foodChain == null ? "campus" : "park",
       minimumPowerKW: request.criteria.minimumPowerKW, expiresAt: snapshot.availabilityExpiresAt,
+      ...(snapshot.availabilityNonce ? {nonce:snapshot.availabilityNonce} : {}),
     } as const;
     return {
       snapshotToken: this.pagination.encode(snapshot),
