@@ -341,6 +341,12 @@ connectors and verify each against the current source location. For example,
 the November 2026 register reports H001304 in both Ingolstadt and Freisen.
 Repetition of any cable key leaves that physical point unresolved. Status
 deltas reuse the published catalogue and require no extra provider requests.
+For Mercedesring 2 in Gersthofen check H001472 and H001485 separately.
+The register groups each second CCS cable with a 50 kW CHAdeMO cable.
+The source can rate that same auxiliary cable at 51 kW. Verify both
+identities and the matching 300 kW CCS maximum before accepting the pair.
+Do not assume an installation missing from a publication has been removed.
+This rating check uses the existing stored cable keys at query time.
 
 ### Targeted site reads through ViaFrei
 

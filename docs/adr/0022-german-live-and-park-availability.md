@@ -164,8 +164,13 @@ The German register identifies individual cables with the old Be Charge or
 Plenitude issuer and groups them into numbered physical EVSE slots. The
 German Eco-Movement publication adds the EVSE marker and uses the Plenitude
 issuer. Plenitude confirms the integration of the two brands. Require the
-same six-digit cabinet number, cable suffix, connector standard and exact
-integer power for every cable on the register EVSE. Confirm the named owner
+same six-digit cabinet number, cable suffix and connector standard for every
+cable on the register EVSE. Require exact integer power except for the
+secondary CHAdeMO cable on a shared outlet (owner decision, 2026-12-18).
+Both sources must identify the same CCS cable at the same EVSE maximum.
+Both CHAdeMO ratings must be positive and no greater than that maximum.
+The difference does not change the power filter or add a physical EVSE.
+Confirm the named owner
 and operator, complete source location, postal code and distance within 200 m.
 Every cable identity must occur once across the register and belong to just
 one source location. Inactive and quarantined register records can reveal

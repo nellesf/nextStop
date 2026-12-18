@@ -38,6 +38,22 @@ export async function verifyPlenitudeCables(pool: Pool, api: Pool = pool): Promi
     operator:{name:"Plenitude On The Road"}, owner:{name:"Plenitude On The Road"},
     postal_code:"85051", city:"Ingolstadt", address:"Am Hochfeldweg 2", coordinates:{latitude:48.705373,longitude:11.421224},
     charging_pool:[{evses:keys}] };
+  // H001637-1 is one CCS point. H001637-2 (CHAdeMO) and -3 (CCS) share the other.
+  const shared = site.chargingPoints[1]!;
+  assert.deepEqual(shared.sourceReference.plenitudeCableKeys, ["DEPLNEH0016372", "DEPLNEH0016373"]);
+  assert.deepEqual(shared.connectors.map(c => c.maximumPowerKW), [51, 300]);
+  function ratings(cha: number, ccs = 300) {
+    const sample = structuredClone(source);
+    const cables = sample.charging_pool[0]!.evses;
+    cables[1]!.connectors[0]!.max_electric_power = cha * 1_000;
+    cables[2]!.connectors[0]!.max_electric_power = ccs * 1_000;
+    return sample;
+  }
+  async function registerRating(cha: number) {
+    await pool.query(`UPDATE nextstop.normalized_charging_points
+      SET connectors=jsonb_set(connectors,'{0,maximumPowerKW}',to_jsonb($3::int)),maximum_power_kw=greatest(300,$3)
+      WHERE projection_id=$1 AND charging_point_id=$2`, [projectionId, shared.id, cha]);
+  }
   async function replace(sample: typeof source) {
     const catalogue = new GermanSiteCatalogue(eco,time);
     catalogue.add(sample,time);
@@ -69,6 +85,43 @@ export async function verifyPlenitudeCables(pool: Pool, api: Pool = pool): Promi
     await counts(0,0,6,"without a matching catalogue the legacy strings do not identify a live EVSE");
     await replace(source);
     await counts(4,0,2,"H001304 appears in Freisen as well: both of its physical points remain unknown");
+    await registerRating(50);
+    await counts(4,0,2,"50 kW in the register and 51 kW in the feed agree on the same 300 kW CCS point");
+    await registerRating(300);
+    await counts(4,0,2,"the register may list the maximum for both cables");
+    await registerRating(301);
+    await counts(3,0,3,"the register maximum must still be reached by CCS");
+    await registerRating(51);
+    await replace(ratings(300));
+    await counts(4,0,2,"the feed may list the maximum for both cables");
+    await replace(ratings(301));
+    await counts(3,0,3,"a higher secondary rating in the feed contradicts the shared maximum");
+    await replace(ratings(51, 299));
+    await counts(3,0,3,"exact secondary power cannot rescue a conflicting CCS rating");
+    await replace(ratings(300, 299));
+    await counts(3,0,3,"a matching overall maximum on the wrong cable cannot certify CCS");
+
+    const missingCCS = ratings(50);
+    missingCCS.charging_pool[0]!.evses.splice(2, 1);
+    await replace(missingCCS);
+    await counts(3,0,3,"a secondary cable is insufficient without the CCS ID of its shared point");
+    const foreignCable = ratings(50);
+    foreignCable.charging_pool[0]!.evses[1]!.evse_id = "DE*PLN*EH999999*2";
+    await replace(foreignCable);
+    await counts(3,0,3,"a different cabinet's cable ID cannot fill the missing secondary ID");
+    const wrongType = ratings(50);
+    wrongType.charging_pool[0]!.evses[1]!.connectors[0]!.standard = "IEC_62196_T2_COMBO";
+    await replace(wrongType);
+    await counts(3,0,3,"a connector standard change is not a power discrepancy");
+    const separateCCS = ratings(50);
+    separateCCS.charging_pool[0]!.evses.shift();
+    await replace(separateCCS);
+    await counts(3,0,3,"a missing independent CCS ID leaves the other physical point usable");
+
+    await replace(ratings(50));
+    await counts(4,0,2,"51 kW in the register and 50 kW in the feed preserve the shared point");
+    await pool.query("UPDATE nextstop.availability_observations SET availability_state='unknown' WHERE snapshot_id=$1 AND provider_evse_key='DEPLNEH0016372'",[snapshotId]);
+    await counts(3,0,3,"an unknown secondary state still prevents a confirmed free reading");
     await pool.query("UPDATE nextstop.availability_observations SET availability_state='occupied' WHERE snapshot_id=$1 AND provider_evse_key='DEPLNEH0016372'",[snapshotId]);
     await counts(3,1,2,"occupied secondary cable makes its shared physical EVSE unavailable");
     const otherSnapshot = randomUUID();
@@ -79,10 +132,8 @@ export async function verifyPlenitudeCables(pool: Pool, api: Pool = pool): Promi
     } finally { await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[otherSnapshot]); }
     await pool.query("DELETE FROM nextstop.availability_observations WHERE snapshot_id=$1 AND provider_evse_key='DEPLNEH0013032'",[snapshotId]);
     await counts(2,1,3,"a missing secondary status cannot leave a confirmed free physical point");
-    const wrongEquipment = structuredClone(source);
-    wrongEquipment.charging_pool[0]!.evses[1]!.connectors[0]!.max_electric_power = 50_000;
-    await replace(wrongEquipment);
-    await counts(2,0,4,"a 50 versus 51 kW equipment mismatch withdraws the affected physical point");
+    await replace(ratings(50, 350));
+    await counts(2,0,4,"even an occupied report cannot be assigned across mismatched CCS ratings");
     await replace({...source,owner:{name:"Another operator"}});
     await counts(0,0,6,"an unconfirmed owner cannot certify the renumbering");
     await replace({...source,coordinates:{latitude:48.71,longitude:11.421224}});
