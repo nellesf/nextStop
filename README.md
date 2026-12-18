@@ -50,8 +50,9 @@ ride preparation. The strict
 TypeScript/Fastify backend now discovers and imports the current official
 Bundesnetzagentur register automatically, matches the last status reported by chargecloud,
 Tesla, EWE Go, EnBW and all operators in Eco-Movement's German publication to register EVSEs, and can count
-the complete operator inventory at four reviewed German sites. It joins the official Swiss
-`ich-tanke-strom` static and live feeds by EVSE identity, builds deterministic
+the complete operator inventory at four reviewed German sites. For Switzerland it
+uses the [BFE OCPI REST API](docs/operations/charging-refresh.md#swiss-ocpi-refresh)
+to join public charging points to their current status. The backend builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned
 PostGIS static/live snapshots atomically, and serves exact 5 km route-corridor
 candidates through signed stable snapshots. Supported physical devices use Apple
@@ -266,6 +267,7 @@ Complete the environment rollout, configure the exact App ID prefix for
 production App Attest, and verify a production-signed Release/TestFlight device
 exchange. Production continues to reject development attestations. Separately
 obtain Apple's managed EV-charging CarPlay entitlement and matching provisioning.
-German authority records currently have no
-official nationwide live state; Swiss `ich-tanke-strom` results do and German
-results remain explicitly unknown.
+Availability depends on an unambiguous match to a live source. Swiss readings
+expire five minutes after the BFE status response. The app credits
+`Bundesamt für Energie BFE, ich-tanke-strom.ch`. The [BFE terms](https://www.bfe.admin.ch/de/ich-tanke-strom-api)
+require prior BFE consent for commercial use.

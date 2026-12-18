@@ -35,12 +35,12 @@ including an optional signed availability context. Its one-hour lifetime binds
 the static projection, power threshold and campus/fine-park mode, without a route,
 profile, destination or installation identity. The context is stable across pages.
 
-After displaying results, the app requests optional availability for the surviving
-candidate IDs and exact confirmed operator names. The API recomputes deduplicated,
-power-qualified availability only for that selection. It cannot restore an
-Apple-excluded operator or change candidate membership, counts, distances,
-restaurant grouping, order, selection or original Apple lookup evidence. iPhone
-and CarPlay use a separate display overlay and discard abandoned-search updates.
+The app requests availability for selected candidate IDs and confirmed operator
+names. The API recomputes deduplicated, power-qualified availability only for that
+selection. With a free-point minimum, the app checks eligibility during search
+under [ADR 0022](0022-german-live-and-park-availability.md). Otherwise iPhone
+and CarPlay can show availability after displaying results. Both discard
+abandoned-search updates and preserve the original Apple place evidence.
 
 Only an actual selected Swiss EVSE can trigger a refresh. A fresh shared database
 snapshot serves concurrent requests. Data older than 60 seconds can request a
@@ -53,15 +53,34 @@ download occurs. App retries are bounded and availability failure never fails se
 
 This narrowly amends the listenerless-worker boundary for opt-in staging: the
 worker exposes a Docker-internal authenticated refresh signal on port 8091.
-The port is not published and accepts only the fixed Swiss provider identifier.
+The original unpublished port accepted only the fixed Swiss provider identifier.
 A dedicated random secret is shared only with the API and worker. Candidate DB
 credentials stay read-only; only the worker can modify scheduling/lease tables.
 The public secondary endpoint uses existing search authentication, body and
-concurrency limits, and redacted diagnostics. Requests and selected IDs are not
-stored as jobs or logged.
+concurrency limits, and redacted diagnostics. Keep request bodies and selected
+identifiers out of logs.
 
-The current public national Swiss feed remains the source. The BFE API documented
-for November 2026 is not assumed available and is not enabled by this change.
+## Swiss REST amendment, 2026-12-18
+
+The owner approved the [BFE switch](0008-initial-charging-data-sources.md) and
+full inventory replacement. On demand the server derives 1–64 public EVSE keys
+from the validated selection in the signed availability context. A subsequent
+read can request remaining keys. The worker caches a mapping to the issuing
+country, party, location ID and EVSE UID for one hour per instance. It builds
+the mapping from paginated Locations data and ignores embedded availability.
+
+For eight or more mapped keys, request changes received in the last 30 minutes
+and keep exact matches. Request the current status of each remaining EVSE by
+its four-part identity. Smaller selections go directly to individual requests.
+Allow two concurrent individual requests and 32 seconds across all upstream
+calls in a task. A missing change says nothing about current availability.
+
+Each reading is warm for 60 seconds and expires five minutes after the BFE
+status response. Preserve the CPO change time separately. When publishing a
+partial refresh, preserve other valid readings with their original times.
+The shared lease still serializes writes. After a successful refresh, a
+different selection with missing readings can proceed during the minute.
+Failure backoff remains shared.
 
 ## Cost and release consequences
 
@@ -77,6 +96,6 @@ branch into main. It is not eligible for production promotion until the ordinary
 main/staging verification rules and explicit owner instruction are satisfied.
 Additive migrations preserve prior readers/writers and application rollback.
 
-Verify no idle live polling, one download for concurrent Swiss demand, no download
-for German-only demand, unknown status on failure/staleness, durable monthly dates,
+Verify no idle live polling, coalescing for identical Swiss demand, no Swiss
+download for German-only demand, expiry on failure, durable monthly dates,
 read-only API grants, and unchanged search results before calling staging complete.

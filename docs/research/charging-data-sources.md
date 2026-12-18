@@ -1,6 +1,7 @@
 # Free charging data source research
 
 Initial research: 2026-08-13. German and Swiss authority feeds checked on 2026-08-15.
+Swiss OCPI REST contract and BFE usage terms checked on 2026-12-18.
 German operator availability checked on 2026-12-07.
 “Free/open” here is a technical screening, not legal advice. Re-check terms,
 attribution, caching, and redistribution before enabling a provider.
@@ -50,7 +51,7 @@ appears.
 | France | data.gouv.fr national IRVE base | Large consolidated static CSV/GeoJSON and APIs | Licence Ouverte / Open Licence | Early authority provider after vertical slice |
 | Netherlands | NDW DOT-NL | AFIR charging data, locations and dynamic status; OCPI/DATEX/GeoJSON access evolves | Official NAP platform managed for the ministry; open-data downloads/API | High-priority live provider |
 | Norway | NOBIL / Enova | Broad Norway/Sweden static and real-time data | Free registered API; CC BY 3.0 NO/NLOD references | High-priority non-EU provider |
-| Switzerland | SFOE `ich-tanke-strom` / open transport data | Static JSON plus real-time availability | Official open API/catalog | Recommended second provider or first live slice |
+| Switzerland | [BFE `ich-tanke-strom`](https://www.bfe.admin.ch/de/ich-tanke-strom-api) | OCPI REST Locations and EVSE Status | Public, attribution required, prior BFE consent for commercial use | Complete inventory and targeted live status |
 | UK | National Charge Point Registry + operator OCPI feeds | Registry claims a real-time view; UK rules mandate OCPI reference and availability data | OGL; public machine-readable data free of charge | High-priority adapter; audit registry coverage vs operator endpoints |
 | Europe/world | Open Charge Map | Supplemental community/aggregated locations | Free key; records have mixed licensing; `opendata=true` required for open-only results | Fallback/gap analysis, never silently mix non-open records |
 
@@ -106,8 +107,9 @@ the adapter. The inventory is a discovery mechanism, not a single harmonized fee
   [consumer API documentation](https://docs.ndw.nu/data-uitwisseling/interface-beschrijvingen/dafne-api/dafne_api_consumer_pull/)
 - Norway: [NOBIL government catalog entry](https://data.norge.no/en/datasets/90c256d6-72f5-3261-ac37-250f65930df2/nobil-ladestasjoner-for-elbiler),
   [NOBIL description](https://info.nobil.no/om)
-- Switzerland: [real-time charging dataset](https://data.opentransportdata.swiss/en/dataset/ladestationen),
-  [SFOE API page](https://www.bfe.admin.ch/bfe/en/home/supply/digitalization-and-geoinformation/interfaces/ich-tanke-strom-api.html)
+- Switzerland: [BFE API and terms](https://www.bfe.admin.ch/de/ich-tanke-strom-api),
+  [official OCPI REST documentation](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20query%20ich%20tanke%20strom.md),
+  [withdrawal of the old downloads](https://www.geo.admin.ch/de/neue-daten-16122026)
 - UK: [National Charge Point Registry](https://www.data.gov.uk/dataset/1ce239a6-d720-4305-ab52-17793fedfac3/national-charge-point-registry),
   [Public Charge Point Regulations guidance](https://www.gov.uk/government/publications/the-public-charge-point-regulations-2023-guidance/public-charge-point-regulations-2023-guidance)
 - Supplemental: [Open Charge Map API](https://www.openchargemap.org/develop/api)
@@ -200,16 +202,41 @@ locations, 224,995 normalized EVSE observations, 53,571 active fine charging par
 observations remain distinct and are recorded for review rather than silently
 merged.
 
-The Swiss adapter uses the official SFOE `ich-tanke-strom` OICP static and status
-JSON resources. A static record maps to exactly one EVSE even when it lists
-multiple plugs. The live record with the same normalized provider EVSE key maps
-`Available`, `Occupied`, `OutOfService`, and `Reserved` explicitly; `Unknown`,
-`EvseNotFound`, missing records, stale feeds, and conflicting duplicate states all
-remain unknown. Live snapshots refresh every minute, expire from search after five
-minutes, and are retained for two hours to bound storage while preserving active
-pagination. Attribution is `Bundesamt für Energie BFE, ich-tanke-strom.ch`.
+### Switzerland
 
-The authority also announces a daily REST JSON/XML interface, but its OpenAPI
+The [BFE REST API](https://www.bfe.admin.ch/de/ich-tanke-strom-api) provides
+public infrastructure data without authentication. Attribute the data to
+`Bundesamt für Energie BFE, ich-tanke-strom.ch`. Commercial use requires
+prior consent from BFE. The authority's API access terms apply independently
+of technical integration.
+
+The [Locations and EVSE Status contract](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20query%20ich%20tanke%20strom.md)
+distinguishes the public EVSE ID from the CPO's opaque UID. The adapter checks
+both directions of the mapping between the normalized EVSE ID and the tuple
+of issuing country, party, location ID and EVSE UID. Duplicate claims cannot
+supply a reading. Each EVSE contributes once regardless of connector count.
+Use the explicit connector power in watts when supplied. If absent, use the
+[OCPI electrical ratings](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_locations.asciidoc)
+for the stated power type.
+
+The worker obtains current status from the status module. Only `AVAILABLE`
+counts as free. A missing change in a delta requires a direct status check
+for that selected point. A reading expires five minutes after the status
+response, independent of when the CPO last changed it. See the [refresh
+runbook](../operations/charging-refresh.md#swiss-ocpi-refresh).
+
+In an offline replay of the December 18, 2026 public samples, the four
+Locations pages contained 3,791 locations and 9,512 EVSE entries. After
+excluding 421 removed, two planned and ten Liechtenstein entries, 8,968
+Swiss EVSEs passed validation and 111 went to quarantine. All 213 changes
+in a separate five-minute sample matched a unique OCPI identity. Of those,
+212 joined the search projection. One Type 2 point had no power rating and
+reported zero amperes. This sample measures the adapter against a particular
+publication. It does not establish national coverage.
+
+### German register transport
+
+The Bundesnetzagentur also announces a daily REST JSON/XML interface, but its OpenAPI
 material is currently supplied on request rather than through an anonymously
 reproducible public contract. The public versioned CSV remains the first adapter;
 the provider boundary allows replacing its transport after that interface is

@@ -39,11 +39,14 @@ SNAPSHOT_SIGNING_KEY=replace-with-at-least-32-random-bytes \
 npm run dev
 ```
 
-Server startup applies migrations and immediately runs the combined German/Swiss
-static import plus the Swiss live refresh. No provider file or database row is
-entered manually. A failed refresh retains the last complete active projection.
+Run migrations and the worker separately as described in the
+[development guide](../development.md). The scheduled import combines the
+German register with the complete [Swiss OCPI inventory](charging-refresh.md#swiss-ocpi-refresh).
+A failed refresh retains the last complete active projection. In demand mode,
+only selected Swiss EVSEs trigger status requests.
 
-For an explicit one-shot worker run:
+The following one-shot command runs static and live provider jobs. It makes
+external requests, including a bounded Swiss status delta.
 
 ```bash
 DATABASE_URL=postgresql://127.0.0.1/nextstop npm run refresh:providers

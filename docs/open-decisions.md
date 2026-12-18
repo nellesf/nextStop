@@ -57,7 +57,7 @@ See ADR 0006.
 
 **Decision: Germany's official Bundesnetzagentur charging-station register
 for the first ingestion and unknown-availability path, followed immediately by
-Switzerland's official `ich-tanke-strom` static + real-time feeds for live status.**
+Switzerland's official `ich-tanke-strom` Locations and EVSE Status APIs.**
 Starting with Switzerland instead would demonstrate live availability sooner;
 starting with Open Charge Map would cover more countries but would lower authority
 and introduce mixed-license filtering from day one.

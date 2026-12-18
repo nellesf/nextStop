@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { minimumPowerOptions, type MinimumPowerKW, type ParkAvailability } from "../domain/candidate-search.js";
 
 import type { LiveProviderId } from "../domain/live-provider.js";
-import { refreshRequest, type LiveRefreshTarget } from "./live-refresh-request.js";
+import { maximumSwissRefreshEVSEs, refreshRequest, type LiveRefreshTarget } from "./live-refresh-request.js";
 
 export const availabilityLimits = {
   maximumCandidates: 50, maximumOperators: 20, maximumBodyBytes: 131_072, maximumSiteRefreshesPerRead: 5,
@@ -33,6 +33,7 @@ export interface AvailabilityReading {
   read(context: AvailabilityContext, candidates: readonly AvailabilitySelection[], now: Date): Promise<{
     readonly candidates: AvailabilityResponse["candidates"];
     readonly refreshProviders: readonly LiveProviderId[];
+    readonly swissEVSEKeys?: readonly string[];
     readonly refreshSiteIds?: readonly string[];
     readonly powerGroupSiteIds?: readonly string[];
     readonly siteRefreshPending?: boolean;
@@ -104,14 +105,23 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
       targets.push({ providerId: "viafrei", projectionId: context.projectionId, anchorLocationId,
         ...(result.powerGroupSiteIds?.includes(anchorLocationId) ? { includePowerGroups: true } : {}) });
     }
-    targets.push(...new Set(result.refreshProviders));
+    const swiss = [...new Set(result.swissEVSEKeys)].sort();
+    for (const provider of new Set(result.refreshProviders)) {
+      if (provider === "ich_tanke_strom" && swiss.length > 0) {
+        // A subsequent read will request only remaining points. Bound demand
+        // even for a request spanning many campuses.
+        targets.push({ providerId: provider, evseKeys: swiss.slice(0, maximumSwissRefreshEVSEs) });
+      } else {
+        targets.push(provider);
+      }
+    }
     // Rereads and operator breakdowns share the same signed search lifetime.
     // Never use a client-supplied timestamp or send this value to a publisher.
     const demandStartedAt = context.expiresAt - availabilityLimits.contextLifetimeSeconds * 1_000;
     const retryDelays = await Promise.all(targets.map(async (target) => {
       try { return await this.refresh.signal(target, demandStartedAt) ? 2 : Infinity; }
       catch {
-        return typeof target !== "string" && missingStatusSites.has(target.anchorLocationId)
+        return typeof target !== "string" && target.providerId === "viafrei" && missingStatusSites.has(target.anchorLocationId)
           ? availabilityLimits.refreshAfterSeconds : Infinity;
       }
     }));

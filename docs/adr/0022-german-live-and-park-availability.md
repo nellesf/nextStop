@@ -6,9 +6,9 @@
 
 ## Data sources
 
-The Bundesnetzagentur register remains Germany's static source. chargecloud and Tesla Germany publish EVSE status through the German national access point. The worker first tries the materialized MobiData BW feed for the operator and falls back to its anonymous DATEX II publication. The two transports describe the same operator data. Switzerland continues to use the BFE static and live feeds. This extends [ADR 0008](0008-initial-charging-data-sources.md).
+The Bundesnetzagentur register remains Germany's static source. chargecloud and Tesla Germany publish EVSE status through the German national access point. The worker first tries the materialized MobiData BW feed for the operator and falls back to its anonymous DATEX II publication. The two transports describe the same operator data. Switzerland uses the BFE OCPI Locations and EVSE Status modules under the owner-approved change of 2026-12-18. This extends [ADR 0008](0008-initial-charging-data-sources.md).
 
-German live data joins to an exact normalized EVSE identifier that is unique across the pinned static projection. Operator names, nearby coordinates and connector counts cannot establish a match. Missing records, ambiguous identities and conflicting reports contribute to the unknown count. On 2026-12-07 the owner approved treating the last reported German state as current regardless of the age of its status-change timestamp. MobiData [keeps that timestamp when the state repeats](https://github.com/binary-butterfly/ocpdb/blob/c34c8ee904c6c8b222508fa088d138a440a13551/webapp/services/import_services/base_import_service.py#L103-L132). A German delta changes the EVSEs it explicitly describes; a complete inventory can withdraw missing EVSEs. A failed fetch preserves the last published German state. The Swiss BFE status continues to expire after five minutes. Each observation retains its source, source record, observed time and fetch time.
+German live data joins to an exact normalized EVSE identifier that is unique across the pinned static projection. Operator names, nearby coordinates and connector counts cannot establish a match. Missing records, ambiguous identities and conflicting reports contribute to the unknown count. On 2026-12-07 the owner approved treating the last reported German state as current regardless of the age of its status-change timestamp. MobiData [keeps that timestamp when the state repeats](https://github.com/binary-butterfly/ocpdb/blob/c34c8ee904c6c8b222508fa088d138a440a13551/webapp/services/import_services/base_import_service.py#L103-L132). A German delta changes the EVSEs it explicitly describes; a complete inventory can withdraw missing EVSEs. A failed fetch preserves the last published German state. Swiss status expires five minutes after the BFE status response, even if a later partial refresh updates another EVSE. Each observation retains its source, source record, observed time and fetch time.
 
 On 2026-12-07 the owner approved three additional public feeds and an aggregate for a reviewed operator's complete site inventory. EWE Go and EnBW supply their own status. Eco-Movement supplies IONITY status. The worker reads these through the MobiData BW OCPI API. Exact EVSE matches work across Germany.
 
@@ -322,7 +322,9 @@ update cannot occupy either of these slots. The national worker keeps its
 single dispatch limit. German task names use the issue minute of the signed
 search and the public refresh target. Rereading a result in a later minute
 does not enqueue the same work again. Swiss data can expire mid-search and
-retains the rolling task window. No search token is included in a task.
+retains the rolling task window. For Swiss demand, [ADR 0019](0019-demand-driven-staging-ingestion.md)
+defines the bounded set of public EVSE keys and status requests. No search
+token is included in a task.
 
 ## Attribution and operations
 

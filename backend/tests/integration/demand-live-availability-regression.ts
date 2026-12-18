@@ -65,6 +65,10 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   assert.equal(low.candidates[0]?.availability.total, 1); assert.equal(low.candidates[0]?.availability.knownAvailable, 1);
   const stale = await repository.read(context, selection, new Date(now.getTime() + 300_000));
   assert.deepEqual(stale.refreshProviders, ["ich_tanke_strom"]);
+  const expectedKeys = records.slice(0, 2).flatMap(r => r.location.chargingPoints.map(p => p.providerEVSEKey)).sort();
+  assert.deepEqual(stale.swissEVSEKeys?.toSorted(), expectedKeys);
+  assert.equal(fresh.swissEVSEKeys, undefined);
+  assert.equal(german.swissEVSEKeys, undefined);
   assert.deepEqual(stale.candidates[0]?.availability, { knownAvailable: 0, knownUnavailable: 0, unknown: 2, total: 2, complete: false });
   // Search publishes immediately with no live join. The secondary call alone signals demand.
   const key = "integration-availability-signing-key-at-least32", codec = new AvailabilityContextCodec(key);
@@ -95,6 +99,20 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
     await assert.rejects(readOnly.read(context, [{id: "invalid-uuid", operatorNames: ["Operator"]}], now), /uuid/u);
     assert.deepEqual(await sessionState(), before);
   } finally { await readOnlyPool.end(); }
+  // A second publication must preserve a newer occupied reading and the
+  // untouched free point without advancing either observation's clock.
+  const older = "2026-10-04T09:59:15.000Z";
+  const secondId = randomUUID();
+  const busy = records[1]?.location.chargingPoints[0];
+  assert.ok(busy?.providerEVSEKey && busy.nativeIdentity);
+  await snapshots.create({ id: secondId, providerId: "ich_tanke_strom", sourceHash: "a".repeat(64),
+    observedAt: older, fetchedAt: now.toISOString() });
+  await snapshots.write(secondId, [{ providerEVSEKey: busy.providerEVSEKey, nativeIdentity: busy.nativeIdentity,
+    state: "available", observedAt: older, sourceReference: busy.sourceReference }]);
+  await snapshots.publish(secondId, 1, 0, now.toISOString(), undefined, undefined, true);
+  assert.deepEqual((await repository.read(reportedContext, selection, now)).candidates, reportedSwiss.candidates);
+  assert.deepEqual((await repository.read(reportedContext, selection, swissExpiry)).candidates, atExpiry.candidates);
+  await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1", [secondId]);
   await pool.query("UPDATE nextstop.projection_versions SET status = 'retired', search_pruned_at = now() WHERE id = $1", [projectionId]);
   await assert.rejects(repository.read(context, selection, now), InvalidAvailabilityContextError);
   await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id = $1", [snapshotId]);
@@ -122,6 +140,7 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   await control.finish(successor.lease, false);
   const cooldown = await control.acquire(); assert.equal(cooldown.lease, undefined); assert.equal(cooldown.pending, false);
   assert.equal(cooldown.retryable, true);
+  assert.equal((await control.acquire("ich_tanke_strom", ["CHTESTE77"])).lease, undefined);
   // A queued retry must survive a failed worker's cooldown, but a successful
   // attempt's cooldown is an intentional no-op, not another provider request.
   await pool.query("UPDATE nextstop.live_refresh_control SET next_allowed_at = now() - interval '1 second'");
@@ -129,6 +148,10 @@ export async function verifyDemandLiveAvailability(pool: Pool, base: readonly No
   await control.finish(retry.lease, true);
   const successfulCooldown = await control.acquire();
   assert.equal(successfulCooldown.lease, undefined); assert.equal(successfulCooldown.retryable, false);
+  const missing = await control.acquire("ich_tanke_strom", ["CHTESTE77"]);
+  assert.ok(missing.lease);
+  assert.equal((await control.acquire("ich_tanke_strom", ["CHTESTE88"])).pending, true);
+  await control.finish(missing.lease, true);
   // Invalid/stale provider data does not publish and remains an upstream failure.
   await assert.rejects(refreshSwissLiveAvailability(pool, { now: () => now, downloadSwissFeed: () => Promise.resolve({ kind: "live",
     payload: {}, sha256: "6".repeat(64), observedAt: "2026-10-04T09:00:00Z", fetchedAt: now.toISOString(), lastModified: "Sun, 04 Oct 2026 09:00:00 GMT" }) }), /stale/u);

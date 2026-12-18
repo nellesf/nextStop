@@ -12,6 +12,7 @@ interface Row {
   readonly id: string; readonly operatorNames: string[]; readonly total: number;
   readonly knownAvailable: number; readonly knownUnavailable: number; readonly observedAt: Date | null;
   readonly swissObservedAt: Date | null;
+  readonly swissEVSEKey: string[] | null;
   readonly staleReportAt: Date | null;
   readonly refreshSiteIds: string[];
   readonly powerGroupSiteIds: string[];
@@ -54,10 +55,12 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
         ...(row.observedAt === null ? {} : { observedAt: row.observedAt.toISOString() }) } };
     });
     const refreshSiteIds = [...new Set(result.rows.flatMap((row) => row.refreshSiteIds))];
+    const swissEVSEKeys = [...new Set(result.rows.flatMap(row => row.swissEVSEKey ?? []))];
     const powerGroupSiteIds = [...new Set(result.rows.flatMap((row) => row.powerGroupSiteIds))];
     const missingStatusSiteIds = result.rows.flatMap((row) => row.missingStatusSiteIds);
     const retryAt = Math.min(...result.rows.flatMap((row) => row.siteRetryAt ? [row.siteRetryAt.getTime()] : []));
     return { candidates: values, refreshProviders: [...new Set(result.rows.flatMap((row) => row.refreshProviders))].sort(),
+      ...(swissEVSEKeys.length ? { swissEVSEKeys } : {}),
       ...(refreshSiteIds.length ? { refreshSiteIds } : {}),
       ...(powerGroupSiteIds.length ? { powerGroupSiteIds } : {}),
       ...(missingStatusSiteIds.length ? { missingStatusSiteIds } : {}),
@@ -125,9 +128,14 @@ WITH requested AS (
     count(observation.source_reference) > 0 AS has_observation,
     min(LEAST(observation.observed_at, snapshot.observed_at)) FILTER (
       WHERE source.provider_id = 'ich_tanke_strom' AND observation.availability_state <> 'unknown') AS swiss_observed_at,
+    min(membership.provider_evse_key) FILTER (WHERE source.provider_id = 'ich_tanke_strom'
+      AND (observation.observed_at IS NULL OR observation.observed_at < $6)
+      AND membership.provider_evse_key ~ '^[A-Z0-9]{4,64}$') AS swiss_refresh_key,
     array_agg(DISTINCT source.provider_id) FILTER (WHERE source.provider_id IS NOT NULL AND
-      (snapshot.id IS NULL OR (CASE WHEN source.provider_id = 'ich_tanke_strom'
-        THEN snapshot.observed_at ELSE snapshot.fetched_at END) < $6)) AS refresh_providers
+      CASE WHEN source.provider_id = 'ich_tanke_strom' THEN
+        (observation.observed_at IS NULL OR observation.observed_at < $6)
+        AND membership.provider_evse_key ~ '^[A-Z0-9]{4,64}$'
+      ELSE snapshot.id IS NULL OR snapshot.fetched_at < $6 END) AS refresh_providers
   FROM memberships membership
   LEFT JOIN LATERAL unnest(membership.live_provider_ids) AS source(provider_id) ON true
   LEFT JOIN nextstop.availability_snapshots snapshot ON snapshot.provider_id = source.provider_id
@@ -196,6 +204,7 @@ SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS 
   count(*) FILTER (WHERE possible_shared_site IS NULL AND state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
   min(observed_at) FILTER (WHERE possible_shared_site IS NULL AND state <> 'unknown') AS observed_at,
   min(swiss_observed_at) FILTER (WHERE state <> 'unknown') AS "swissObservedAt",
+  array_agg(DISTINCT swiss_refresh_key) FILTER (WHERE swiss_refresh_key IS NOT NULL) AS "swissEVSEKey",
   ARRAY(SELECT unnest(evse.refresh_providers) FROM selected_evses evse WHERE evse.id = selected.id
       AND (NOT $9 OR evse.has_observation OR (coalesce(${viaFreiOperatorSQL("evse.operator_name")},'') NOT IN ('jet','edri')
         AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=evse.id AND t.operator_name=evse.operator_name
@@ -206,7 +215,7 @@ SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS 
         AND catalog.location_id=ANY(t.member_ids)) ORDER BY 1) AS "refreshProviders"
 FROM selected_evses selected GROUP BY selected.id
 )
-SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swissObservedAt", candidate."refreshProviders",
+SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swissObservedAt", candidate."swissEVSEKey", candidate."refreshProviders",
   candidate.available + coalesce(site.available,0) + coalesce(cabinet.available,0) AS "knownAvailable",
   candidate.unavailable + coalesce(site.unavailable,0) + coalesce(cabinet.unavailable,0) AS "knownUnavailable",
   least(candidate.observed_at, site.observed_at, cabinet.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",

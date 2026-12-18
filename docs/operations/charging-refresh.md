@@ -7,16 +7,14 @@ refresh timing is not an availability safeguard.
 ## Live status in Germany and Switzerland
 
 The static projection provides the list of EVSEs and the power-qualified counts.
-In demand mode, the secondary availability endpoint reads the selected parks from
-the current provider snapshots and any eligible site reports. For snapshot
-providers, a missing or older-than-60-seconds snapshot for
-an eligible provider can trigger one shared refresh. The service sends only the
-provider identifier to the private handler. Each feed has its own cooldown of
-60 seconds and a fenced ten-minute database lease. The API can return the cached
-counts and a pending flag while a worker is downloading. An upstream failure
-retains the last accepted snapshot. German status-change timestamps do not expire.
-The German refresh interval uses the last successful check. Swiss observations
-expire after five minutes, including during an outage.
+In demand mode the secondary availability endpoint reads the selected parks
+from current provider snapshots and eligible site reports. The API can return
+cached counts and a pending flag while a worker downloads updates. Shared
+refreshes use a fenced ten-minute database lease. An upstream failure retains
+the last accepted snapshot. German status-change timestamps do not expire.
+The German refresh interval uses the last successful check. Swiss refreshes
+track each EVSE separately and expire after five minutes, including during
+an outage.
 
 To check a cold JET site, use a single search for each scenario. Repeating the
 search with a warm cache can hide a timing bug. Keep the provider's observation
@@ -59,20 +57,59 @@ search or a successful HTTP response alone cannot establish this result.
 | `enbw` | [EnBW AG, Mobilithek](https://mobilithek.info/offers/907575401287241728) | MobiData BW source `datex2_enbw`, German EBW EVSEs |
 | `ionity_ecomovement` | [Eco-Movement, Mobilithek](https://mobilithek.info/offers/955166494396665856) | MobiData BW source `datex2_ecomovement`, all operators at published German locations. The original task and database ID is retained across upgrades. |
 | `viafrei` | [Monta (JET)](https://mobilithek.info/offers/963870983660167168), [Ampeco (EDRI)](https://mobilithek.info/offers/972842599324557312), [vaylens (LEW)](https://mobilithek.info/offers/979364650281549824) and [eRound](https://mobilithek.info/offers/961629419076456448) | One public operator site on demand through the [ViaFrei MCP](https://viafrei.de/de/connect). |
-| `ich_tanke_strom` | [Swiss Federal Office of Energy](https://www.ich-tanke-strom.ch/) | Legacy OICP downloads retired on 2026-12-16. See the migration note below. |
+| `ich_tanke_strom` | [Swiss Federal Office of Energy (BFE)](https://www.bfe.admin.ch/de/ich-tanke-strom-api) | OCPI Locations for the complete Swiss inventory and the EVSE Status API for selected points. |
 
-**Swiss source incident, 2026-12-18.** The [federal release notice](https://www.geo.admin.ch/de/neue-daten-16122026)
-announced the removal of both JSON downloads. The old status URL still
-answered HTTP 200 with zero operator batches and zero EVSEs. Its HTTP
-Last-Modified value dates the whole file. Keep the existing projection and
-let expired Swiss readings become unknown. Never publish an empty replacement
-or move the observation time to the time of download.
-The [replacement API](https://www.bfe.admin.ch/de/ich-tanke-strom-api)
-requires attribution and prior BFE approval for commercial use. Public probes
-of its [OCPI locations and status endpoints](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20query%20ich%20tanke%20strom.md)
-returned locations with EVSE IDs, individual status and a status change feed.
-These probes are separate from nextStop ingestion. A status query with
-`date_from` is incremental. Missing entries cannot establish a full inventory.
+### Swiss OCPI refresh
+
+The [December 16 federal notice](https://www.geo.admin.ch/de/neue-daten-16122026)
+confirms withdrawal of the OICP JSON downloads. An old URL can still return
+HTTP 200 with no EVSEs. Use the [official REST contract](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20query%20ich%20tanke%20strom.md)
+at `https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi`. No credentials
+are required. Credit `Bundesamt für Energie BFE, ich-tanke-strom.ch`.
+[Commercial use requires prior BFE consent](https://www.bfe.admin.ch/de/ich-tanke-strom-api).
+
+**Inventory.** On a due static import fetch all `/locations` pages in order.
+Check HTTP 200, OCPI code 1000, UTC response time, `X-Total-Count`, `X-Limit`
+and continuity of the next link. Advance by the number returned, including
+short pages. A complete valid import replaces the Swiss inventory. Never
+merge old OICP rows back in. If validation fails, keep the current projection
+and investigate before retrying. Check public Swiss sites by `country=CHE`.
+A CPO can have a foreign `country_code`. Count each EVSE once and exclude
+`REMOVED` and `PLANNED`. Inspect duplicate IDs, missing power and implausible
+coordinates in quarantine. The directory can include empty locations.
+
+**Live demand.** Verify the signed selection, then check only the public keys
+the server derives for the eligible points. The private task accepts 1–64 keys.
+A cold worker reads the Locations directory once and caches the identity
+mapping for one hour per instance. A directory refresh leaves the published
+static projection unchanged. Never use `Locations.evses[].status` for live counts.
+
+1. Match the normalized public EVSE ID to exactly one CPO country, party,
+   location ID and EVSE UID. Keep case and punctuation in the opaque IDs.
+2. With eight or more mapped keys, request `/status?date_from=…&limit=5000`
+   for the last 30 minutes. Use only matching changes. An incomplete delta
+   cannot establish a full inventory.
+3. For smaller selections and points missing from the delta, query
+   `/status/{country_code}/{party_id}/{location_id}/evses/{evse_uid}`.
+   Allow at most two concurrent requests. Directory and status requests
+   share a 32-second deadline per task. A legacy provider-only job may
+   read a delta without issuing individual requests.
+4. Check per-EVSE observation times after publication. A reading is warm
+   for 60 seconds and expires five minutes after the BFE status response. A partial update must preserve the observation times
+   of untouched points. An old CPO `last_updated` can describe a current
+   state. An unmatched ID or a documented missing status stays unknown.
+
+**Recovery checks.** Start with a cold selection, then repeat within one
+minute. Select another site and check that its missing points can refresh
+without waiting for the first site's readings to expire. Simulate an outage
+and advance the clock five minutes. Verify that only expired readings turn
+unknown. Use fixtures for failure tests. BFE documents 2,000 requests per IP
+per five minutes and can return HTTP 403 without a JSON error. On 403 or
+429 pause requests on the affected worker instance for five minutes. Never
+force retries by clearing a shared lease. Inspect counts and elapsed times
+without logging task bodies or the driver's route.
+
+### German publications
 
 The worker checks the source identifier, license, real-time import health and
 timestamp in the [MobiData BW source catalogue](https://api.mobidata-bw.de/ocpdb/api/public/v1/sources).
@@ -454,14 +491,14 @@ stage without a completion when diagnosing a slow build.
 
 ## Avoiding repeated inputs
 
-`PROVIDER_CACHE_DIRECTORY` holds a bounded persistent cache for the current
-Bundesnetzagentur CSV and Swiss static response. Cached validators are sent only
-with an intact size/hash-verified body. HTTP 304 reuses that body; an invalid,
-partial or failed response cannot replace it. An upstream outage is not treated
-as a successful refresh from an unchecked stale body. Swiss live responses remain
-uncached and keep their existing freshness rules.
+`PROVIDER_CACHE_DIRECTORY` holds a bounded cache for the Bundesnetzagentur
+CSV. HTTP 304 can reuse a body only after size and hash verification. The
+Swiss adapter validates a complete paginated inventory. Its static hash
+ignores ordinary status and timestamp changes but detects withdrawals and
+planned stations. The retained per-EVSE source payload has its own content
+hash. A live directory lookup never changes the static import schedule.
 
-The raw-file hash remains the first skip check. If raw files changed, validated
+The dataset hashes provide the first skip check. If raw files changed, validated
 records are fingerprinted independently of their order, JSON object key order,
 feed envelope and fetch timestamps. Every source-record payload field, normalized
 value, quality/identity field, quarantine issue and record multiplicity still

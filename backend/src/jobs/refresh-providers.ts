@@ -20,10 +20,9 @@ import {
 } from "../providers/bundesnetzagentur/dataset-downloader.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { ichTankeStromDescriptor } from "../providers/ich-tanke-strom/descriptor.js";
-import {
-  downloadIchTankeStromFeed,
-  type IchTankeStromFeed,
-} from "../providers/ich-tanke-strom/feed-client.js";
+import type { IchTankeStromFeed } from "../providers/ich-tanke-strom/feed-client.js";
+import { downloadOcpiLocations, readOcpiLocations } from "../providers/ich-tanke-strom/ocpi-locations.js";
+import { SwissLiveClient } from "../providers/ich-tanke-strom/swiss-live-client.js";
 import { readIchTankeStromLiveFeed } from "../providers/ich-tanke-strom/live-provider.js";
 import { readIchTankeStromStaticFeed } from "../providers/ich-tanke-strom/static-provider.js";
 import { ProjectionWriter, type ProjectionBuildObserver } from "../persistence/projection-writer.js";
@@ -51,6 +50,9 @@ export interface ProviderRefreshDependencies {
   readonly downloadBundesnetzagentur?: () => Promise<BundesnetzagenturDatasetArtifact>;
   readonly downloadGermanFeed?: typeof downloadGermanLiveFeed;
   readonly downloadSwissFeed?: (kind: "static" | "live") => Promise<IchTankeStromFeed>;
+  readonly downloadSwissLocations?: typeof downloadOcpiLocations;
+  readonly swissEVSEKeys?: readonly string[];
+  readonly swissLiveClient?: SwissLiveClient;
   readonly now?: () => Date;
   readonly onProgress?: ProjectionBuildObserver;
   readonly liveRefreshLease?: LiveRefreshLease;
@@ -64,7 +66,6 @@ export async function refreshStaticProviders(
   const now = dependencies.now ?? (() => new Date());
   const downloadBundesnetzagentur =
     dependencies.downloadBundesnetzagentur ?? downloadLatestBundesnetzagenturDataset;
-  const downloadSwissFeed = dependencies.downloadSwissFeed ?? downloadIchTankeStromFeed;
   let bundesnetzagentur: BundesnetzagenturDatasetArtifact | undefined;
   let swiss: IchTankeStromFeed | undefined;
   const unavailableSources: string[] = [];
@@ -76,7 +77,9 @@ export async function refreshStaticProviders(
       unavailableSources.push(bundesnetzagenturDescriptor.id);
     }
     try {
-      swiss = await downloadSwissFeed("static");
+      swiss = dependencies.downloadSwissFeed
+        ? await dependencies.downloadSwissFeed("static")
+        : await (dependencies.downloadSwissLocations ?? downloadOcpiLocations)({ now });
     } catch {
       unavailableSources.push(ichTankeStromDescriptor.id);
     }
@@ -107,15 +110,17 @@ export async function refreshStaticProviders(
       });
     }
     if (swiss !== undefined) {
+      const records = (dependencies.downloadSwissFeed ? readIchTankeStromStaticFeed : readOcpiLocations)(
+        swiss.payload, swiss.observedAt, swiss.fetchedAt,
+      );
+      if (!records.some(row => row.kind === "observation")) {
+        throw new Error("No usable Swiss charging locations; keeping the active projection.");
+      }
       datasets.push({
         providerId: ichTankeStromDescriptor.id,
         datasetHash: swiss.sha256,
         observedAt: swiss.observedAt,
-        records: readIchTankeStromStaticFeed(
-          swiss.payload,
-          swiss.observedAt,
-          swiss.fetchedAt,
-        ),
+        records,
       });
     }
     if (datasets.length === 0) {
@@ -132,7 +137,13 @@ export async function refreshSwissLiveAvailability(
   dependencies: ProviderRefreshDependencies = {},
 ): Promise<LiveRefreshResult> {
   const now = dependencies.now ?? (() => new Date());
-  const feed = await (dependencies.downloadSwissFeed ?? downloadIchTankeStromFeed)("live");
+  if (!dependencies.downloadSwissFeed) {
+    const client = dependencies.swissLiveClient ?? new SwissLiveClient({ now });
+    const result = await client.read(dependencies.swissEVSEKeys);
+    return publishLiveObservations(new AvailabilitySnapshotWriter(pool), ichTankeStromDescriptor.id,
+      result, result.observations, 0, now, dependencies);
+  }
+  const feed = await dependencies.downloadSwissFeed("live");
   if (
     now().getTime() - Date.parse(feed.observedAt) >
     ichTankeStromDescriptor.maximumLiveAgeSeconds * 1_000
@@ -219,6 +230,7 @@ async function publishLiveObservations(
       now().toISOString(),
       dependencies.liveRefreshLease,
       germanPublication,
+      providerId === ichTankeStromDescriptor.id && !dependencies.downloadSwissFeed,
     );
     if (publishedId !== snapshotId) return { kind: "unchanged", snapshotId: publishedId };
     if (dependencies.inlineLiveRetention !== false) {

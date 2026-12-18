@@ -68,6 +68,7 @@ SAFE_DIAGNOSTICS = frozenset({
     "More than one in-flight dispatch was observed for the concurrent requests.",
     "Concurrent requests caused multiple provider refreshes.",
     "Fresh shared cache did not suppress another enqueue.",
+    "Swiss fixture has no known status after refresh.",
     "Final cache read changed the completed live state.",
 })
 COUNTER_KEYS = frozenset({
@@ -122,6 +123,35 @@ def instant(value):
         return parsed.timestamp()
     except ValueError:
         raise VerificationError("Invalid control timestamp.") from None
+
+
+def swiss_fixture_sql(ids, projection_id=None):
+    """Return small, unambiguous groups from the fixed 11 kW campus search only."""
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 100:
+        raise VerificationError("No eligible public fixture candidate was found.")
+    # Both the psql and restricted worker adapters execute this inside a read-only
+    # transaction. The only interpolated values are canonical UUIDs.
+    values = ",".join("'" + str(uuid.UUID(value)) + "'" for value in ids)
+    pin = "" if projection_id is None else f"AND projection.id = '{uuid.UUID(projection_id)}'::uuid"
+    return f"""
+        WITH eligible AS (
+          SELECT campus.campus_id, array_agg(point.provider_evse_key) AS keys
+          FROM nextstop.charging_campus_park_memberships campus
+          JOIN nextstop.projection_versions projection ON projection.id = campus.projection_id
+          JOIN nextstop.charging_park_location_memberships park USING (projection_id, park_id)
+          JOIN nextstop.normalized_charging_points point USING (projection_id, location_id)
+          JOIN nextstop.normalized_charging_locations location USING (projection_id, location_id)
+          WHERE projection.status = 'active' AND projection.search_pruned_at IS NULL {pin}
+            AND campus.campus_id = ANY(ARRAY[{values}]::uuid[]) AND point.maximum_power_kw >= 11
+          GROUP BY campus.campus_id
+          HAVING count(*) BETWEEN 2 AND 4 AND count(DISTINCT point.provider_evse_key) = count(*)
+            AND bool_and((location.active AND point.provider_id = 'ich_tanke_strom'
+              AND point.identity_decision = 'exact' AND point.canonical_evse_identity = point.provider_evse_key
+              AND point.provider_evse_key ~ '^[A-Z0-9]{{4,64}}$') IS TRUE)
+          ORDER BY count(*), campus.campus_id LIMIT 16
+        )
+        SELECT json_build_object('database', current_database(), 'role', current_user,
+            'keys', coalesce(json_object_agg(campus_id, keys), '{{}}'::json)) AS state FROM eligible"""
 
 
 class Database:
@@ -179,6 +209,13 @@ class Database:
             SELECT coalesce(json_agg(campus_id), '[]'::json) FROM candidates;
             ROLLBACK;
             """, "-v", "ids={" + ",".join(str(uuid.UUID(value)) for value in ids) + "}")
+
+    def swiss_evse_keys(self, ids):
+        state = self.read_json("BEGIN READ ONLY; SET LOCAL statement_timeout = '5s';\n"
+                               + swiss_fixture_sql(ids) + ";\nROLLBACK;")
+        if state.get("database") != "nextstop" or state.get("role") != "nextstop_app":
+            raise VerificationError("Unexpected live control database identity.")
+        return state["keys"]
 
 
 class CloudMetadata:
@@ -266,13 +303,17 @@ def same_publication(first, current):
     return stable_database({**first, "snapshots": {**snapshot, "publishedRecently": expected_count}}, current)
 
 
-def selection(body, swiss, campuses_without_live_ids):
+def selection(body, swiss, campuses_without_live_ids, swiss_evse_keys):
     candidates = body.get("candidates")
     if not isinstance(candidates, list) or not 1 <= len(candidates) <= 100 or not isinstance(body.get("availabilityContext"), str):
         raise VerificationError("Synthetic search lacks bounded demand availability candidates.")
-    allowed = None if swiss else set(campuses_without_live_ids([item["id"] for item in candidates]))
+    ids = [item["id"] for item in candidates]
+    scopes = swiss_evse_keys(ids) if swiss else {}
+    if not isinstance(scopes, dict) or not set(scopes).issubset(ids):
+        raise VerificationError("No eligible public fixture candidate was found.")
+    allowed = set(scopes) if swiss else set(campuses_without_live_ids(ids))
     for candidate in candidates:
-        if allowed is not None and candidate["id"] not in allowed:
+        if candidate["id"] not in allowed:
             continue
         sources = candidate.get("sources", [])
         operators = candidate.get("operators", [])
@@ -281,11 +322,17 @@ def selection(body, swiss, campuses_without_live_ids):
                 and all(isinstance(name, str) and 1 <= len(name) <= 200 for name in operators)
                 and type(candidate.get("chargingPoints")) is int and candidate["chargingPoints"] > 0):
             uuid.UUID(candidate["id"])
-            return {"context": body["availabilityContext"], "candidates": [{"id": candidate["id"], "operatorNames": operators}]}, candidate["chargingPoints"]
+            keys = scopes.get(candidate["id"], [])
+            if swiss and (not isinstance(keys, list) or not 2 <= len(keys) <= 4 or len(keys) != candidate["chargingPoints"]
+                          or any(not isinstance(key, str) or not re.fullmatch(r"[A-Z0-9]{4,64}", key) for key in keys)
+                          or len(set(keys)) != len(keys)):
+                continue
+            payload = {"context": body["availabilityContext"], "candidates": [{"id": candidate["id"], "operatorNames": operators}]}
+            return payload, candidate["chargingPoints"], sorted(keys)
     raise VerificationError("No eligible public fixture candidate was found.")
 
 
-def validate_availability(body, payload, total):
+def validate_availability(body, payload, total, require_known=False):
     values = body.get("candidates")
     if (body.get("context") != payload["context"] or type(body.get("refreshPending")) is not bool
             or not isinstance(values, list) or len(values) != 1):
@@ -303,11 +350,13 @@ def validate_availability(body, payload, total):
         age = instant(body.get("generatedAt")) - instant(available.get("observedAt"))
         if not 0 <= age <= 300:
             raise VerificationError("Availability observations are not fresh.")
+    elif require_known:
+        raise VerificationError("Swiss fixture has no known status after refresh.")
     return body["refreshPending"]
 
 
 def verify(config, token_provider, database, queue, campuses_without_live_ids, request=request_json, sleep=time.sleep,
-           wall=time.time, monotonic=time.monotonic):
+           wall=time.time, monotonic=time.monotonic, *, swiss_evse_keys):
     """Two fixed searches, one DE availability, two concurrent CH requests, one final cache read."""
     validate(config)
     started = monotonic()
@@ -370,14 +419,14 @@ def verify(config, token_provider, database, queue, campuses_without_live_ids, r
             status, body, _ = request(gateway + "/v1/charging-parks/search", "POST", headers, payload)
             if status != 200:
                 raise VerificationError("Synthetic static search failed.")
-            selections.append(selection(body, swiss, campuses_without_live_ids))
-        def availability(item):
-            payload, total = item
+            selections.append(selection(body, swiss, campuses_without_live_ids, swiss_evse_keys))
+        def availability(item, require_known=False):
+            payload, total, _ = item
             started = monotonic()
             status, body, _ = request(gateway + "/v1/charging-parks/availability", "POST", headers, payload, timeout=20)
             if status != 200 or monotonic() - started >= 20:
                 raise VerificationError("Nonblocking availability request failed or exceeded its bound.")
-            return validate_availability(body, payload, total)
+            return validate_availability(body, payload, total, require_known)
         if availability(selections[0]):
             raise VerificationError("German fixture without live IDs unexpectedly requested refresh.")
         sleep(3)
@@ -389,7 +438,8 @@ def verify(config, token_provider, database, queue, campuses_without_live_ids, r
         if not 5 <= offset <= 25:
             sleep((65 - offset) if offset > 25 else (5 - offset))
         window = int(wall() // 60)
-        task = QUEUE_PATH + "/tasks/" + hashlib.sha256(("ich_tanke_strom\0" + QUEUE_PATH + "\0" + str(window)).encode()).hexdigest()
+        scope = "ich_tanke_strom:" + ",".join(selections[1][2])
+        task = QUEUE_PATH + "/tasks/" + hashlib.sha256((scope + "\0" + QUEUE_PATH + "\0" + str(window)).encode()).hexdigest()
         started = monotonic()
         barrier = threading.Barrier(2)
         def concurrent():
@@ -437,7 +487,7 @@ def verify(config, token_provider, database, queue, campuses_without_live_ids, r
                     and 0 <= instant(current["now"]) - instant(current["snapshots"]["observedAt"]) <= 60
                     and metadata["completedLastMinute"] == 1 and metadata["inFlight"] == 0
                     and not metadata["names"]):
-                if availability(selections[1]):
+                if availability(selections[1], require_known=True):
                     raise VerificationError("Fresh shared cache did not suppress another enqueue.")
                 # The actual task list and dispatch history establish when to read the fresh cache.
                 # Cloud Tasks may update its estimated backlog later. Continue checking for real work
@@ -494,7 +544,7 @@ def main():
         metadata = CloudMetadata(config)
         metadata.verify_live_target()
         report = verify(config, identity_provider(args.impersonate_service_account), database, metadata,
-                        database.campuses_without_live_ids)
+                        database.campuses_without_live_ids, swiss_evse_keys=database.swiss_evse_keys)
         write_report(args.output, report)
         print(json.dumps(report, sort_keys=True))
     except Exception as error:

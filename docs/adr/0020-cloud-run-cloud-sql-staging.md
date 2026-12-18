@@ -47,7 +47,14 @@ objects and pins object generations; it does not load PBF files into ephemeral
 container memory. Cache objects have bounded retention; an expired object causes
 a validated download at the next due import rather than fabricated freshness.
 
-Swiss demand enqueues only the fixed provider identifier through Cloud Tasks.
+Under the owner-approved Swiss REST change of 2026-12-18, Cloud Tasks carries
+`providerId: ich_tanke_strom` and 1–64 sorted, unique public EVSE keys determined
+by the server under [ADR 0019](0019-demand-driven-staging-ingestion.md). Keys
+are uppercase alphanumeric strings of 4–64 characters. They identify public
+infrastructure. Exclude the signed context, coordinates, filter criteria and
+operator selections. A legacy provider-only job can fetch a bounded delta.
+It must never trigger individual requests for the entire inventory.
+
 The private task handler completes download, atomic publication and lease cleanup
 before acknowledging success. The existing shared lease/cooldown/fencing rules
 remain authoritative. Failed attempts are retried at most three times, with

@@ -71,7 +71,7 @@ void test("only a missing status at an attempted site retries after ambiguous en
   const service = (missingStatusSiteIds: readonly string[], fail: boolean) => new CandidateAvailability(codec, {
     read: () => Promise.resolve({ ...due, missingStatusSiteIds }),
   }, { signal: (target) => {
-    assert.ok(typeof target !== "string");
+    assert.ok(typeof target !== "string" && target.providerId === "viafrei");
     attempts.push(target.anchorLocationId);
     return fail ? Promise.reject(new Error("unacknowledged")) : Promise.resolve(false);
   } }, () => now);

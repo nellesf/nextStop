@@ -5,23 +5,32 @@ import type { LiveProviderId } from "../domain/live-provider.js";
 
 export interface LiveRefreshLease { readonly providerId: LiveProviderId; readonly owner: string }
 export interface LiveRefreshLeasing {
-  acquire(providerId: LiveProviderId): Promise<{ readonly lease?: LiveRefreshLease; readonly pending: boolean; readonly retryable?: boolean }>;
+  acquire(providerId: LiveProviderId, swissEVSEKeys?: readonly string[]): Promise<{ readonly lease?: LiveRefreshLease; readonly pending: boolean; readonly retryable?: boolean }>;
   finish(lease: LiveRefreshLease, success: boolean): Promise<void>;
 }
 
 export class PostgresLiveRefreshControl implements LiveRefreshLeasing {
   constructor(private readonly pool: Pool) {}
-  async acquire(providerId: LiveProviderId = "ich_tanke_strom"): ReturnType<LiveRefreshLeasing["acquire"]> {
+  async acquire(providerId: LiveProviderId = "ich_tanke_strom", swissEVSEKeys?: readonly string[]): ReturnType<LiveRefreshLeasing["acquire"]> {
     const owner = randomUUID();
     const table = controlTable(providerId);
+    // Keep a single Swiss writer and its failure backoff. After success, a
+    // different set of public EVSEs may still need its own first observation.
+    const scoped = providerId === "ich_tanke_strom" && Boolean(swissEVSEKeys?.length);
+    const due = scoped ? ` OR (control.last_success_at >= control.last_attempt_at AND EXISTS (
+      SELECT FROM unnest($3::text[]) requested(key) WHERE NOT EXISTS (
+        SELECT FROM nextstop.availability_snapshots s
+        JOIN nextstop.availability_observations a ON a.snapshot_id=s.id AND a.provider_id=s.provider_id
+        WHERE s.status='active' AND s.provider_id=$2 AND a.provider_evse_key=requested.key
+          AND a.observed_at>clock_timestamp()-interval '60 seconds')))` : "";
     const result = await this.pool.query<{ owner: string }>(`INSERT INTO ${table} AS control
       (provider_id, lease_owner, lease_until, next_allowed_at, last_attempt_at)
       VALUES ($2, $1, clock_timestamp() + interval '10 minutes', clock_timestamp() + interval '60 seconds', clock_timestamp())
       ON CONFLICT (provider_id) DO UPDATE SET lease_owner = EXCLUDED.lease_owner, lease_until = EXCLUDED.lease_until,
         next_allowed_at = EXCLUDED.next_allowed_at, last_attempt_at = EXCLUDED.last_attempt_at
       WHERE (control.lease_until IS NULL OR control.lease_until <= clock_timestamp())
-        AND control.next_allowed_at <= clock_timestamp()
-      RETURNING lease_owner AS owner`, [owner, providerId]);
+        AND (control.next_allowed_at <= clock_timestamp()${due})
+      RETURNING lease_owner AS owner`, scoped ? [owner, providerId, swissEVSEKeys] : [owner, providerId]);
     if (result.rows[0]?.owner === owner) return { lease: { providerId, owner }, pending: true };
     const current = await this.pool.query<{ pending: boolean; retryable: boolean }>(`SELECT lease_until > clock_timestamp() AS pending,
         (COALESCE(lease_until > clock_timestamp(), false)

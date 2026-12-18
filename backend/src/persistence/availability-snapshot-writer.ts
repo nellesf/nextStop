@@ -148,6 +148,7 @@ export class AvailabilitySnapshotWriter {
     publishedAt: string,
     lease?: LiveRefreshLease,
     publication?: GermanPublication,
+    partialSwiss = false,
   ): Promise<string> {
     if (recordCount < 0 || (recordCount === 0 && !publication)) {
       throw new Error("An availability snapshot must contain observations.");
@@ -214,6 +215,28 @@ export class AvailabilitySnapshotWriter {
         await client.query("DELETE FROM nextstop.availability_snapshots WHERE id = $1", [snapshotId]);
         await client.query("COMMIT");
         return reused;
+      }
+      if (partialSwiss) {
+        if (providerId !== "ich_tanke_strom") throw new Error("Partial Swiss update for a foreign provider.");
+        // A targeted response covers only the requested EVSEs. Preserve other
+        // fresh points and their original observation times under the same lock.
+        await client.query(`INSERT INTO nextstop.availability_observations AS target
+          (snapshot_id, provider_id, provider_evse_key, native_identity, availability_state, observed_at, source_reference)
+          SELECT $1, a.provider_id, a.provider_evse_key, a.native_identity, a.availability_state, a.observed_at, a.source_reference
+          FROM nextstop.availability_snapshots s
+          JOIN nextstop.availability_observations a ON a.snapshot_id=s.id AND a.provider_id=s.provider_id
+          WHERE s.status='active' AND s.provider_id='ich_tanke_strom'
+            AND a.observed_at > $2::timestamptz - interval '5 minutes'
+          ON CONFLICT (snapshot_id,provider_evse_key) DO UPDATE SET
+            native_identity=excluded.native_identity, availability_state=excluded.availability_state,
+            observed_at=excluded.observed_at, source_reference=excluded.source_reference
+          WHERE excluded.observed_at > target.observed_at`, [snapshotId, publishedAt]);
+        const merged = await client.query<{ count: number }>(`
+          UPDATE nextstop.availability_snapshots SET observed_at=summary.latest
+          FROM (SELECT count(*)::int AS count, max(observed_at) AS latest
+                FROM nextstop.availability_observations WHERE snapshot_id=$1) summary
+          WHERE id=$1 RETURNING summary.count`, [snapshotId]);
+        total = merged.rows[0]!.count;
       }
       await retireActiveSnapshot(client, providerId);
       const published = await client.query(

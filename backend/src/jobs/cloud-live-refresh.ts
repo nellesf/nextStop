@@ -1,22 +1,24 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { OAuth2Client } from "google-auth-library";
 import type { LiveProviderId } from "../domain/live-provider.js";
 import { liveRefreshRequestSchema, type LiveRefreshRequest, type SiteRefreshHandler } from "../application/live-refresh-request.js";
 import type { SearchAuthenticating } from "../api/bearer-authentication.js";
 import type { CloudLiveRefreshConfiguration } from "../application/cloud-tasks-refresh-signal.js";
 import type { LiveRefreshLease, LiveRefreshLeasing } from "../persistence/live-refresh-control.js";
+import { createRefreshWorkerApp } from "./demand-live-refresh.js";
 
 /** No background promise: Cloud Tasks receives success only after publication and lease completion. */
 export class CloudLiveRefresh {
   constructor(private readonly control: LiveRefreshLeasing,
-    private readonly refresh: (lease: LiveRefreshLease) => Promise<unknown>) {}
+    private readonly refresh: (lease: LiveRefreshLease, swissEVSEKeys?: readonly string[]) => Promise<unknown>) {}
 
-  async run(providerId: LiveProviderId): Promise<"completed" | "retry"> {
-    const claim = await this.control.acquire(providerId);
+  async run(providerId: LiveProviderId, swissEVSEKeys?: readonly string[]): Promise<"completed" | "retry"> {
+    if (swissEVSEKeys !== undefined && providerId !== "ich_tanke_strom") throw new Error("Non-Swiss EVSE scope.");
+    const claim = await this.control.acquire(providerId, swissEVSEKeys);
     if (claim.lease === undefined) return claim.pending || claim.retryable === true ? "retry" : "completed";
     let success = false;
     try {
-      await this.refresh(claim.lease);
+      await this.refresh(claim.lease, swissEVSEKeys);
       success = true;
     } finally { await this.control.finish(claim.lease, success); }
     return "completed";
@@ -47,9 +49,7 @@ export class GoogleTaskAuthenticator implements SearchAuthenticating {
 
 export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefined, authenticator: SearchAuthenticating,
   failure: () => void = () => {}, refreshSite?: SiteRefreshHandler): FastifyInstance {
-  const app = Fastify({ logger: false, bodyLimit: 256, requestTimeout: 5_000,
-    ajv: { customOptions: { removeAdditional: false, coerceTypes: false, useDefaults: false } } });
-  app.setErrorHandler((_error, _request, reply) => reply.status(400).send({ status: "rejected" }));
+  const app = createRefreshWorkerApp(5_000, controller !== undefined);
   app.get("/health", () => ({ status: "ok" }));
   app.post<{ Body: LiveRefreshRequest }>("/refresh", {
     onRequest: async (request, reply) => {
@@ -64,7 +64,8 @@ export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefin
         return reply.status(204).send();
       }
       if (!controller) return reply.status(400).send({ status: "rejected" });
-      if (await controller.run(request.body.providerId) === "completed") return reply.status(204).send();
+      const keys = "evseKeys" in request.body ? request.body.evseKeys : undefined;
+      if (await controller.run(request.body.providerId, keys) === "completed") return reply.status(204).send();
     } catch { failure(); }
     // Never acknowledge busy leases, failed fetches, fencing failures or failed
     // lease cleanup as success. The queue's bounded backoff controls retries.

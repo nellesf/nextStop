@@ -36,6 +36,8 @@ export interface ConfirmedOperatorInventory {
 }
 
 export interface SourceReference {
+  /** Local negative lookup against a complete public OCPI identity directory. */
+  readonly lookupFailure?: "unmapped" | "not_found";
   readonly eroundMeteredPair?: ERoundMeteredPair;
   /** Distinct, nationally unique operator cable IDs, in the order of the connectors on this register EVSE. */
   readonly plenitudeCableKeys?: readonly string[];
@@ -44,6 +46,8 @@ export interface SourceReference {
   readonly sourceRecordId: string;
   readonly qualityTier: QualityTier;
   readonly sourceUrl?: string;
+  /** Time the provider last changed the record, distinct from the current status observation. */
+  readonly providerUpdatedAt?: string;
   readonly removed?: true;
   /** OCPI row verified inside a published German Eco-Movement location. */
   readonly relayEVSEUid?: string;

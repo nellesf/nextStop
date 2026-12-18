@@ -32,6 +32,7 @@ class Fixture:
         self.calls = []
         self.lock = threading.Lock()
         self.ch_requests = 0
+        self.ch_keys = ["CHTEST4", "CHTEST2", "CHTEST1", "CHTEST3"]
         self.db_reads = 0
         self.queue_reads = 0
         self.before = {"database": "nextstop", "role": "nextstop_app", "now": self.clock.iso(), "control": None,
@@ -82,7 +83,8 @@ class Fixture:
         args = {"config": self.config, "token_provider": lambda _: "private-identity" * 4,
                 "database": self.database, "queue": self.queue, "request": self.request,
                 "sleep": self.clock.sleep, "wall": self.clock.now, "monotonic": self.clock.now}
-        return live.verify(**(args | {"campuses_without_live_ids": lambda ids: ids} | overrides))
+        return live.verify(**(args | {"campuses_without_live_ids": lambda ids: ids,
+                                     "swiss_evse_keys": lambda ids: {ids[0]: self.ch_keys}} | overrides))
 
 
 class LiveGateTests(unittest.TestCase):
@@ -105,8 +107,28 @@ class LiveGateTests(unittest.TestCase):
         self.assertEqual(sum(url.endswith("/availability") for url, *_ in fixture.calls), 4)
         self.assertEqual(fixture.ch_requests, 3)
         text = json.dumps(report)
-        for private in ("private", "operator", "coordinates", "availabilityContext", "00000000", "tasks/"):
+        for private in ("private", "operator", "coordinates", "availabilityContext", "00000000", "tasks/", "CHTEST"):
             self.assertNotIn(private, text)
+
+    def test_bad_scope_stops_before_enqueue_and_never_appears_in_evidence(self):
+        for keys in ([], ["CHTEST1"], ["CHTEST1"] * 4, ["CHTEST1", "CHTEST2", "CHTEST3", "invalid!"],
+                     ["CHTEST1", "CHTEST2", "CHTEST3", 1234], "CHTEST1"):
+            fixture = Fixture()
+            with self.assertRaisesRegex(live.VerificationError, "No eligible") as caught:
+                fixture.run(swiss_evse_keys=lambda ids: {ids[0]: keys})
+            self.assertEqual(fixture.ch_requests, 0)
+            self.assertNotIn("CHTEST", json.dumps(live.failure_report(caught.exception)))
+
+    def test_final_read_must_have_a_real_swiss_status(self):
+        fixture = Fixture()
+        def request(url, *args, **kwargs):
+            status, body, headers = fixture.request(url, *args, **kwargs)
+            if url.endswith("/availability") and fixture.ch_requests >= 3:
+                body["candidates"][0]["availability"].update(knownAvailable=0, knownUnavailable=0, unknown=4)
+            return status, body, headers
+        with self.assertRaisesRegex(live.VerificationError, "no known status"):
+            fixture.run(request=request)
+        self.assertEqual(fixture.ch_requests, 3)
 
     def test_busy_queue_fresh_cache_and_cooldown_abort_before_token_mint(self):
         for fault in ("queue", "fresh", "lease", "cooldown"):
@@ -246,7 +268,7 @@ class LiveGateTests(unittest.TestCase):
             if fixture.queue_reads == 3:
                 window = int(fixture.clock.now() // 60)
                 task = live.QUEUE_PATH + "/tasks/" + hashlib.sha256(
-                    ("ich_tanke_strom\0" + live.QUEUE_PATH + "\0" + str(window)).encode()).hexdigest()
+                    ("ich_tanke_strom:CHTEST1,CHTEST2,CHTEST3,CHTEST4\0" + live.QUEUE_PATH + "\0" + str(window)).encode()).hexdigest()
                 result.update(names={task}, estimatedPending=2, completedLastMinute=0, inFlight=1)
             return result
         report = fixture.run(queue=queue)
@@ -254,6 +276,19 @@ class LiveGateTests(unittest.TestCase):
         self.assertEqual(report["observedUniqueTaskNames"], 1)
         self.assertTrue(report["expectedTaskSeen"])
         self.assertNotIn("tasks/", json.dumps(report))
+
+    def test_provider_only_and_other_swiss_scopes_are_never_permitted(self):
+        for scope in ("ich_tanke_strom", "ich_tanke_strom:CHTEST1,CHTEST2"):
+            fixture = Fixture()
+            def queue():
+                result = fixture.queue()
+                if fixture.queue_reads == 3:
+                    suffix = "\0" + live.QUEUE_PATH + "\0" + str(int(fixture.clock.now() // 60))
+                    result["names"] = {live.QUEUE_PATH + "/tasks/" + hashlib.sha256((scope + suffix).encode()).hexdigest()}
+                return result
+            with self.assertRaisesRegex(live.VerificationError, "unexpected task identity") as caught:
+                fixture.run(queue=queue)
+            self.assertEqual(caught.exception.counters["unexpectedTaskNameCount"], 1)
 
     def test_missing_success_or_publish_does_not_become_success_and_never_retriggers(self):
         for field in ("lastSuccess", "publishedRecently"):
@@ -293,6 +328,17 @@ class LiveGateTests(unittest.TestCase):
             self.assertNotIn("PGSERVICE", run.call_args.kwargs["env"])
             self.assertEqual(run.call_args.kwargs["env"]["PGOPTIONS"], "-c default_transaction_read_only=on")
             self.assertNotIn("private-password", str(run.call_args.args))
+            cid = "00000000-0000-4000-8000-000000000001"
+            state = {"database": "nextstop", "role": "nextstop_app", "keys": {cid: fixture.ch_keys}}
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(state), "")
+            self.assertEqual(database.swiss_evse_keys([cid]), state["keys"])
+            sql = run.call_args.kwargs["input"]
+            for required in ("BEGIN READ ONLY", "ROLLBACK", cid, "projection.status = 'active'",
+                             "point.maximum_power_kw >= 11", "point.provider_id = 'ich_tanke_strom'"):
+                self.assertIn(required, sql)
+            with self.assertRaises(ValueError):
+                database.swiss_evse_keys([cid + "'; SELECT 1; --"])
+            self.assertEqual(run.call_count, 2)
 
     def test_cloud_adapter_only_gets_fixed_staging_metadata_and_excludes_task_payloads(self):
         config = configuration()

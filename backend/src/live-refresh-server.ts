@@ -6,6 +6,7 @@ import { PostgresLiveRefreshControl } from "./persistence/live-refresh-control.j
 import { deploymentRuntime, httpShutdownGraceMilliseconds } from "./runtime/deployment-runtime.js";
 import { installHTTPShutdown } from "./runtime/graceful-shutdown.js";
 import { ViaFreiClient } from "./providers/viafrei/client.js";
+import { SwissLiveClient } from "./providers/ich-tanke-strom/swiss-live-client.js";
 import { refreshViaFreiSite } from "./persistence/viafrei-cache.js";
 
 // Deployed as a separate IAM-private service, never as a public-origin sidecar.
@@ -28,8 +29,12 @@ const controlPool = sitesOnly ? undefined : createDatabasePool(databaseURL, {
   applicationName: "nextstop-live-task-control", maxConnections: 1,
   queryTimeoutMilliseconds: 5_000, statementTimeoutMilliseconds: 3_000,
 });
+const swissLiveClient = new SwissLiveClient();
 const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPool),
-  (lease) => refreshLiveProvider(pool, lease.providerId, { liveRefreshLease: lease, inlineLiveRetention: false }));
+  (lease, swissEVSEKeys) => refreshLiveProvider(pool, lease.providerId, {
+    liveRefreshLease: lease, inlineLiveRetention: false, swissLiveClient,
+    ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
+  }));
 const viaFrei = new ViaFreiClient();
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), () => {
   process.stderr.write('{"event":"live_task_refresh_failed"}\n');

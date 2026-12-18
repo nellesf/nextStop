@@ -338,11 +338,14 @@ projection changes.
 With `DATABASE_URL` configured, run pending migrations explicitly and start the
 search API and provider worker as separate processes. Physical-device App Attest
 also uses the separately started authentication service described below. The
-worker immediately discovers and downloads the current official
-Bundesnetzagentur CSV, downloads Swiss static data, publishes the combined
-projection, and refreshes live availability for the configured runtime. In demand mode
-the secondary availability endpoint triggers per-provider refreshes. Neither HTTP
-service runs migrations or ingestion. The manual import command remains a
+worker discovers the official Bundesnetzagentur CSV and fetches the complete
+Swiss BFE OCPI Locations inventory when the static import is due. It publishes
+the combined projection atomically. In demand mode the secondary availability
+endpoint triggers per-provider refreshes. The [Swiss OCPI runbook](operations/charging-refresh.md#swiss-ocpi-refresh)
+describes the separate status checks and failure modes. To test the adapters
+without external traffic, run `node --import tsx --test tests/unit/ocpi-*.test.ts`
+from `backend/`. Neither HTTP service runs migrations or ingestion. The manual
+import command remains a
 recovery tool documented in
 [`docs/operations/bundesnetzagentur-import.md`](operations/bundesnetzagentur-import.md).
 

@@ -75,7 +75,8 @@ export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
     const time = body.providerId === "ich_tanke_strom" ? this.now() : demandStartedAt ?? this.now();
     const window = Math.floor(time / cloudLiveRefreshLimits.taskWindowMilliseconds);
     const key = body.providerId === "viafrei"
-      ? `viafrei:${body.projectionId}:${body.anchorLocationId}${body.includePowerGroups ? ":groups" : ""}` : body.providerId;
+      ? `viafrei:${body.projectionId}:${body.anchorLocationId}${body.includePowerGroups ? ":groups" : ""}`
+      : "evseKeys" in body ? `ich_tanke_strom:${body.evseKeys.join(",")}` : body.providerId;
     const id = createHash("sha256").update(`${key}\0${destination.queue}\0${window}`).digest("hex");
     // Coalesce the RPC itself, too. After eviction or replica changes the same
     // Cloud Tasks name still deduplicates delivery. Never cache a failed enqueue.

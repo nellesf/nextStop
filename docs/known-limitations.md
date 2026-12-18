@@ -32,11 +32,11 @@
   an evidence-backed truck-only policy, while unknown operators remain eligible.
   Mixed sites such as Aral pulse still need an authoritative per-EVSE or
   parking-place classification before truck-only equipment can be removed safely.
-- Bundesnetzagentur data is authoritative static data but does not provide the live
-  availability needed for a complete German live-status experience. Current live
-  status is available for Swiss `ich-tanke-strom` EVSEs; German results therefore
-  honestly retain unknown availability unless a later validated live source covers
-  them.
+- German availability depends on separate operator publications and verified
+  links to Bundesnetzagentur points. Swiss coverage follows the public BFE
+  OCPI inventory. Missing or ambiguous identities and expired BFE readings
+  leave the corresponding availability unknown. The [BFE terms](https://www.bfe.admin.ch/de/ich-tanke-strom-api)
+  require attribution and prior BFE consent for commercial use.
 - Restaurant coverage and chain tagging depend on OpenStreetMap community data.
   Opening status remains unknown unless a later validated parser and freshness
   policy make `opening_hours` safe to interpret; it is never a filter.
