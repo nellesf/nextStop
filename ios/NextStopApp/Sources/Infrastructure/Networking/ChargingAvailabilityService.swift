@@ -40,6 +40,15 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
     return batches
   }
 
+  /// The server supplies one pending bit per request. Isolate one unresolved
+  /// selection in turn so another site's job cannot keep a terminal unknown pending.
+  static func retryBatches(_ batch: [Self], pass: Int) -> [[Self]] {
+    guard pass > 0, batch.count > 1 else { return [batch] }
+    var remainder = batch
+    let isolated = remainder.remove(at: (pass - 1) % batch.count)
+    return [remainder, [isolated]]
+  }
+
   static func from(_ results: [RouteSearchResult]) -> [Self] {
     var selections: [UUID: (selection: Self, drivingDistance: Meters)] = [:]
     for result in results {
@@ -67,6 +76,7 @@ struct ChargingAvailabilitySelection: Hashable, Sendable {
 }
 
 struct ChargingAvailabilityBatch: Sendable {
+  static let requestTimeout: TimeInterval = 20
   static let maximumContextLifetime: TimeInterval = 3_600
   let generatedAt: Date
   let contextExpiresAt: Date
@@ -80,6 +90,21 @@ enum ChargingAvailabilityError: Error, Equatable {
   case contextUnavailable
   case temporarilyUnavailable(retryAfter: TimeInterval)
   case invalidResponse
+
+  static func backoff(afterFailures failures: Int) -> TimeInterval {
+    let delays: [TimeInterval] = [10, 30, 90, 180, 300]
+    return delays[min(failures, delays.count - 1)]
+  }
+
+  static func retryDelay(after error: Error) -> TimeInterval? {
+    if let failure = error as? Self, case .temporarilyUnavailable(let delay) = failure {
+      return delay
+    }
+    guard let code = (error as? URLError)?.code,
+      [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotFindHost,
+        .cannotConnectToHost, .dnsLookupFailed].contains(code) else { return nil }
+    return 0
+  }
 }
 
 @MainActor
@@ -131,7 +156,7 @@ final class HTTPChargingAvailabilityService: ChargingAvailabilityFetching {
     )
     var request = URLRequest(url: baseURL.appending(path: "v1/charging-parks/availability"))
     request.httpMethod = "POST"
-    request.timeoutInterval = 20
+    request.timeoutInterval = ChargingAvailabilityBatch.requestTimeout
     request.cachePolicy = .reloadIgnoringLocalCacheData
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")

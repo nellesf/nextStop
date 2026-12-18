@@ -22,7 +22,6 @@ final class RideAvailabilityController: ObservableObject {
   // A read inside the backend's one-minute refresh interval can observe a completed,
   // unmatched site without starting a new upstream refresh.
   private static let retryDelays: [TimeInterval] = [10, 30, 45]
-  private static let transportRetryDelays: [TimeInterval] = [10, 30, 90, 180, 300]
   private struct ScheduledRead {
     var nextRead: Date
     var pendingReads = 0
@@ -209,12 +208,7 @@ final class RideAvailabilityController: ObservableObject {
       guard !Task.isCancelled, generation == expectedGeneration, pollTime < deadline else { return }
       let due = schedule.compactMap { $0.value.nextRead <= pollTime ? $0.key : nil }
       let batches = ChargingAvailabilitySelection.displayBatches(due).flatMap { batch in
-        // The server supplies one pending bit per request. Isolate one unresolved
-        // selection in turn, so another site's job cannot keep a terminal row loading.
-        guard pass > 0, batch.count > 1 else { return [batch] }
-        var remainder = batch
-        let isolated = remainder.remove(at: (pass - 1) % batch.count)
-        return [remainder, [isolated]]
+        ChargingAvailabilitySelection.retryBatches(batch, pass: pass)
       }.sorted { lhs, rhs in
         // After an endpoint-wide backoff, let previously deferred batches go first.
         lhs.compactMap { schedule[$0]?.nextRead }.min()! < rhs.compactMap { schedule[$0]?.nextRead }.min()!
@@ -248,12 +242,13 @@ final class RideAvailabilityController: ObservableObject {
           return
         } catch {
           guard !Task.isCancelled, generation == expectedGeneration else { return }
-          if let retryAfter = Self.retryDelay(after: error) {
+          if let retryAfter = ChargingAvailabilityError.retryDelay(after: error) {
             pollTime = max(pollTime, now())
-            endpointRetryAt = pollTime.addingTimeInterval(max(Self.transportRetryDelays[0], retryAfter))
+            endpointRetryAt = pollTime.addingTimeInterval(
+              max(ChargingAvailabilityError.backoff(afterFailures: 0), retryAfter))
             for selection in batch {
               guard var entry = schedule[selection] else { continue }
-              let delay = Self.transportRetryDelays[min(entry.consecutiveFailures, Self.transportRetryDelays.count - 1)]
+              let delay = ChargingAvailabilityError.backoff(afterFailures: entry.consecutiveFailures)
               entry.nextRead = max(endpointRetryAt, pollTime.addingTimeInterval(delay))
               entry.consecutiveFailures += 1
               schedule[selection] = entry
@@ -284,16 +279,6 @@ final class RideAvailabilityController: ObservableObject {
     }
     let expiry = min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt)
     readings[selection] = expiry > displayTime ? (value, expiry) : nil
-  }
-
-  private static func retryDelay(after error: Error) -> TimeInterval? {
-    if let failure = error as? ChargingAvailabilityError, case .temporarilyUnavailable(let delay) = failure {
-      return delay
-    }
-    guard let code = (error as? URLError)?.code,
-      [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotFindHost,
-        .cannotConnectToHost, .dnsLookupFailed].contains(code) else { return nil }
-    return 0
   }
 
   private func scheduleExpiration(

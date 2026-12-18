@@ -317,10 +317,17 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
   ) async throws -> [RouteSearchResult] {
     let ranked = policy.rankedResults(from: candidates, criteria: criteria)
     if let minimum = criteria.minimumAvailableChargingPoints {
-      return try await checkedAvailableResults(
-        ranked, criteria: criteria, minimum: minimum.rawValue,
-        checkedOperators: &checkedOperators, live: live, context: context,
-        nextLowerBound: nextLowerBound)
+      // Another park can take long enough for an earlier acceptance or rejection
+      // to expire. Reuse the route and place checks and reread just those counts.
+      var results: [RouteSearchResult]
+      repeat {
+        try Task.checkCancellation()
+        results = try await checkedAvailableResults(
+          ranked, criteria: criteria, minimum: minimum.rawValue,
+          checkedOperators: &checkedOperators, live: live, context: context,
+          nextLowerBound: nextLowerBound)
+      } while try live.discardExpiredReadings()
+      return results
     }
     var accepted: [RouteSearchResult] = []
     for result in ranked {
@@ -574,11 +581,13 @@ struct RideAvailabilityReading: Equatable, Sendable {
 
 @MainActor
 private final class SearchAvailabilityLookup {
+  // Keep the first reread responsive, then back off within the server's refresh interval.
+  private static let pendingDelays: [TimeInterval] = [2, 4, 8, 15, 30]
   private let fetcher: (any ChargingAvailabilityFetching)?
   private let now: @MainActor () -> Date
   private let sleep: @MainActor (TimeInterval) async throws -> Void
-  private var attempted = Set<ChargingAvailabilitySelection>()
-  private var retryWaitRemaining: TimeInterval = 4
+  private var contextDeadline: Date?
+  private lazy var pollTime = now()
   private var unavailable = false
   private(set) var readings: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
 
@@ -605,54 +614,143 @@ private final class SearchAvailabilityLookup {
     async throws
   {
     guard let fetcher, !unavailable else { return }
-    let missing = selections.filter { attempted.insert($0).inserted }
+    let missing = selections.filter { readings[$0] == nil }
     for offset in stride(from: 0, to: missing.count, by: 50) {
-      var batch = Array(missing[offset..<min(offset + 50, missing.count)])
+      let batch = Array(missing[offset..<min(offset + 50, missing.count)])
       do {
-        for attempt in 0...1 {
-          try Task.checkCancellation()
-          let response = try await fetch(fetcher, context: context, batch: batch)
-          try Task.checkCancellation()
-          let received = now()
-          guard response.contextExpiresAt > received,
-            Set(response.candidates.keys) == Set(batch.map(\.id)),
-            batch.allSatisfy({ response.candidates[$0.id]?.totalCount == $0.expectedChargingPoints }
-            )
-          else { throw ChargingAvailabilityError.invalidResponse }
-          for selection in batch {
-            guard let value = response.candidates[selection.id] else { continue }
-            readings[selection] = RideAvailabilityReading(
-              value: value,
-              expiresAt: min(
-                response.contextExpiresAt,
-                value.effectiveExpiry ?? response.generatedAt),
-              refreshAfter: min(
-                response.contextExpiresAt,
-                response.generatedAt.addingTimeInterval(
-                  response.refreshPending ? max(1, response.retryAfterSeconds ?? 2) : 60)),
-              refreshPending: response.refreshPending)
-          }
-          guard response.refreshPending, attempt == 0 else { break }
-          batch = batch.filter { selection in
-            guard let value = response.candidates[selection.id] else { return false }
-            return value.knownAvailableCount < minimum
-              && value.knownAvailableCount + value.unknownCount >= minimum
-          }
-          let delay = max(1, response.retryAfterSeconds ?? 2)
-          guard !batch.isEmpty, delay <= retryWaitRemaining else { break }
-          retryWaitRemaining -= delay
-          try await sleep(delay)
-        }
-      } catch is CancellationError { throw CancellationError() } catch {
+        try await resolveBatch(batch, fetcher: fetcher, context: context, minimum: minimum)
+      } catch ChargingAvailabilityError.contextUnavailable {
+        throw RideCandidateSearchError.candidateSnapshotExpired
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
         try Task.checkCancellation()
-        // Subsequent batches would hit the same failed service. Their status remains unknown.
+        // A failed reread cannot turn an outstanding decision into a qualifying park.
+        if batch.contains(where: { readings[$0]?.refreshPending == true }) {
+          throw RideCandidateSearchError.candidateServiceUnavailable
+        }
+        // Without any pending decision, an unavailable source still contributes unknowns.
         unavailable = true
         return
       }
     }
   }
 
-  /// Limit the foreground wait even if authentication or the HTTP endpoint stalls.
+  func discardExpiredReadings() throws -> Bool {
+    let current = now()
+    if let contextDeadline, current >= contextDeadline {
+      throw RideCandidateSearchError.candidateSnapshotExpired
+    }
+    let previousCount = readings.count
+    readings = readings.filter { _, reading in
+      reading.value.unknownCount == reading.value.totalCount || reading.expiresAt > current
+    }
+    return readings.count != previousCount
+  }
+
+  private func resolveBatch(
+    _ selections: [ChargingAvailabilitySelection], fetcher: any ChargingAvailabilityFetching,
+    context: String, minimum: Int
+  ) async throws {
+    var pending = selections
+    var pass = 0
+    var deadline = contextDeadline
+      ?? now().addingTimeInterval(ChargingAvailabilityBatch.maximumContextLifetime)
+    while !pending.isEmpty {
+      var undecided = Set<ChargingAvailabilitySelection>()
+      var delay = Self.pendingDelays[min(pass, Self.pendingDelays.count - 1)]
+      // Keep the first reread batched. Only split sites still waiting after that.
+      let batches = ChargingAvailabilitySelection.retryBatches(pending, pass: pass < 2 ? 0 : pass)
+      for batch in batches {
+        let response = try await read(
+          fetcher, context: context, batch: batch, deadline: deadline, retrying: pass > 0)
+        deadline = min(deadline, response.contextExpiresAt)
+        contextDeadline = deadline
+        guard pollTime < deadline else { throw ChargingAvailabilityError.contextUnavailable }
+        let remaining = try record(response, for: batch, minimum: minimum)
+        if !remaining.isEmpty {
+          undecided.formUnion(remaining)
+          delay = max(delay, response.retryAfterSeconds ?? 0)
+        }
+      }
+      pending = pending.filter(undecided.contains)
+      guard !pending.isEmpty else { return }
+      try await wait(delay)
+      pass += 1
+    }
+  }
+
+  private func read(
+    _ fetcher: any ChargingAvailabilityFetching, context: String,
+    batch: [ChargingAvailabilitySelection], deadline: Date, retrying: Bool
+  ) async throws -> ChargingAvailabilityBatch {
+    var failures = 0
+    while true {
+      try Task.checkCancellation()
+      pollTime = max(now(), pollTime)
+      guard pollTime < deadline else { throw ChargingAvailabilityError.contextUnavailable }
+      do {
+        let response = try await fetch(fetcher, context: context, batch: batch)
+        try Task.checkCancellation()
+        pollTime = max(now(), pollTime)
+        return response
+      } catch {
+        try Task.checkCancellation()
+        let offline = (error as? URLError)?.code == .notConnectedToInternet
+        guard let retryAfter = ChargingAvailabilityError.retryDelay(after: error),
+          failures < (retrying ? 2 : 1), retrying || !offline
+        else { throw error }
+        let delay = max(ChargingAvailabilityError.backoff(afterFailures: failures), retryAfter)
+        // Do not restart the whole search to bypass an endpoint's Retry-After.
+        guard max(now(), pollTime).addingTimeInterval(delay) < deadline else { throw error }
+        try await wait(delay)
+        failures += 1
+      }
+    }
+  }
+
+  private func wait(_ delay: TimeInterval) async throws {
+    let nextRead = max(now(), pollTime).addingTimeInterval(delay)
+    try await sleep(delay)
+    pollTime = max(now(), nextRead)
+  }
+
+  private func record(
+    _ response: ChargingAvailabilityBatch, for batch: [ChargingAvailabilitySelection], minimum: Int
+  ) throws -> [ChargingAvailabilitySelection] {
+    guard Set(response.candidates.keys) == Set(batch.map(\.id)),
+      batch.allSatisfy({ response.candidates[$0.id]?.totalCount == $0.expectedChargingPoints })
+    else { throw ChargingAvailabilityError.invalidResponse }
+    var pending: [ChargingAvailabilitySelection] = []
+    let refreshDelay = response.refreshPending ? max(1, response.retryAfterSeconds ?? 2) : 60
+    let received = now()
+    for selection in batch {
+      guard var value = response.candidates[selection.id] else { continue }
+      // An observation can expire in transit. Treat that point as unknown on
+      // receipt instead of immediately requesting the same expired value again.
+      if value.unknownCount < value.totalCount, !value.isCurrent(at: received) {
+        value = try ParkAvailability(
+          knownAvailableCount: 0, knownUnavailableCount: 0,
+          unknownCount: value.totalCount, totalCount: value.totalCount)
+      }
+      readings[selection] = RideAvailabilityReading(
+        value: value,
+        expiresAt: min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt),
+        refreshAfter: min(
+          response.contextExpiresAt, response.generatedAt.addingTimeInterval(refreshDelay)),
+        refreshPending: response.refreshPending)
+      // Pending applies to the whole batch. Wait only when unresolved EVSEs
+      // could decide this park's minimum across its confirmed operators.
+      if response.refreshPending, value.knownAvailableCount < minimum,
+        value.knownAvailableCount + value.unknownCount >= minimum
+      {
+        pending.append(selection)
+      }
+    }
+    return pending
+  }
+
+  /// Bound a stalled request independently of the wait for the provider's publication.
   private func fetch(
     _ fetcher: any ChargingAvailabilityFetching, context: String,
     batch: [ChargingAvailabilitySelection]
@@ -670,8 +768,8 @@ private final class SearchAvailabilityLookup {
       }
     }
     let deadline = Task {
-      try await Task.sleep(for: .seconds(4))
-      continuation.finish(throwing: ChargingAvailabilityError.unavailable)
+      try await Task.sleep(for: .seconds(ChargingAvailabilityBatch.requestTimeout))
+      continuation.finish(throwing: URLError(.timedOut))
     }
     defer {
       request.cancel()

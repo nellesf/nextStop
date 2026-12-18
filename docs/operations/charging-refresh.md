@@ -18,11 +18,17 @@ retains the last accepted snapshot. German status-change timestamps do not expir
 The German refresh interval uses the last successful check. Swiss observations
 expire after five minutes, including during an outage.
 
-To check a cold JET site, open the result list once and leave it visible.
-Record the first status on the operator row and its next update in the same
-search. The client can resolve pending counts using the original signed context.
-A new search can already see a warm cache and cannot verify that transition.
-Keep the provider's observation time separate from the time the worker fetched it.
+To check a cold JET site, use a single search for each scenario. Repeating the
+search with a warm cache can hide a timing bug. Keep the provider's observation
+time separate from the time the worker fetched it.
+
+- With a free-EVSE minimum, check that the search stays in progress while a
+  pending response could change eligibility. If the park fails, the first list
+  must already contain the next qualifying park when one exists. Reproduce this
+  without provider traffic in `RideCandidateSearchCoordinatorTests` using
+  `testColdParkThatEventuallyReportsFullIsReplacedBeforeSearchReturns`.
+- With the minimum off, open the list once and leave it visible. Record the first
+  status on the operator row and its next update within the same search.
 
 | Worker provider ID | Operator publication | Delivery |
 | --- | --- | --- |

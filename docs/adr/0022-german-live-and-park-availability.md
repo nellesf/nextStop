@@ -300,6 +300,15 @@ The optional minimum defaults to off for new and existing profiles and remains i
 3. Check live status in actual driving-distance order, in batches limited by the open result slots. If a candidate fails, check the next one. Stop when five results qualify and no remaining candidate can displace the fifth. A straight-line lower bound can prove this only when it is strictly greater than the fifth driving distance. Restaurant groups may require additional static pages to establish their membership and the distance of their nearest qualifying park.
 4. On iPhone and CarPlay, show reported free and unknown EVSEs for each displayed operator alongside its navigation option (owner decision, 2026-12-08). A restaurant result combines that operator's counts across the qualifying parks in the result. A current search reading for the same candidate and operator can be reused. For a mixed park, request each displayed operator's count through the signed availability endpoint. A missing breakdown contributes unknown EVSEs to the affected operator's row. Later display updates preserve the completed search and Apple navigation targets.
 
+With the minimum enabled, a pending lookup is part of the search. If the
+confirmed free count is below the minimum and the remaining unknown points
+could bring it up to that minimum, wait for the lookup to finish before
+publishing results. Recheck only undecided parks, respecting the server's
+retry delay. Count any points still unknown when the lookup finishes. If a
+park fails, fill its slot from the next candidates in driving-distance order.
+The search can accept a park immediately when enough points are confirmed
+free and reject it when even all unknown points would leave it short.
+
 With the optional minimum off, availability remains informational and the app can request the live overlay after displaying the five results. The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. The app marks retained site counts when the source flags an old report or the latest fetch fails.
 
 ## Attribution and operations

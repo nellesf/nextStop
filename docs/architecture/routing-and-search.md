@@ -76,14 +76,20 @@ stable snapshot; retry and refresh remain explicit after an error or result.
     park; discard units below it. Several undersized fine parks cannot combine to
     pass that minimum. Lookup failure or throttling yields a retryable search error;
     cancellation stops the search. Neither outcome is a confirmed no-match.
-14. Rebuild restaurant groups from surviving fine parks and aggregate only their
+14. If a free-EVSE minimum is set, check the power-qualified EVSEs of the confirmed
+    operators together per campus or per fine park. Check the nearest candidates
+    first, up to the number of open slots. Wait for a pending lookup when the
+    unknown EVSEs can decide the outcome. Count reported free plus remaining
+    unknown EVSEs after that lookup. Replace rejected parks before publishing
+    results. See [ADR 0022](../adr/0022-german-live-and-park-availability.md).
+15. Rebuild restaurant groups from surviving fine parks and aggregate only their
     confirmed operators. Use the nearest surviving fine park's actual distance for
     the restaurant's displayed distance and ordering. Keep its original complete
     matching scope separate from these reduced display/count values. Without food,
     each surviving campus retains its existing actual navigation distance.
-15. Sort matches only by actual driving distance ascending, with the stable campus,
+16. Sort matches only by actual driving distance ascending, with the stable campus,
     fine-park, or restaurant identity as a non-user-visible deterministic tie-breaker.
-16. Return the first five campuses or restaurant groups. If fewer exist, return
+17. Return the first five campuses or restaurant groups. If fewer exist, return
     fewer. If pagination is not exhausted and correctness cannot yet be proven,
     request the next batch.
 
@@ -181,7 +187,7 @@ order, subject to query planning:
    restaurant predicate against the power-filtered fine-park coordinate;
 6. stable cursor ordering and result-page selection, with one row per campus in
    no-food mode;
-7. informational live-availability enrichment for only that selected page.
+7. provide the signed availability context for on-demand reads when enabled.
 
 Actual driving-distance predicates and the subsequent Apple-confirmed operator
 filter remain on-device. The latter rechecks the EVSE minimum per campus/fine park
