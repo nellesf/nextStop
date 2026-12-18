@@ -324,7 +324,20 @@ The optional minimum defaults to off for new and existing profiles and remains i
 1. Find static candidates along the actual route, apply the existing power, distance, park-size and restaurant criteria, and confirm eligible operators with the existing Apple place matcher.
 2. With the optional minimum enabled, evaluate **reported free + unknown** across all eligible operators of one charging campus. With a restaurant selected, apply the same rule to each fine park before building the final restaurant result. Occupied, reserved and out-of-service EVSEs contribute zero. Each power-qualified, deduplicated EVSE counts once.
 3. Check live status in actual driving-distance order, in batches limited by the open result slots. If a candidate fails, check the next one. Stop when five results qualify and no remaining candidate can displace the fifth. A straight-line lower bound can prove this only when it is strictly greater than the fifth driving distance. Restaurant groups may require additional static pages to establish their membership and the distance of their nearest qualifying park.
-4. On iPhone and CarPlay, show reported free and unknown EVSEs for each displayed operator alongside its navigation option (owner decision, 2026-12-08). A restaurant result combines that operator's counts across the qualifying parks in the result. A current search reading for the same candidate and operator can be reused. The signed endpoint can return the complete operator breakdown for a mixed park alongside the total. Count each selected EVSE once in both views. A missing breakdown contributes unknown EVSEs to the affected operator's row until a separate read resolves it. Later display updates preserve the completed search and Apple navigation targets.
+4. On iPhone and CarPlay, show availability alongside each operator's navigation
+   option (owner decision, 2026-12-08). A restaurant result combines that
+   operator's counts across qualifying parks. Reuse readings for the same
+   candidate and operator. The signed endpoint can return the operator breakdown
+   for a mixed park alongside the total. A missing breakdown contributes unknown
+   EVSEs to the affected operator until a separate read resolves it.
+5. For display only (owner decision, 2026-12-18), when an operator has at least
+   one known status, show only the reported EVSEs, including known unavailable
+   ones, and the number reported free. Omit unknown EVSEs from that row and the
+   displayed result total. Operators with no known status retain their full
+   qualifying count and a loading or unknown indicator. Sum the displayed rows
+   for the park or restaurant total. The original counts still apply to all
+   filters, including the free minimum, and to refresh requests. Later display
+   updates preserve the completed search and Apple navigation targets.
 
 With the minimum enabled, a pending lookup is part of the search. If the
 confirmed free count is below the minimum and the remaining unknown points

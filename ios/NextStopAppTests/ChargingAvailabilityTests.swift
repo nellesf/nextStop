@@ -33,6 +33,94 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(text, "0 als frei gemeldet, 4 unbekannt")
   }
 
+  func testPhoneCountsReportedPointsPerOperatorWithoutChangingSearchOrRefreshCapacity() throws {
+    let fixture = try Fixture()
+    let coordinate = fixture.result.candidate.park.coordinate
+    let park = try ChargingPark(
+      id: UUID(), name: "Synthetic", coordinate: coordinate, navigationCoordinate: coordinate,
+      operatorChargingPoints: [
+        OperatorChargingPointSummary(name: "Plenitude", chargingPointCount: 8),
+        OperatorChargingPointSummary(name: "Occupied", chargingPointCount: 5),
+        OperatorChargingPointSummary(name: "Missing", chargingPointCount: 3),
+      ],
+      chargingPointCount: 16,
+      availability: ParkAvailability(
+        knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: 16, totalCount: 16),
+      maximumPower: Kilowatts(300), sourceReferences: [])
+    let result = RouteSearchResult(
+      candidate: EnrichedChargingParkCandidate(
+        park: park, distanceFromRoute: Meters(100), actualDrivingDistance: Meters(60_000),
+        foodPOIs: []), matchingFoodPOI: nil)
+    let counts = ["Plenitude": (3, 1, 4), "Occupied": (0, 2, 3), "Missing": (0, 0, 3)]
+    let selections = ChargingAvailabilitySelection.operatorSelections(for: result)
+    var readings: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
+    for selection in selections {
+      let (available, unavailable, unknown) = try XCTUnwrap(counts[selection.operatorNames[0]])
+      readings[selection] = RideAvailabilityReading(
+        value: try ParkAvailability(
+          knownAvailableCount: available, knownUnavailableCount: unavailable,
+          unknownCount: unknown, totalCount: selection.expectedChargingPoints,
+          lastLiveObservationAt: available + unavailable > 0 ? fixture.now : nil),
+        expiresAt: fixture.now.addingTimeInterval(300), refreshAfter: fixture.now.addingTimeInterval(60),
+        refreshPending: false)
+    }
+    let controller = RideAvailabilityController(fetcher: nil, now: { fixture.now })
+    controller.prepareForDisplay(RideCandidateSearchOutcome(
+      results: [result], coverage: fixture.outcome().coverage, availabilityContext: "context",
+      initialAvailability: readings))
+    var reads: [String] = []
+    let display = ChargingPointPresentation(
+      result,
+      availability: { result, name in
+        reads.append(name)
+        return controller.availability(for: result, operatorName: name, onDemand: true)
+      },
+      locale: Locale(identifier: "de_DE"),
+      localize: { key in
+        switch key {
+        case "ride.result.availability.complete.format": "%lld frei gemeldet"
+        case "ride.result.availability.partial.format": "%lld frei gemeldet, %lld unbekannt"
+        default: "unexpected"
+        }
+      })
+    XCTAssertEqual(reads, ["Missing", "Occupied", "Plenitude"])
+    XCTAssertEqual(display.operators.map(\.name), reads)
+    XCTAssertEqual(display.operators.map(\.chargingPointCount), [3, 2, 4])
+    XCTAssertEqual(display.operators.map(\.status), [
+      "0 frei gemeldet, 3 unbekannt", "0 frei gemeldet", "3 frei gemeldet",
+    ])
+    XCTAssertEqual(display.chargingPointCount, 9)
+    XCTAssertEqual(result.chargingPointCount, 16)
+    XCTAssertEqual(ChargingAvailabilitySelection.operatorSelections(for: result), selections)
+    XCTAssertEqual(ChargingAvailabilitySelection.from([result]).first?.expectedChargingPoints, 16)
+    let original = controller.availability(for: result, operatorName: "Plenitude", onDemand: true)
+    XCTAssertEqual(original.unknownCount, 4)
+    XCTAssertEqual(original.totalCount, 8)
+  }
+
+  func testPartialStatusKeepsStaleAndLoadingInformation() throws {
+    let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
+    let reading = try ParkAvailability(
+      knownAvailableCount: 3, knownUnavailableCount: 1, unknownCount: 4, totalCount: 8,
+      lastLiveObservationAt: timestamp, staleReportAt: timestamp)
+    let locale = Locale(identifier: "de_DE")
+    let stamp = timestamp.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: locale))
+    for loading in [true, false] {
+      let text = LocalizedFormat.availability(
+        reading, showAllUnknown: true, isLoading: loading, locale: locale
+      ) { key in
+        switch key {
+        case "ride.result.availability.complete.format": "%lld frei gemeldet"
+        case "ride.result.availability.updating.format": "%lld frei gemeldet · Weitere Belegung wird abgefragt …"
+        case "ride.result.availability.stale.format": "%@ · Ältere Meldung vom %@"
+        default: "unexpected"
+        }
+      }
+      let progress = loading ? " · Weitere Belegung wird abgefragt …" : ""
+      XCTAssertEqual(text, "3 frei gemeldet\(progress) · Ältere Meldung vom \(stamp)")
+    }
+  }
+
   func testRestaurantRefreshUsesOnlySurvivingMembersAndAggregatesTheirConfirmedEVSEs() async throws
   {
     let first = try Fixture()
@@ -78,6 +166,11 @@ final class ChargingAvailabilityTests: XCTestCase {
       controller.availability(for: result, operatorName: "Confirmed", onDemand: true).unknownCount,
       6)
     XCTAssertEqual(result.chargingPointCount, 8)
+    let display = ChargingPointPresentation(result, availability: {
+      controller.availability(for: $0, operatorName: $1, onDemand: true)
+    })
+    XCTAssertEqual(display.chargingPointCount, 2)
+    XCTAssertEqual(display.operators.map(\.chargingPointCount), [2])
     XCTAssertEqual(result.placeLookupCandidates.count, 3)
   }
 

@@ -220,15 +220,17 @@ struct CarPlayPresenter {
     isLoading: (RouteSearchResult, String) -> Bool = { _, _ in false },
     availability: (RouteSearchResult, String) -> ParkAvailability
   ) -> [CarPlayOperatorPresentation] {
-    result.operatorChargingPoints.map { chargingOperator in
+    operators(in: ChargingPointPresentation(
+      result, isLoading: isLoading, availability: availability,
+      locale: localizer.locale, localize: localizer.text))
+  }
+
+  private func operators(in points: ChargingPointPresentation) -> [CarPlayOperatorPresentation] {
+    points.operators.map { chargingOperator in
       let total = chargingPoints(chargingOperator.chargingPointCount)
-      let status = LocalizedFormat.availability(
-        availability(result, chargingOperator.name), showAllUnknown: true,
-        isLoading: isLoading(result, chargingOperator.name), locale: localizer.locale, localize: localizer.text
-      )
       return CarPlayOperatorPresentation(
         name: chargingOperator.name,
-        detail: status.map { localizer.format("carplay.operator.detail.format", $0, total) } ?? total
+        detail: chargingOperator.status.map { localizer.format("carplay.operator.detail.format", $0, total) } ?? total
       )
     }
   }
@@ -289,11 +291,13 @@ struct CarPlayPresenter {
       "carplay.result.driving_distance.format",
       Int64(roundedKilometers(candidate.actualDrivingDistance.value))
     )
-    let matchingChargingPoints = localizer.format(
-      "ride.result.matching_charging_points.format",
-      Int64(routeResult.chargingPointCount)
-    )
-    let operatorSummary = operators(for: routeResult, isLoading: isLoading, availability: availability).map {
+    let points = ChargingPointPresentation(
+      routeResult, isLoading: isLoading, availability: availability,
+      locale: localizer.locale, localize: localizer.text)
+    let total = points.chargingPointCount
+    let matchingChargingPoints = LocalizedFormat.matchingChargingPoints(
+      total, locale: localizer.locale, localize: localizer.text)
+    let operatorSummary = operators(in: points).map {
       localizer.format("carplay.result.operator.format", $0.name, $0.detail)
     }
     .joined(separator: "\n")
@@ -310,7 +314,7 @@ struct CarPlayPresenter {
     return CarPlayResultPresentation(
       id: routeResult.id,
       coordinate: coordinate,
-      title: chargingPoints(routeResult.chargingPointCount),
+      title: chargingPoints(total),
       subtitle: drivingDistance,
       summary: nil,
       detailTitle: title,

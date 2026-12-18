@@ -893,12 +893,12 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
         else { return }
         let updated = presenter.results(
           outcome, criteria: criteria, isLoading: operatorAvailabilityIsLoading, availability: operatorAvailability)
-        let details = Dictionary(
-          uniqueKeysWithValues: updated.points.map { ($0.id, $0.detailSummary) })
+        let presentations = Dictionary(uniqueKeysWithValues: updated.points.map { ($0.id, $0) })
         // Reuse the same POIs/buttons/selection; do not rebuild navigation or replace a screen.
         for point in template.pointsOfInterest {
-          guard let id = point.userInfo as? UUID, let detail = details[id] else { continue }
-          point.detailSummary = [detail, updated.coverageMessage, updated.attributionMessage]
+          guard let id = point.userInfo as? UUID, let presentation = presentations[id] else { continue }
+          point.title = presentation.title
+          point.detailSummary = [presentation.detailSummary, updated.coverageMessage, updated.attributionMessage]
             .compactMap { $0 }.joined(separator: "\n")
         }
         template.setPointsOfInterest(

@@ -386,9 +386,15 @@ struct RidePreparationView: View {
     position: Int,
     lookupLocations: [ChargingLocationLookup]
   ) -> some View {
+    let context = viewModel.availabilityContext
+    let points = ChargingPointPresentation(
+      result,
+      isLoading: { availability.isLoading(for: $0, operatorName: $1, context: context) },
+      availability: { availability.availability(for: $0, operatorName: $1, onDemand: context != nil) })
     if let foodPOI = result.matchingFoodPOI {
       restaurantResultCard(
         result,
+        points: points,
         foodPOI: foodPOI,
         position: position,
         lookupLocations: lookupLocations
@@ -396,6 +402,7 @@ struct RidePreparationView: View {
     } else {
       parkResultCard(
         result,
+        points: points,
         position: position,
         lookupLocations: lookupLocations
       )
@@ -404,6 +411,7 @@ struct RidePreparationView: View {
 
   private func restaurantResultCard(
     _ result: RouteSearchResult,
+    points: ChargingPointPresentation,
     foodPOI: FoodPOI,
     position: Int,
     lookupLocations: [ChargingLocationLookup]
@@ -428,14 +436,14 @@ struct RidePreparationView: View {
         )
       }
 
-      resultMetrics(result)
+      resultMetrics(result, chargingPointCount: points.chargingPointCount)
         .padding(.top, 4)
         .padding(.bottom, 9)
 
       Divider()
 
       operatorSection(
-        result.operatorChargingPoints,
+        points.operators,
         result: result,
         lookupLocations: lookupLocations,
         usesRestaurantGroupLookupScope: true
@@ -445,11 +453,10 @@ struct RidePreparationView: View {
 
   private func parkResultCard(
     _ result: RouteSearchResult,
+    points: ChargingPointPresentation,
     position: Int,
     lookupLocations: [ChargingLocationLookup]
   ) -> some View {
-    let chargingOperators = result.operatorChargingPoints
-
     return ResultCard {
       HStack(alignment: .center, spacing: 10) {
         resultPositionBadge(position)
@@ -460,14 +467,14 @@ struct RidePreparationView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
       }
 
-      resultMetrics(result)
+      resultMetrics(result, chargingPointCount: points.chargingPointCount)
         .padding(.top, 4)
         .padding(.bottom, 9)
 
       Divider()
 
       operatorSection(
-        chargingOperators,
+        points.operators,
         result: result,
         lookupLocations: lookupLocations,
         usesRestaurantGroupLookupScope: false
@@ -485,7 +492,7 @@ struct RidePreparationView: View {
       .accessibilityLabel(Text(verbatim: LocalizedFormat.resultRank(position)))
   }
 
-  private func resultMetrics(_ result: RouteSearchResult) -> some View {
+  private func resultMetrics(_ result: RouteSearchResult, chargingPointCount: Int) -> some View {
     ViewThatFits(in: .horizontal) {
       HStack(spacing: 6) {
         drivingDistanceLabel(result.candidate.actualDrivingDistance.value)
@@ -493,12 +500,12 @@ struct RidePreparationView: View {
         Divider()
           .frame(height: 14)
 
-        chargingPointLabel(result.chargingPointCount)
+        chargingPointLabel(chargingPointCount)
       }
 
       VStack(alignment: .leading, spacing: 3) {
         drivingDistanceLabel(result.candidate.actualDrivingDistance.value)
-        chargingPointLabel(result.chargingPointCount)
+        chargingPointLabel(chargingPointCount)
       }
     }
   }
@@ -530,7 +537,7 @@ struct RidePreparationView: View {
   }
 
   private func operatorSection(
-    _ chargingOperators: [RouteSearchOperatorSummary],
+    _ chargingOperators: [ChargingPointPresentation.OperatorRow],
     result: RouteSearchResult,
     lookupLocations: [ChargingLocationLookup],
     usesRestaurantGroupLookupScope: Bool
@@ -561,7 +568,7 @@ struct RidePreparationView: View {
   }
 
   private func chargingOperatorRow(
-    _ chargingOperator: RouteSearchOperatorSummary,
+    _ chargingOperator: ChargingPointPresentation.OperatorRow,
     result: RouteSearchResult,
     lookupLocations: [ChargingLocationLookup],
     usesRestaurantGroupLookupScope: Bool
@@ -580,11 +587,6 @@ struct RidePreparationView: View {
         operatorName: chargingOperator.name
       )
     let resultGroup = AppleChargingPlaceResultGroup(result: result)
-    let operatorAvailability = availability.availability(
-      for: result,
-      operatorName: chargingOperator.name,
-      onDemand: viewModel.availabilityContext != nil
-    )
 
     return HStack(alignment: .center, spacing: 8) {
       Image(systemName: "bolt.fill")
@@ -602,11 +604,7 @@ struct RidePreparationView: View {
           .font(.caption.monospacedDigit())
           .foregroundStyle(.secondary)
 
-        if let status = LocalizedFormat.availability(
-          operatorAvailability, showAllUnknown: true,
-          isLoading: availability.isLoading(
-            for: result, operatorName: chargingOperator.name, context: viewModel.availabilityContext))
-        {
+        if let status = chargingOperator.status {
           Text(verbatim: status)
             .font(.caption.weight(.medium).monospacedDigit())
         }

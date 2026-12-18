@@ -129,6 +129,7 @@
 "ride.result.availability.partial.format" = "%lld reported available, %lld unknown";
 "ride.result.availability.stale.format" = "%@ · Older report from %@";
 "ride.result.driving_distance_to_stop.format" = "%lld km to the charging stop";
+"ride.result.matching_charging_points.one" = "%lld matching charging point";
 "ride.result.matching_charging_points.format" = "%lld matching charging points";
 "ride.result.navigate" = "Open in Apple Maps";
 "ride.result.apple_place.accessibility_label.format" = "Open %@ in Apple Maps";

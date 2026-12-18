@@ -93,14 +93,15 @@ it can receive reports.
   the existing Apple charger matcher remain visible and count toward the EVSE
   minimum, which is rechecked per campus or independently per fine park.
 - In Germany, a complete operator-confirmed inventory at an unambiguously
-  matched site can replace the register count. All size filters, operator
-  counts and availability summaries use the same EVSEs. A point with missing
-  status stays in that inventory and counts as unknown.
+  matched site can replace the register count. A point with missing status
+  stays in the inventory used by the search and counts as unknown.
 - The optional minimum of free charging points counts EVSEs reported free and EVSEs of unknown status
   across the confirmed operators of each campus or individual food-matched
   park. Fully occupied, reserved or out-of-service points cannot satisfy it.
-  In the results, each operator's navigation option shows how many of its
-  qualifying EVSEs are reported free and how many have unknown status. The default is off. See
+  The minimum defaults to off. Each operator with status reports shows
+  its reported EVSE count and the number reported free. Operators without
+  reports retain their full qualifying count with unknown status. The
+  displayed result total sums these operator counts. See
   [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
 - A selected food chain must be within 500 m geodesic distance of the
   power-filtered fine-park navigation coordinate.

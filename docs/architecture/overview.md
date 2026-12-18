@@ -47,7 +47,7 @@ PostgreSQL + PostGIS <---- authority charging feeds + OSM extracts via Geofabrik
 
 - Domain value types and central option catalog.
 - Ride-scoped search draft copied from an optional profile.
-- Park-wide optional free-EVSE minimum and separate confirmed-free and unknown counts.
+- Park-wide optional free-EVSE minimum with separate free and unknown counts for filtering.
 - Candidate enrichment orchestration, exact-distance filtering, sequential Apple
   charger confirmation through an application port, minimum-EVSE rechecks,
   restaurant grouping, confirmed-operator aggregation, sorting and five-result cap.
@@ -405,7 +405,9 @@ a new snapshot after explicit confirmation.
 ## Failure boundaries
 
 - Provider failure: use non-expired cached data and report degraded source health.
-- Partial live data: retain the candidate with explicit coverage/unknown state.
+- Partial live data: preserve the full search inventory. For each operator with
+  reports, display only EVSEs with known status. Keep wholly unknown operators
+  visible with their qualifying count and unknown status.
 - POI projection failure: retain the previous active projection. If none exists,
   return a retryable error instead of misrepresenting it as a confirmed no-match.
 - MapKit route failure: no search; offer retry/destination change.

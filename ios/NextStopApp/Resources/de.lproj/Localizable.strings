@@ -129,6 +129,7 @@
 "ride.result.availability.partial.format" = "%lld frei gemeldet, %lld unbekannt";
 "ride.result.availability.stale.format" = "%@ · Ältere Meldung vom %@";
 "ride.result.driving_distance_to_stop.format" = "%lld km bis zum Ladestopp";
+"ride.result.matching_charging_points.one" = "%lld passender Ladepunkt";
 "ride.result.matching_charging_points.format" = "%lld passende Ladepunkte";
 "ride.result.navigate" = "In Apple Maps öffnen";
 "ride.result.apple_place.accessibility_label.format" = "%@ in Apple Karten öffnen";
