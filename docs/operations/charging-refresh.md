@@ -30,6 +30,27 @@ time separate from the time the worker fetched it.
 - With the minimum off, open the list once and leave it visible. Record the first
   status on the operator row and its next update within the same search.
 
+Before handing a filter build to a driver, exercise a cold, mixed-operator
+search in the simulator with at least seven ordered parks. Hold a national
+refresh open while two independent sites finish. Record the elapsed live time,
+time to first list, reread batches, distinct task names per queue and number of
+worker starts separately. Include a poll across a UTC minute boundary, a
+stalled request, a replacement and a partial reading. Use a controlled transport
+to repeat the long failure case without contacting providers. A warm second
+search or a successful HTTP response alone cannot establish this result.
+
+- One signed search must create at most one German task per distinct public
+  target, even on different API instances. Check the five national feeds and a
+  site with the cold-search regression in `cloud-live-refresh.test.ts`.
+- The filter spends at most 40 seconds on availability across all batches.
+  At expiry, verify occupied points still count zero and only unresolved points
+  count as unknown. Check the first five results and per-operator rows. The
+  list must not restart polling after the deadline.
+- For Staging, compare `nextstop-live` (one dispatch) with `nextstop-sites`
+  (two concurrent dispatches). Check that targeted site work can finish while
+  a national import is still running. Observe queue metadata without request
+  bodies. Do not reset a provider lease or clear a shared cache to force a miss.
+
 | Worker provider ID | Operator publication | Delivery |
 | --- | --- | --- |
 | `chargecloud` | [chargecloud, Mobilithek](https://mobilithek.info/offers/980862594474274816) | MobiData BW source `datex2_chargecloud`, then anonymous DATEX II fallback |

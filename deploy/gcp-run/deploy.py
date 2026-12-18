@@ -103,7 +103,7 @@ def verify_acceptance(config, value, root=ROOT, now=None):
 
 
 def identity_token(audience, target=render.STAGING):
-    if audience not in {render.origin(name, target=target) for name in render.SERVICES}:
+    if audience not in {render.origin(name, target=target) for name in render.service_names(target)}:
         raise release.ReleaseError("Unexpected private service token audience.")
     # gcloud print-identity-token rejects WIF external_account credentials for
     # --audiences/--include-email. Use its existing access token only to request
@@ -152,11 +152,18 @@ def event(phase, state="completed"):
     print(json.dumps({"phase": phase, "state": state}), flush=True)
 
 
+def previous_services(config, target):
+    # First commissioning has no previous sites revision. Let it drain the
+    # accepted site jobs after restoring the old API, which only uses live.
+    return [name for name in render.service_names(target)
+            if name != "sites" or name in config["retainedTraffic"]]
+
+
 def rollback_plan(config):
     target = render.TARGETS[config["environment"]]
     result = []
     # Restore the public gateway first. Its old private targets remain pinned.
-    for name in ("gateway", "api", "auth", "live", "broker"):
+    for name in previous_services(config, target):
         allocations = {}
         for row in config["retainedTraffic"][name]:
             if row["percent"]:
@@ -171,9 +178,9 @@ def retire_after_restoration(config, token, *, target):
     import verify
     gateway_tags.gateway_service(config, target)
     retained = config["retainedTraffic"]
-    current = release.service_snapshot(release.current_services(target))
+    current = release.service_snapshot(release.current_services(target), target)
     if any(gateway_tags.allocations(current.get(s, [])) != gateway_tags.allocations(retained[s])
-           for s in render.SERVICES):
+           for s in previous_services(config, target)):
         raise release.ReleaseError("Original serving allocations have not been restored.")
     previous = gateway_tags.allocations(retained["gateway"])
     if len(previous) != 1:
@@ -203,8 +210,8 @@ def deploy(config, *, root=ROOT, target=render.STAGING):
     event("artifact-and-acceptance")
     # This path is for the existing installation. Root's first migration/cutover
     # establishes the services, bindings, real evidence and four schedules.
-    config = dict(config, retainedTraffic=release.service_snapshot(release.current_services(target)))
-    if set(config["retainedTraffic"]) != set(render.SERVICES):
+    config = dict(config, retainedTraffic=release.service_snapshot(release.current_services(target), target))
+    if set(config["retainedTraffic"]) != set(render.service_names(target)):
         raise release.ReleaseError("Every target service must already be commissioned before automated releases.")
     schedules = schedule_snapshot(target)
     def token(audience):
@@ -217,7 +224,7 @@ def deploy(config, *, root=ROOT, target=render.STAGING):
     try:
         paused = True
         set_schedules(schedules, "pause", target)
-        release.preflight(config, queue_exists=True)
+        release.preflight(config, queue_exists=True, site_queue_exists=target == render.STAGING)
         event("preflight")
         with tempfile.TemporaryDirectory(prefix="nextstop-run-release-") as temporary:
             directory = Path(temporary)
@@ -227,7 +234,7 @@ def deploy(config, *, root=ROOT, target=render.STAGING):
             mutated_definitions = True
             release.run(release.gcloud("run", "jobs", "execute", "nextstop-migrate", "--region=" + render.REGION, "--wait", target=target), timeout=1000)
             event("compatible-migrations-and-grants")
-            for command in release.definitions_plan(config, directory, True)["commands"]:
+            for command in release.definitions_plan(config, directory, True, site_queue_exists=target == render.STAGING)["commands"]:
                 if str(directory / "gateway.json") in command:
                     gateway_attempted = True
                 release.run(command, timeout=600)

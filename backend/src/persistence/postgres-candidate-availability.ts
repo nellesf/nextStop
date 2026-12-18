@@ -200,11 +200,10 @@ SELECT selected.id, array_agg(DISTINCT operator_name ORDER BY operator_name) AS 
       AND (NOT $9 OR evse.has_observation OR (coalesce(${viaFreiOperatorSQL("evse.operator_name")},'') NOT IN ('jet','edri')
         AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=evse.id AND t.operator_name=evse.operator_name
           AND evse.evse_key=ANY(t.evse_keys))))
-    UNION SELECT provider FROM catalog_refresh WHERE EXISTS (
-      SELECT FROM unresolved_locations location WHERE location.id=selected.id
-        AND coalesce(${viaFreiOperatorSQL("location.operator_name")},'') NOT IN ('jet','edri')
-        AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=location.id AND t.operator_name=location.operator_name
-          AND location.location_id=ANY(t.member_ids))) ORDER BY 1) AS "refreshProviders"
+    UNION SELECT catalog.provider FROM catalog_refresh catalog WHERE catalog.id=selected.id
+      AND coalesce(${viaFreiOperatorSQL("catalog.operator_name")},'') NOT IN ('jet','edri')
+      AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=catalog.id AND t.operator_name=catalog.operator_name
+        AND catalog.location_id=ANY(t.member_ids)) ORDER BY 1) AS "refreshProviders"
 FROM selected_evses selected GROUP BY selected.id
 )
 SELECT candidate.id, candidate."operatorNames", candidate.total, candidate."swissObservedAt", candidate."refreshProviders",

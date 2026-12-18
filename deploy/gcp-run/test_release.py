@@ -27,10 +27,11 @@ def receipt(config):
 
 def metadata(config, applied=False):
     manifests = render.render(config)
-    traffic = {name: manifests[name]["spec"]["traffic"] for name in render.SERVICES} if applied else config["retainedTraffic"]
+    services = render.service_names(render.STAGING)
+    traffic = {name: manifests[name]["spec"]["traffic"] for name in services} if applied else config["retainedTraffic"]
     return {
         "project": {"projectId": render.PROJECT, "projectNumber": render.PROJECT_NUMBER},
-        "services": [{"metadata": {"name": "nextstop-" + name}, "status": {"traffic": rows}} for name, rows in traffic.items()],
+        "services": [{"metadata": manifests[name]["metadata"], "status": {"traffic": rows}} for name, rows in traffic.items()],
         "sql": {"databaseVersion": "POSTGRES_17", "region": render.REGION,
                 "settings": {"tier": "db-g1-small", "dataDiskSizeGb": "50", "dataDiskType": "PD_SSD", "availabilityType": "ZONAL", "backupConfiguration": {"enabled": False, "pointInTimeRecoveryEnabled": False},
                              "connectorEnforcement": "REQUIRED", "storageAutoResize": False,
@@ -41,14 +42,16 @@ def metadata(config, applied=False):
                                  "log_min_error_statement": "panic", "log_error_verbosity": "terse", "log_parameter_max_length": "0",
                                  "log_parameter_max_length_on_error": "0", "log_statement": "none",
                              }.items()]}},
-        "sink": {"exclusions": [copy.deepcopy(render.LOG_EXCLUSION)]},
-        "queues": [{"name": "projects/p/locations/r/queues/" + render.QUEUE}] if applied else [],
+        "sink": {"exclusions": [manifests["logging-exclusion"]]},
+        "queues": [{**manifests[name], "state": "RUNNING"} for name in ("queue", "site-queue")] if applied else [],
+        "site-invoker": {"bindings": [{"role": "roles/run.invoker", "members": ["serviceAccount:" + render.account("tasks")]}]},
+        "site-enqueuer": {"bindings": [{"role": "roles/cloudtasks.enqueuer", "members": ["serviceAccount:" + render.account("api")]}]},
         "schedules": [], "executions": [], "iam": {"bindings": []},
         "revisions": {"nextstop-" + name + "-" + render.release_id(config): {
             "metadata": manifests[name]["spec"]["template"]["metadata"],
             "spec": manifests[name]["spec"]["template"]["spec"],
             "status": {"imageDigest": config["backendImage"], "conditions": [{"type": "Ready", "status": "True"}]},
-        } for name in render.SERVICES},
+        } for name in services},
     }
 
 
@@ -62,7 +65,11 @@ def respond(data):
         if family == ["run", "services", "list"]:
             return data["services"]
         if family == ["run", "services", "get-iam-policy"]:
+            if command[4] == "nextstop-sites":
+                return data["site-invoker"]
             return data["iam"]
+        if family == ["tasks", "queues", "get-iam-policy"] and command[4] == "nextstop-sites":
+            return data["site-enqueuer"]
         if family == ["run", "revisions", "describe"]:
             return data["revisions"][command[4]]
         if family == ["sql", "instances", "describe"]:
@@ -137,7 +144,7 @@ class ReleaseTests(unittest.TestCase):
         config = configuration()
         with patch.object(release.subprocess, "run", side_effect=AssertionError("No calls permitted")):
             plan = release.definitions_plan(config, Path("/tmp/rendered"), False)
-        self.assertEqual(len(plan["commands"]), 11)
+        self.assertEqual(len(plan["commands"]), 13)
         for cmd in plan["commands"]:
             self.assertIn("--project=" + render.PROJECT, cmd)
             self.assertNotIn("execute", cmd)
@@ -146,6 +153,66 @@ class ReleaseTests(unittest.TestCase):
         changed = copy.deepcopy(config)
         changed["secretVersions"]["auth-database-url"] = "3"
         self.assertNotEqual(plan["planSha256"], release.definitions_plan(changed, Path("/tmp/rendered"), False)["planSha256"])
+
+    def test_sites_queue_bootstrap_and_subsequent_update_are_separately_bound(self):
+        config = configuration()
+        plan = release.definitions_plan(config, Path("/tmp/rendered"), True)
+        subsequent = release.definitions_plan(config, Path("/tmp/rendered"), True, site_queue_exists=True)
+        self.assertNotEqual(plan["planSha256"], subsequent["planSha256"])
+        self.assertEqual(plan["commands"][0][3:5], ["update", "nextstop-live"])
+        self.assertEqual(plan["commands"][1][3:5], ["create", "nextstop-sites"])
+        self.assertEqual(subsequent["commands"][1][3:5], ["update", "nextstop-sites"])
+        for flag in ("--max-concurrent-dispatches=2", "--max-dispatches-per-second=0.2",
+                     "--log-sampling-ratio=0", "--max-attempts=3", "--min-backoff=660s"):
+            self.assertIn(flag, plan["commands"][1])
+        data = metadata(config)
+        queues = metadata(config, applied=True)["queues"]
+        data["queues"] = queues[:1]
+        with patch.object(release, "json_command", side_effect=respond(data)):
+            release.preflight(config, True)
+            data["queues"] = queues
+            with self.assertRaisesRegex(release.ReleaseError, "Sites queue existence"):
+                release.preflight(config, True)
+            # Default-valued fields are optional in Cloud Tasks responses.
+            queues[1]["retryConfig"].pop("maxDoublings")
+            queues[1]["retryConfig"].pop("maxRetryDuration")
+            queues[1].pop("stackdriverLoggingConfig")
+            queues[1]["rateLimits"]["maxBurstSize"] = 1
+            release.preflight(config, True, site_queue_exists=True)
+
+    def test_sites_iam_logging_limits_and_target_drift_block_promotion(self):
+        config = configuration()
+        for fault in ("old-exclusion", "missing-queue", "wrong-queue", "concurrency", "rate", "paused",
+                      "logging", "target", "retry", "missing-enqueuer", "wrong-enqueuer", "missing-invoker",
+                      "public-invoker", "public-queue", "worker-account", "worker-limit", "scale", "worker-scope"):
+            with self.subTest(fault=fault):
+                data = metadata(config, applied=True)
+                queue = data["queues"][1]
+                worker = data["revisions"]["nextstop-sites-" + render.release_id(config)]["spec"]
+                if fault == "old-exclusion":
+                    exclusion = data["sink"]["exclusions"][0]
+                    exclusion["filter"] = exclusion["filter"].replace("|sites", "")
+                elif fault == "missing-queue": data["queues"].pop()
+                elif fault == "wrong-queue": queue["name"] = "projects/other/locations/r/queues/nextstop-sites"
+                elif fault == "concurrency": queue["rateLimits"]["maxConcurrentDispatches"] = 3
+                elif fault == "rate": queue["rateLimits"]["maxDispatchesPerSecond"] = 1
+                elif fault == "paused": queue["state"] = "PAUSED"
+                elif fault == "logging": queue["stackdriverLoggingConfig"]["samplingRatio"] = 1
+                elif fault == "target": queue["httpTarget"] = {"uriOverride": {}}
+                elif fault == "retry": queue["retryConfig"]["maxAttempts"] = -1
+                elif fault == "missing-enqueuer": data["site-enqueuer"] = {}
+                elif fault == "wrong-enqueuer": data["site-enqueuer"]["bindings"][0]["members"] = ["serviceAccount:" + render.account("live")]
+                elif fault == "missing-invoker": data["site-invoker"] = {}
+                elif fault == "public-invoker": data["site-invoker"]["bindings"][0]["members"].append("allUsers")
+                elif fault == "public-queue": data["site-enqueuer"]["bindings"].append({"members": ["allAuthenticatedUsers"]})
+                elif fault == "worker-account": worker["serviceAccountName"] = render.account("api")
+                elif fault == "worker-limit": worker["containerConcurrency"] = 8
+                elif fault == "scale":
+                    row = next(s for s in data["services"] if s["metadata"]["name"] == "nextstop-sites")
+                    row["metadata"]["annotations"]["run.googleapis.com/maxScale"] = "2"
+                else: worker["containers"][0]["env"] = [v for v in worker["containers"][0]["env"] if v["name"] != "LIVE_REFRESH_SCOPE"]
+                with patch.object(release, "json_command", side_effect=respond(data)), self.assertRaises(release.ReleaseError):
+                    release.preflight(config, True, candidates_applied=True)
 
     def test_promotion_after_initial_apply_accepts_new_queue_and_tags(self):
         config = configuration()

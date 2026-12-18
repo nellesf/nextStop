@@ -21,6 +21,7 @@ full shadow import must be measured before accepting the migration.
 | `nextstop-api` | `dist/src/server.js` | `nextstop-run-api` | Read-only search DSN, restricted support DSN, snapshot and access-token keys |
 | `nextstop-auth` | `dist/src/auth-server.js` | `nextstop-run-auth` | Auth DSN and access-token key |
 | `nextstop-live` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN; one task at a time |
+| `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent ViaFrei tasks on staging |
 | `nextstop-broker` | `dist/src/simulator-token-server.js` | `nextstop-run-broker` | Access-token key only; no database |
 
 All identities are service accounts in the isolated staging project. Each service
@@ -30,13 +31,13 @@ The other services have 512 MiB each. The maximum instance count controls concur
 Readiness is tested explicitly; platform probes use `/health` and do not poll the
 database. Cloud Run supplies `PORT`; the image binds `0.0.0.0`.
 
-Only the gateway becomes public. API, auth, live and broker retain Cloud Run IAM
+Only the gateway becomes public. API, auth, live, sites and broker retain Cloud Run IAM
 authentication even though ingress allows Google service-to-service requests.
 Gateway credentials have `run.invoker` on API/auth and no Secret Manager or SQL
 access. The trusted broker caller can invoke only the private broker. The task
-identity `nextstop-run-tasks` can invoke only the live service; the API can enqueue
-on the one staging queue and act as that task identity. Apply IAM narrowly per
-resource; do not grant a runtime identity project-wide secret access.
+identity `nextstop-run-tasks` can invoke the two private refresh services.
+The API can enqueue on their respective queues and act as that task identity.
+Scope each grant to the individual resource. Keep secrets restricted to the required roles.
 
 The gateway exposes a fixed path set, never `/token`, and forwards an IAM token in
 `X-Serverless-Authorization` while retaining the app's own authorization header.
@@ -65,7 +66,7 @@ their tag URLs. Retain the private API/auth revisions needed for recovery.
 
 Before granting public invocation or sending any test request, install the exact
 `logging-exclusion.json` filter on the `_Default` log sink. It excludes the raw
-Cloud Run request log for all five services. The release preflight checks that the
+Cloud Run request log for all six staging services. The release preflight checks that the
 exclusion is enabled. Queue request logging also remains disabled. Do not use
 temporary public access to debug a private service.
 
@@ -91,12 +92,18 @@ validation. Use a dedicated cache bucket with uniform access, public access
 prevention, no versioning/soft delete, and a finite lifecycle such as90days. This
 can cause an occasional safe redownload for objects unchanged beyond90days.
 
-The private live queue permits one concurrent dispatch,0.1 dispatches/second and
-three attempts. The Eco-Movement task can run for nine minutes to read its
-German catalogue sequentially. Other providers retain their five-minute task
-deadlines. Retries wait660seconds, beyond the10-minute database lease; a
-request does not wait for provider refresh. Availability stays informational and
-unknown on a provider/queue failure. Idle searches do not start periodic imports.
+The private `nextstop-live` queue permits one concurrent dispatch at 0.1 dispatches
+per second. The Eco-Movement task can run for nine minutes to read its German
+catalogue sequentially. Other providers retain their five-minute task deadlines.
+The staging API routes new ViaFrei requests to the independent `nextstop-sites`
+queue using `SITE_REFRESH_TASK_QUEUE` and `SITE_REFRESH_TASK_TARGET`. Its worker
+accepts only site tasks (`LIVE_REFRESH_SCOPE=sites`). It uses its own stable
+service origin as the OIDC audience and its own queue in `LIVE_REFRESH_TASK_QUEUE`.
+The queue and worker each admit at most two concurrent tasks, with a dispatch
+rate of 0.2 per second. Both queues permit three attempts with 660 seconds
+between retries and disabled task logging. Existing live jobs, including older
+ViaFrei tasks, drain through the original handler. Idle searches start no imports.
+Production retains its single queue and five services.
 
 Expired availability retention runs in the existing hourly cleanup job, outside
 the live task's publication/acknowledgement path. It visits at most 64 expired
@@ -203,8 +210,10 @@ python3 deploy/gcp-run/release.py plan --project nextstop-tech-testing \
   --config /private/tmp/staging-config.json --output /private/tmp/staging-release
 ```
 
-Copy the fresh resolved `retainedTraffic` snapshot into the config. On an existing
-queue add `--queue-exists` consistently when generating/applying that plan. Inspect
+Copy the fresh resolved `retainedTraffic` snapshot into the config. Add
+`--queue-exists` for an existing live queue and `--site-queue-exists` for an
+existing sites queue. Keep those same flags for the entire reviewed plan,
+including promotion after a new queue was created. Inspect
 the plan, rendered IAM/secret references and image proof. The rendered release ID
 binds image, commit, configuration and secret versions; traffic history does not
 change that ID. Before replacing the gateway, the controller reads its desired and observed routes
@@ -224,7 +233,7 @@ python3 deploy/gcp-run/release.py apply-definitions --project nextstop-tech-test
   --expected-plan-sha256 REVIEWED_PLAN_HASH
 ```
 
-This creates/updates only the queue and service/job definitions. It performs no
+This creates/updates only the queues and service/job definitions. It performs no
 IAM, secret, bucket, database, DNS, scheduler activation, job execution or existing
 gateway traffic switch. It checks project number, exact SQL sizing/backup policy,
 fresh retained traffic, private-service IAM and logging before mutations.
@@ -232,8 +241,41 @@ fresh retained traffic, private-service IAM and logging before mutations.
 Test the tagged candidate path while preserving the current gateway's API/auth
 targets. The gateway uses the candidate's immutable API/auth tag URLs and the
 untagged service URLs as IAM audiences. Google documents both the deterministic
-tag URL format and untagged audience requirement. The live task target remains
-the stable private service URL; old/new task payload compatibility is a gate.
+tag URL format and untagged audience requirement. Both task targets use their
+stable private service URLs. Compatibility with old and new tasks is a gate.
+
+### First staging rollout of the sites worker
+
+1. Use `--queue-exists` alone when only `nextstop-live` exists. Install the
+   expanded staging request exclusion from the rendered `logging-exclusion.json`
+   on the `_Default` sink before preflight. Preserve all unrelated exclusions.
+2. After applying the definitions, grant the two resource-level bindings below
+   before sending any site request. Retain the API's existing permission to act
+   as the task identity and the live worker's SQL and worker-secret access.
+
+```bash
+gcloud tasks queues add-iam-policy-binding nextstop-sites \
+  --project=nextstop-tech-testing --location=europe-west1 \
+  --member=serviceAccount:nextstop-run-api@nextstop-tech-testing.iam.gserviceaccount.com \
+  --role=roles/cloudtasks.enqueuer
+gcloud run services add-iam-policy-binding nextstop-sites \
+  --project=nextstop-tech-testing --region=europe-west1 \
+  --member=serviceAccount:nextstop-run-tasks@nextstop-tech-testing.iam.gserviceaccount.com \
+  --role=roles/run.invoker
+```
+
+3. Verify both private workers and the new queue in the candidate preflight.
+   The first sites revision serves its private URL immediately. For later
+   releases verify the tested revision at the stable worker URL during the
+   compatibility check, then restore its prior allocation before promotion.
+   Exercise an authenticated cold ViaFrei lookup while a catalogue task runs.
+   Check for a single site refresh, a usable count in the same search and a
+   cache hit on repeat. Keep the existing Swiss live-task check separate.
+   Include all six services in the scale-to-zero check.
+4. On rollback restore the previous gateway first. The first rollout has no
+   previous sites revision. Leave it private to drain accepted jobs while
+   the previous API uses only `nextstop-live`. Later rollbacks restore both
+   worker allocations. Never purge either queue during a release.
 
 Create a local verification JSON containing exactly `release`, `image`, `commit`,
 `verifiedAt` (timezone-qualified ISO UTC), plus these booleans set true only after
@@ -328,7 +370,7 @@ only after the initial migration, native gateway TLS, schedules and acceptance c
 The original `staging.json` keeps its registry region for the existing artifact
 builder; do not rewrite that build-registry setting to Belgium.
 
-`deploy.py` deliberately requires the five services and four schedules to exist.
+`deploy.py` requires all six staging services, both queues and four schedules to exist.
 It verifies the exact staging CI identity, a clean checkout at the source commit,
 the registry manifest/config hashes and OCI revision. It reads only the pinned
 private evidence object from `backupBucket`, verifies its generation and SHA256,
@@ -390,7 +432,7 @@ The traffic-only update checks the latest service ETag and verifies the resultin
 routes. A conflict stops cleanup without undoing a healthy release.
 
 After a failed candidate or a successful rollback, the controller first checks
-the original percentages on all five services and verifies the previous gateway
+the original percentages on all previously commissioned services and verifies the previous gateway
 digest and an authenticated search through the stable native gateway. A split fallback
 or failed verification leaves tags intact for operator review. On cancellation
 before the controller can run recovery, compare the live allocations to the
@@ -405,7 +447,8 @@ script never widens IAM or falls back to a shared bearer.
 
 CI needs narrowly scoped service/job update and invocation, runtime-account
 `actAs`, private gateway/broker invocation, its own ID-token generation, queue
-update/metadata reads, schedule pause/resume/metadata reads, SQL metadata, log-sink
+update/metadata reads (including `cloudtasks.queues.getIamPolicy` for
+`nextstop-sites`), schedule pause/resume/metadata reads, SQL metadata, log-sink
 metadata, registry metadata, and get-only access to the evidence object prefix.
 It does not need database passwords, backend secret values, backup archive reads,
 DNS writes, SQL-instance creation or project-wide IAM changes. Actual grants are

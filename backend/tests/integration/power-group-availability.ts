@@ -46,7 +46,10 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
     await writer.writeParks(projectionId,parks); await writer.writeCampuses(projectionId,campuses);
     await writer.publish(projectionId,{ locationCount: 3, chargingPointCount: 5, parkCount: 1, campusCount: 1,
       quarantineCount: 0, conflictCount: 0 },timestamp);
-    assert.ok((await read(enbw)).refreshProviders.includes("enbw"));
+    // Both operators share the same coordinates. Only the selected operator
+    // may trigger a dedicated national feed when neither has individual IDs.
+    assert.deepEqual((await read(enbw)).refreshProviders,["chargecloud","enbw","ionity_ecomovement"]);
+    assert.deepEqual((await read(second,"campus")).refreshProviders,["chargecloud","ionity_ecomovement"]);
     async function publish(id: string, provider: string, operator: string, pointKeys: readonly string[], powers: readonly number[]) {
       await pool.query(`INSERT INTO nextstop.availability_snapshots
         (id,provider_id,source_hash,observed_at,fetched_at,published_at,status,german_site_catalog_at)

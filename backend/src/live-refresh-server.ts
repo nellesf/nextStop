@@ -12,24 +12,28 @@ import { refreshViaFreiSite } from "./persistence/viafrei-cache.js";
 const runtime = deploymentRuntime();
 if (runtime !== "cloud-run") throw new Error("The task live worker requires the staging Cloud Run runtime.");
 const configuration = cloudLiveRefreshConfiguration(process.env);
+const sitesOnly = process.env.LIVE_REFRESH_SCOPE === "sites";
+if (process.env.LIVE_REFRESH_SCOPE !== undefined && (!sitesOnly || process.env.NEXTSTOP_ENVIRONMENT !== "staging")) {
+  throw new Error("Unexpected refresh worker scope.");
+}
 const databaseURL = process.env.DATABASE_URL;
 if (databaseURL === undefined) throw new Error("DATABASE_URL is required.");
 const port = Number(process.env.PORT ?? "8080");
 if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) throw new Error("PORT is invalid.");
 const pool = createDatabasePool(databaseURL, {
-  applicationName: "nextstop-live-task", maxConnections: 2,
+  applicationName: sitesOnly ? "nextstop-sites-task" : "nextstop-live-task", maxConnections: 2,
   queryTimeoutMilliseconds: 35_000, statementTimeoutMilliseconds: 30_000,
 });
-const controlPool = createDatabasePool(databaseURL, {
+const controlPool = sitesOnly ? undefined : createDatabasePool(databaseURL, {
   applicationName: "nextstop-live-task-control", maxConnections: 1,
   queryTimeoutMilliseconds: 5_000, statementTimeoutMilliseconds: 3_000,
 });
-const controller = new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPool),
+const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresLiveRefreshControl(controlPool),
   (lease) => refreshLiveProvider(pool, lease.providerId, { liveRefreshLease: lease, inlineLiveRetention: false }));
 const viaFrei = new ViaFreiClient();
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), () => {
   process.stderr.write('{"event":"live_task_refresh_failed"}\n');
 }, (site) => refreshViaFreiSite(pool, site, viaFrei));
-app.addHook("onClose", async () => { await controlPool.end(); await pool.end(); });
+app.addHook("onClose", async () => { await controlPool?.end(); await pool.end(); });
 installHTTPShutdown(app, { graceMilliseconds: httpShutdownGraceMilliseconds(runtime) });
 await app.listen({ host: "0.0.0.0", port });

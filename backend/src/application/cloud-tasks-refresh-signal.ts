@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { CloudTasksClient, type protos } from "@google-cloud/tasks";
 import type { LiveRefreshSignaling } from "./candidate-availability.js";
-import { refreshRequest, type LiveRefreshTarget } from "./live-refresh-request.js";
+import { refreshRequest, type LiveRefreshRequest, type LiveRefreshTarget } from "./live-refresh-request.js";
 import type { RuntimeEnvironment } from "../runtime/deployment-runtime.js";
 
 export const cloudLiveRefreshLimits = {
   enqueueMilliseconds: 1_000,
   taskWindowMilliseconds: 60_000,
+  maximumCachedAcknowledgements: 512,
   dispatchSeconds: 300,
   ecoMovementDispatchSeconds: 540,
 } as const;
@@ -16,6 +17,7 @@ export interface CloudLiveRefreshConfiguration {
   readonly target: string;
   readonly serviceAccount: string;
   readonly audience: string;
+  readonly sites?: CloudLiveRefreshConfiguration;
 }
 
 export function cloudLiveRefreshConfiguration(environment: RuntimeEnvironment): CloudLiveRefreshConfiguration {
@@ -34,7 +36,19 @@ export function cloudLiveRefreshConfiguration(environment: RuntimeEnvironment): 
       url.pathname !== "/refresh" || url.search !== "" || url.hash !== "") {
     throw new Error("LIVE_REFRESH_TASK_TARGET must be the fixed HTTPS Cloud Run refresh endpoint.");
   }
-  return { queue, target: url.toString(), serviceAccount, audience: url.origin };
+  const primary = { queue, target: url.toString(), serviceAccount, audience: url.origin };
+  if (environment.SITE_REFRESH_TASK_QUEUE === undefined && environment.SITE_REFRESH_TASK_TARGET === undefined) return primary;
+  if (environment.NEXTSTOP_ENVIRONMENT !== "staging") throw new Error("Separate site dispatch requires staging.");
+  const sites = cloudLiveRefreshConfiguration({
+    LIVE_REFRESH_TASK_QUEUE: environment.SITE_REFRESH_TASK_QUEUE,
+    LIVE_REFRESH_TASK_TARGET: environment.SITE_REFRESH_TASK_TARGET,
+    LIVE_REFRESH_TASK_SERVICE_ACCOUNT: serviceAccount,
+  });
+  if (sites.queue === queue || sites.audience === primary.audience ||
+      sites.queue.split("/queues/")[0] !== queue.split("/queues/")[0]) {
+    throw new Error("Site refresh requires a distinct worker and queue in the same region.");
+  }
+  return { ...primary, sites };
 }
 
 type TaskCreation = Promise<unknown> & { cancel?: () => void };
@@ -46,29 +60,57 @@ export interface LiveTaskCreating {
 
 /** The queue carries public data identifiers only. ADC supplies short-lived credentials. */
 export class CloudTasksRefreshSignal implements LiveRefreshSignaling {
+  private readonly acknowledgements = new Map<string, Promise<boolean>>();
+
   constructor(private readonly configuration: CloudLiveRefreshConfiguration,
     private readonly client: LiveTaskCreating = new CloudTasksClient(), private readonly now: () => number = Date.now) {}
 
-  async signal(target: LiveRefreshTarget): Promise<boolean> {
-    const window = Math.floor(this.now() / cloudLiveRefreshLimits.taskWindowMilliseconds);
+  async signal(target: LiveRefreshTarget, demandStartedAt?: number): Promise<boolean> {
     const body = refreshRequest(target);
+    const destination = body.providerId === "viafrei" && this.configuration.sites
+      ? this.configuration.sites : this.configuration;
+    // A cold national import may span many wall-clock minutes. A poll must never
+    // become a new German refresh just because one of those minutes elapsed.
+    // Swiss readings can expire within a search and keep their rolling window.
+    const time = body.providerId === "ich_tanke_strom" ? this.now() : demandStartedAt ?? this.now();
+    const window = Math.floor(time / cloudLiveRefreshLimits.taskWindowMilliseconds);
     const key = body.providerId === "viafrei"
       ? `viafrei:${body.projectionId}:${body.anchorLocationId}${body.includePowerGroups ? ":groups" : ""}` : body.providerId;
-    const id = createHash("sha256").update(`${key}\0${this.configuration.queue}\0${window}`).digest("hex");
+    const id = createHash("sha256").update(`${key}\0${destination.queue}\0${window}`).digest("hex");
+    // Coalesce the RPC itself, too. After eviction or replica changes the same
+    // Cloud Tasks name still deduplicates delivery. Never cache a failed enqueue.
+    const previous = this.acknowledgements.get(id);
+    if (previous) return previous;
+    const pending = this.enqueue(id, body, destination);
+    if (this.acknowledgements.size >= cloudLiveRefreshLimits.maximumCachedAcknowledgements) {
+      const oldest = this.acknowledgements.keys().next();
+      if (!oldest.done) this.acknowledgements.delete(oldest.value);
+    }
+    this.acknowledgements.set(id, pending);
+    let acknowledged = false;
+    try {
+      acknowledged = await pending;
+      return acknowledged;
+    } finally {
+      if (!acknowledged && this.acknowledgements.get(id) === pending) this.acknowledgements.delete(id);
+    }
+  }
+
+  private async enqueue(id: string, body: LiveRefreshRequest, destination: CloudLiveRefreshConfiguration): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const operation = this.client.createTask({
-        parent: this.configuration.queue,
+        parent: destination.queue,
         responseView: "BASIC",
         task: {
-          name: `${this.configuration.queue}/tasks/${id}`,
+          name: `${destination.queue}/tasks/${id}`,
           dispatchDeadline: { seconds: body.providerId === "ionity_ecomovement"
             ? cloudLiveRefreshLimits.ecoMovementDispatchSeconds : cloudLiveRefreshLimits.dispatchSeconds },
           httpRequest: {
-            httpMethod: "POST", url: this.configuration.target,
+            httpMethod: "POST", url: destination.target,
             headers: { "Content-Type": "application/json" },
             body: Buffer.from(JSON.stringify(body)),
-            oidcToken: { serviceAccountEmail: this.configuration.serviceAccount, audience: this.configuration.audience },
+            oidcToken: { serviceAccountEmail: destination.serviceAccount, audience: destination.audience },
           },
         },
       }, { timeout: cloudLiveRefreshLimits.enqueueMilliseconds, retry: null });

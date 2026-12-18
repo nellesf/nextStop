@@ -219,16 +219,31 @@ pending_site_locations AS MATERIALIZED (
   SELECT p.id,p.charging_point_id,p.operator_name,cable.key,ARRAY['ionity_ecomovement'],p.evse_key,
     NULL::text,jsonb_array_length(p.keys)>1,NULL::text,true
   FROM plenitude_matches p CROSS JOIN LATERAL jsonb_array_elements_text(p.keys) cable(key)
-), catalog_refresh AS (
+), due_catalogs AS (
   SELECT provider FROM unnest(ARRAY[${providers}]) AS source(provider)
-  WHERE ((provider='ionity_ecomovement' AND EXISTS (SELECT FROM plenitude_points)) OR
-    EXISTS (SELECT FROM unresolved_locations l WHERE provider='ionity_ecomovement' OR
-      (l.operator_name<>'Circle K Deutschland GmbH' AND (l.operator_name<>'Tank & Rast Entwicklungsgesellschaft mbH' OR
-        EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1 AND p.location_id=l.location_id
-          AND p.identity_decision='unresolved' AND p.native_identity IS NULL))))) AND NOT EXISTS (
+  WHERE NOT EXISTS (
     SELECT FROM nextstop.availability_snapshots current WHERE current.provider_id=source.provider
       AND current.status='active' AND current.german_site_catalog_at BETWEEN $7::timestamptz - interval '24 hours' AND $7
       AND (current.provider_id<>'ionity_ecomovement' OR EXISTS (
         SELECT FROM nextstop.availability_observations baseline WHERE baseline.snapshot_id=current.id
           AND baseline.source_reference ? 'relayEVSEUid')))
+), catalog_refresh AS (
+  -- Keep demand attached to the original selection until the ViaFrei exclusions.
+  -- Shared catalogues can discover new operators. A dedicated feed needs its
+  -- own operator or existing local inventory evidence. This only schedules a
+  -- refresh, never a match or a change to the EVSE conflict checks above.
+  SELECT l.id,l.location_id,l.operator_name,source.provider
+  FROM unresolved_locations l CROSS JOIN due_catalogs source
+  WHERE source.provider='ionity_ecomovement' OR (
+    l.operator_name<>'Circle K Deutschland GmbH' AND (l.operator_name<>'Tank & Rast Entwicklungsgesellschaft mbH' OR
+      EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1 AND p.location_id=l.location_id
+        AND p.identity_decision='unresolved' AND p.native_identity IS NULL))
+    AND (source.provider='chargecloud' OR source.provider=CASE split_part(${operator("l.operator_name")},' ',1)
+      WHEN 'enbw' THEN 'enbw' WHEN 'ebw' THEN 'enbw' WHEN 'ewe' THEN 'ewe_go'
+      WHEN 'tesla' THEN 'tesla_de' WHEN 'tsl' THEN 'tesla_de' END
+      OR EXISTS (SELECT FROM inventory_matches m WHERE m.id=l.id AND m.anchor=l.location_id
+        AND m.provider_id=source.provider)))
+  UNION ALL
+  SELECT p.id,NULL::uuid,p.operator_name,source.provider
+  FROM plenitude_points p JOIN due_catalogs source ON source.provider='ionity_ecomovement'
 )`;

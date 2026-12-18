@@ -45,7 +45,7 @@ export class GoogleTaskAuthenticator implements SearchAuthenticating {
   }
 }
 
-export function createCloudLiveRefreshApp(controller: CloudLiveRefresh, authenticator: SearchAuthenticating,
+export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefined, authenticator: SearchAuthenticating,
   failure: () => void = () => {}, refreshSite?: SiteRefreshHandler): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 256, requestTimeout: 5_000,
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false, useDefaults: false } } });
@@ -63,6 +63,7 @@ export function createCloudLiveRefreshApp(controller: CloudLiveRefresh, authenti
         await refreshSite(request.body);
         return reply.status(204).send();
       }
+      if (!controller) return reply.status(400).send({ status: "rejected" });
       if (await controller.run(request.body.providerId) === "completed") return reply.status(204).send();
     } catch { failure(); }
     // Never acknowledge busy leases, failed fetches, fencing failures or failed

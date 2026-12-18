@@ -793,7 +793,7 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
 
   func testColdParkThatEventuallyReportsFullIsReplacedBeforeSearchReturns() async throws {
     let parks = try (1...7).map { try makeBackendCandidate(index: $0, lowerBoundKilometers: 10) }
-    let live = FilterAvailabilityStub(now: Date(), pendingRequests: [1, 2, 3, 4], retryAfterSeconds: 12) {
+    let live = FilterAvailabilityStub(now: Date(), pendingRequests: [1, 2, 3, 4], retryAfterSeconds: 6) {
       attempt, selection in
       guard selection.id == parks[0].id else { return (2, 2) }
       return attempt <= 4 ? (0, 0) : (0, 4)
@@ -809,12 +809,58 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(outcome.results.map(\.id), parks[1...5].map(\.id))
     XCTAssertEqual(waits.count, 4)
-    XCTAssertTrue(waits.allSatisfy { $0 >= 12 })
+    XCTAssertTrue(waits.allSatisfy { $0 >= 6 })
+    XCTAssertFalse(outcome.liveCheckTimedOut)
     XCTAssertEqual(live.requests.first?.map(\.id), parks.prefix(5).map(\.id))
     XCTAssertEqual(live.requests.dropFirst().map { $0.map(\.id) }, [
       [parks[0].id], [parks[0].id], [parks[0].id], [parks[0].id], [parks[5].id],
     ])
     XCTAssertEqual(Set(outcome.initialAvailability.keys.map(\.id)), Set(parks[1...5].map(\.id)))
+  }
+
+  func testOneFortySecondLimitIncludesNetworkTimeAndReplacementParks() async throws {
+    let parks = try (1...7).map { try makeBackendCandidate(index: $0, lowerBoundKilometers: 10) }
+    let start = Date()
+    let live = FilterAvailabilityStub(
+      now: start, pendingRequests: Set(1...100), retryAfterSeconds: 15
+    ) { attempt, selection in
+      if selection.id == parks[0].id { return attempt == 1 ? (0, 0) : (0, 4) }
+      if selection.id == parks[5].id { return (1, 2) }
+      return (2, 2)
+    }
+    live.requestDuration = 2
+    let coordinator = liveCoordinator(parks: parks, live: live) { live.now.addTimeInterval($0) }
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
+    XCTAssertTrue(outcome.liveCheckTimedOut)
+    XCTAssertEqual(live.now.timeIntervalSince(start), 40, accuracy: 0.1)
+    XCTAssertEqual(outcome.results.map(\.id), parks[1...5].map(\.id))
+    XCTAssertEqual(live.requests.map { $0.map(\.id) }, [
+      parks.prefix(5).map(\.id), [parks[0].id], [parks[5].id], [parks[5].id],
+    ])
+    let partial = try XCTUnwrap(outcome.initialAvailability.first { $0.key.id == parks[5].id }?.value)
+    XCTAssertEqual(partial.value.knownUnavailableCount, 2)
+    XCTAssertEqual(partial.value.knownAvailableCount, 1)
+    XCTAssertEqual(partial.value.unknownCount, 1)
+    let controller = RideAvailabilityController(fetcher: live, now: { live.now })
+    defer { controller.cancel() }
+    await controller.refresh(outcome)
+    XCTAssertEqual(live.requests.count, 4, "Displaying results must not restart a timed-out search")
+  }
+
+  func testSlowSourceCannotExtendFilterWithLongRetryAfter() async throws {
+    let parks = try (1...3).map { try makeBackendCandidate(index: $0, lowerBoundKilometers: 10) }
+    let start = Date()
+    let live = FilterAvailabilityStub(now: start, pendingRequests: [1], retryAfterSeconds: 60) { _, selection in
+      selection.id == parks[0].id ? (0, 3) : (0, 0)
+    }
+    let coordinator = liveCoordinator(parks: parks, live: live) { live.now.addTimeInterval($0) }
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
+    XCTAssertTrue(outcome.liveCheckTimedOut)
+    XCTAssertEqual(live.now.timeIntervalSince(start), 40, accuracy: 0.1)
+    XCTAssertEqual(live.requests.count, 1)
+    XCTAssertEqual(outcome.results.map(\.id), parks.dropFirst().map(\.id))
   }
 
   func testPendingPartialCountsOnlyDelayParksWhoseEligibilityCanStillChange() async throws {
@@ -1280,6 +1326,7 @@ private final class CandidateEnricherStub: CandidateEnriching {
 @MainActor
 private final class FilterAvailabilityStub: ChargingAvailabilityFetching {
   var now: Date
+  var requestDuration: TimeInterval = 0
   var contextExpirations: [String: Date] = [:]
   var observationTimes: [UUID: Date] = [:]
   var observedAt: Date
@@ -1310,6 +1357,7 @@ private final class FilterAvailabilityStub: ChargingAvailabilityFetching {
   {
     requests.append(candidates)
     await beforeResponse()
+    now.addTimeInterval(requestDuration)
     var values: [UUID: ParkAvailability] = [:]
     for selection in candidates {
       let (available, unavailable) = try counts(requests.count, selection)

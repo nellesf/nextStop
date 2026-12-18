@@ -58,6 +58,11 @@ export async function verifyPlenitudeCables(pool: Pool, api: Pool = pool): Promi
     await writer.writeParks(projectionId,parks); await writer.writeCampuses(projectionId,campuses);
     await writer.publish(projectionId,{locationCount:locations.length,chargingPointCount:8,parkCount:parks.length,
       campusCount:campuses.length,quarantineCount:0,conflictCount:0},time);
+    // These cable groups need their own catalogue lookup, even without any
+    // ordinary anonymous installations in this request.
+    const cold = await repository.read({projectionId, candidateKind:"park",minimumPowerKW:300,
+      expiresAt:+now+3_600_000,germanStatusPolicy:"lastReported"},[{id:parkId,operatorNames:[site.operatorName]}],now);
+    assert.deepEqual(cold.refreshProviders,[eco]);
     await pool.query("INSERT INTO nextstop.availability_snapshots (id,provider_id,source_hash,observed_at,fetched_at,published_at,status,german_site_catalog_at) VALUES ($1,$2,$3,$4,$4,$4,'active',$4)",[snapshotId,eco,hash,now]);
     await pool.query("INSERT INTO nextstop.availability_observations (snapshot_id,provider_id,provider_evse_key,native_identity,availability_state,observed_at,source_reference) SELECT $1,$2,replace(k,'*',''),k,'available',$3,'{}' FROM unnest($4::text[]) k",
       [snapshotId,eco,now,keys.map(p=>p.evse_id)]);

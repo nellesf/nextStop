@@ -31,19 +31,14 @@ TARGETS = {target.environment: target for target in (STAGING, PRODUCTION)}
 PROJECT, PROJECT_NUMBER, CONNECTION = STAGING.project, STAGING.number, STAGING.connection
 REGISTRY = "europe-west3-docker.pkg.dev/nextstop-tech-staging/nextstop/backend"
 SERVICES = ("gateway", "api", "auth", "live", "broker")
+SITE_CONCURRENCY = 2
+SITE_QUEUE = "nextstop-sites"
 SECRETS = (
     "api-database-url", "auth-database-url", "support-database-url",
     "worker-database-url", "migrator-database-url", "snapshot-signing-key",
     "access-token-signing-key", "backup-database-url",
 )
 QUEUE = "nextstop-live"
-LOG_EXCLUSION = {
-    "name": "nextstop-staging-cloud-run-requests",
-    "description": "Do not retain raw request URLs or client IPs; application diagnostics are sanitized.",
-    "filter": 'resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") '
-              'AND resource.labels.service_name=~"^nextstop-(gateway|api|auth|live|broker)$"',
-    "disabled": False,
-}
 JOB_MODES = {"monthly": "monthly-import", "cleanup": "cleanup", "report-purge": "report-purge"}
 JOBS = (*JOB_MODES, "backup", "migrate")
 JOB_SECONDS = {"monthly": 28_800, "cleanup": 300, "report-purge": 120, "backup": 3600, "migrate": 900}
@@ -58,13 +53,24 @@ def account(role, target=STAGING):
     return f"nextstop-run-{role}@{target.project}.iam.gserviceaccount.com"
 
 
+def service_names(target):
+    return (*SERVICES, "sites") if target == STAGING else SERVICES
+
+
 def origin(service, tag=None, target=STAGING):
     prefix = "" if tag is None else tag + "---"
     return f"https://{prefix}nextstop-{service}-{target.number}.{REGION}.run.app"
 
 
 def log_exclusion(target):
-    return {**LOG_EXCLUSION, "name": f"nextstop-{target.environment}-cloud-run-requests"}
+    pattern = "|".join(service_names(target))
+    return {
+        "name": f"nextstop-{target.environment}-cloud-run-requests",
+        "description": "Do not retain raw request URLs or client IPs; application diagnostics are sanitized.",
+        "filter": 'resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") '
+                  f'AND resource.labels.service_name=~"^nextstop-({pattern})$"',
+        "disabled": False,
+    }
 
 
 def canonical(value):
@@ -112,7 +118,7 @@ def validate(config, expected_environment="staging", *, offline=False):
            for v in config["secretVersions"].values()):
         raise ConfigurationError("Secret versions must be numeric, never latest or secret values.")
     retained = config["retainedTraffic"]
-    if not isinstance(retained, dict) or any(name not in SERVICES for name in retained):
+    if not isinstance(retained, dict) or any(name not in service_names(target) for name in retained):
         raise ConfigurationError("Only this release's service traffic can be retained.")
     for service, traffic in retained.items():
         if not isinstance(traffic, list) or not traffic or len(traffic) > 12:
@@ -164,11 +170,16 @@ def runtime_environment(config, database=True):
     return environment(values)
 
 
-def live_environment(target):
+def task_destination(target, name, prefix):
+    queue = SITE_QUEUE if name == "sites" else QUEUE
+    return {prefix + "_REFRESH_TASK_QUEUE": f"projects/{target.project}/locations/{REGION}/queues/{queue}",
+            prefix + "_REFRESH_TASK_TARGET": origin(name, target=target) + "/refresh"}
+
+
+def live_environment(target, name="live"):
     return environment({
         "LIVE_REFRESH_TRANSPORT": "cloud-tasks",
-        "LIVE_REFRESH_TASK_QUEUE": f"projects/{target.project}/locations/{REGION}/queues/{QUEUE}",
-        "LIVE_REFRESH_TASK_TARGET": origin("live", target=target) + "/refresh",
+        **task_destination(target, name, "LIVE"),
         "LIVE_REFRESH_TASK_SERVICE_ACCOUNT": account("tasks", target),
     })
 
@@ -200,8 +211,8 @@ def service(config, name, extra_env, command, role=None):
         "spec": {"template": {
             "metadata": {"name": revision, "annotations": annotations},
             "spec": {"serviceAccountName": account(role or name, target),
-                     "containerConcurrency": 1 if name == "live" else 8,
-                     "timeoutSeconds": 540 if name == "live" else 60 if name == "gateway" else 30,
+                     "containerConcurrency": {"live": 1, "sites": SITE_CONCURRENCY}.get(name, 8),
+                     "timeoutSeconds": {"live": 540, "sites": 300, "gateway": 60}.get(name, 30),
                      "containers": [{"name": name, "image": config["backendImage"],
                                      "command": ["node"], "args": [f"dist/src/{command}.js"],
                                      "ports": [{"name": "http1", "containerPort": 8080}],
@@ -280,7 +291,8 @@ def render(config):
                                        secret(config, "SNAPSHOT_SIGNING_KEY", "snapshot-signing-key"),
                                        secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")]
                        + environment({"ALLOW_LEGACY_STAGING_BEARER": "false", "DEMAND_LIVE_AVAILABILITY_ENABLED": "true"})
-                       + live_environment(target), "server"),
+                       + live_environment(target)
+                       + (environment(task_destination(target, "sites", "SITE")) if target == STAGING else []), "server"),
         "auth": service(config, "auth", [secret(config, "AUTH_DATABASE_URL", "auth-database-url"),
                                          secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")]
                         + environment({"APP_ATTEST_APP_ID": config["appAttestAppId"], "APP_ATTEST_ALLOW_DEVELOPMENT": "true" if target == STAGING else "false"}), "auth-server"),
@@ -293,6 +305,13 @@ def render(config):
                        "retryConfig": {"maxAttempts": 3, "maxRetryDuration": "0s", "minBackoff": "660s",
                                        "maxBackoff": "660s", "maxDoublings": 0},
                        "stackdriverLoggingConfig": {"samplingRatio": 0}}
+    if target == STAGING:
+        result["sites"] = service(config, "sites", [secret(config, "DATABASE_URL", "worker-database-url")]
+                                  + live_environment(target, "sites") + environment({"LIVE_REFRESH_SCOPE": "sites"}),
+                                  "live-refresh-server", role="live")
+        result["site-queue"] = {**result["queue"],
+                                "name": f"projects/{target.project}/locations/{REGION}/queues/{SITE_QUEUE}",
+                                "rateLimits": {"maxDispatchesPerSecond": 0.2, "maxConcurrentDispatches": SITE_CONCURRENCY}}
     # Scheduler state is output-only. These request bodies are NOT automatically
     # submitted: creating a scheduler immediately enables it, so activation is a
     # separate operator step after all release/backup/budget gates pass.

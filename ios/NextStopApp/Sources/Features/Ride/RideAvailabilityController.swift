@@ -153,12 +153,16 @@ final class RideAvailabilityController: ObservableObject {
       return
     }
     let selections = outcome.results.flatMap(ChargingAvailabilitySelection.operatorSelections)
+    let operatorCounts = Dictionary(grouping: selections, by: \.id).mapValues(\.count)
     let missing = selections.filter { selection in
       let initial = outcome.initialAvailability[selection]
       if let initial, initial.expiresAt > displayTime, readings[selection] == nil {
         readings[selection] = (initial.value, initial.expiresAt)
       }
       if readings[selection]?.value.isComplete == true { return false }
+      // The filter already used its shared deadline. A mixed park can still
+      // need one breakdown read, but must not start another polling cycle.
+      if outcome.liveCheckTimedOut { return operatorCounts[selection.id, default: 0] > 1 }
       guard let initial else { return true }
       return initial.refreshPending || initial.refreshAfter <= displayTime
         || (initial.value.unknownCount < initial.value.totalCount && initial.expiresAt <= displayTime)
@@ -174,7 +178,7 @@ final class RideAvailabilityController: ObservableObject {
       schedule[selection] = ScheduledRead(nextRead: nextRead ?? displayTime)
     }
     let task = Task {
-      await readWhilePending(schedule, context: context, fetcher: fetcher,
+      await readWhilePending(schedule, context: context, fetcher: fetcher, allowRetries: !outcome.liveCheckTimedOut,
         generation: currentGeneration, onChange: onChange)
     }
     updateTask = task
@@ -190,7 +194,7 @@ final class RideAvailabilityController: ObservableObject {
 
   private func readWhilePending(
     _ initial: [ChargingAvailabilitySelection: ScheduledRead], context: String,
-    fetcher: any ChargingAvailabilityFetching, generation expectedGeneration: UUID,
+    fetcher: any ChargingAvailabilityFetching, allowRetries: Bool, generation expectedGeneration: UUID,
     onChange: @escaping @MainActor () -> Void
   ) async {
     var schedule = initial
@@ -227,7 +231,7 @@ final class RideAvailabilityController: ObservableObject {
           for selection in batch {
             guard let value = response.candidates[selection.id] else { continue }
             store(value, for: selection, from: response)
-            if response.refreshPending, !value.isComplete, var entry = schedule[selection] {
+            if allowRetries, response.refreshPending, !value.isComplete, var entry = schedule[selection] {
               let delay = Self.retryDelays[min(entry.pendingReads, Self.retryDelays.count - 1)]
               entry.nextRead = pollTime.addingTimeInterval(max(delay, response.retryAfterSeconds ?? 0))
               entry.pendingReads += 1
@@ -243,6 +247,7 @@ final class RideAvailabilityController: ObservableObject {
         } catch {
           guard !Task.isCancelled, generation == expectedGeneration else { return }
           if let retryAfter = ChargingAvailabilityError.retryDelay(after: error) {
+            guard allowRetries else { return }
             pollTime = max(pollTime, now())
             endpointRetryAt = pollTime.addingTimeInterval(
               max(ChargingAvailabilityError.backoff(afterFailures: 0), retryAfter))

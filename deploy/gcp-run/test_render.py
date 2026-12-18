@@ -41,10 +41,10 @@ class RenderTests(unittest.TestCase):
 
     def test_old_gateway_targets_remain_tagged_until_explicit_promotion(self):
         config = configuration()
-        for name in render.SERVICES:
+        for name in render.service_names(render.STAGING):
             config["retainedTraffic"][name] = [{"revisionName": "nextstop-" + name + "-old", "percent": 100, "tag": "r-111111111111"}]
         output = render.render(config)
-        for name in render.SERVICES:
+        for name in render.service_names(render.STAGING):
             self.assertEqual(output[name]["spec"]["traffic"][0], config["retainedTraffic"][name][0])
             self.assertEqual(output[name]["spec"]["traffic"][1]["percent"], 0)
         gateway_env = env(output["gateway"])
@@ -109,7 +109,7 @@ class RenderTests(unittest.TestCase):
     def test_service_limits_and_probes_never_poll_the_database(self):
         output = render.render(configuration())
         self.assertEqual(output["live"]["spec"]["template"]["spec"]["timeoutSeconds"], 540)
-        for name in render.SERVICES:
+        for name in render.service_names(render.STAGING):
             template = output[name]["spec"]["template"]
             self.assertEqual(template["metadata"]["annotations"]["autoscaling.knative.dev/minScale"], "0")
             self.assertEqual(template["metadata"]["annotations"]["autoscaling.knative.dev/maxScale"], "1")
@@ -160,8 +160,13 @@ class RenderTests(unittest.TestCase):
         script = """
 import json,sys
 from googlecloudsdk.api_lib.util.messages import DictToMessageWithErrorCheck, DecodeError
-from googlecloudsdk.generated_clients.apis.run.v1.run_v1_messages import Job
-values=json.load(sys.stdin)
+from googlecloudsdk.generated_clients.apis.run.v1.run_v1_messages import Job, Service
+from googlecloudsdk.generated_clients.apis.cloudtasks.v2.cloudtasks_v2_messages import Queue
+values,services,queues=json.load(sys.stdin)
+for manifest in services:
+    DictToMessageWithErrorCheck(manifest,Service)
+for manifest in queues:
+    DictToMessageWithErrorCheck(manifest,Queue)
 for manifest in values:
     DictToMessageWithErrorCheck(manifest,Job)
 old=values[0]
@@ -174,8 +179,10 @@ else:
     raise AssertionError('Prior invalid TaskTemplateSpec metadata was not rejected')
 """
         environment = {**os.environ, "PYTHONPATH": str(sdk) + os.pathsep + str(sdk / "third_party")}
+        manifests = [[output[name] for name in names] for names in
+                     (render.JOBS, render.service_names(render.STAGING), ("queue", "site-queue"))]
         result = subprocess.run([sys.executable, "-c", script],
-                                input=json.dumps([output[name] for name in render.JOBS]), env=environment,
+                                input=json.dumps(manifests), env=environment,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -186,6 +193,37 @@ else:
         self.assertEqual(queue["retryConfig"]["minBackoff"], "660s")
         self.assertEqual(queue["retryConfig"]["maxRetryDuration"], "0s")
         self.assertEqual(queue["stackdriverLoggingConfig"]["samplingRatio"], 0)
+
+    def test_sites_worker_has_its_own_queue_and_audience_with_existing_identities(self):
+        output = render.render(configuration())
+        self.assertIn("|sites)", output["logging-exclusion"]["filter"])
+        site = output["sites"]["spec"]["template"]["spec"]
+        self.assertEqual(site["serviceAccountName"], render.account("live"))
+        self.assertEqual(site["containerConcurrency"], 2)
+        self.assertEqual(site["timeoutSeconds"], 300)
+        self.assertEqual(site["containers"][0]["args"], ["dist/src/live-refresh-server.js"])
+        self.assertEqual(output["live"]["spec"]["template"]["spec"]["containerConcurrency"], 1)
+        site_env, live_env, api_env = (env(output[n]) for n in ("sites", "live", "api"))
+        self.assertEqual(site_env["DATABASE_URL"], live_env["DATABASE_URL"])
+        self.assertEqual([k for k, v in site_env.items() if "valueFrom" in v], ["DATABASE_URL"])
+        self.assertEqual(site_env["LIVE_REFRESH_SCOPE"]["value"], "sites")
+        for name in render.service_names(render.STAGING):
+            values = env(output[name])
+            self.assertEqual("LIVE_REFRESH_SCOPE" in values, name == "sites")
+            for key in ("SITE_REFRESH_TASK_QUEUE", "SITE_REFRESH_TASK_TARGET"):
+                self.assertEqual(key in values, name == "api")
+        for worker, values, queue, prefix in (("live", live_env, "queue", "LIVE"),
+                                              ("sites", site_env, "site-queue", "SITE")):
+            path = f"projects/{render.PROJECT}/locations/{render.REGION}/queues/nextstop-{worker}"
+            self.assertEqual(output[queue]["name"], path)
+            self.assertEqual(values["LIVE_REFRESH_TASK_SERVICE_ACCOUNT"]["value"], render.account("tasks"))
+            for suffix, expected in (("QUEUE", path), ("TARGET", render.origin(worker) + "/refresh")):
+                self.assertEqual(values["LIVE_REFRESH_TASK_" + suffix]["value"], expected)
+                self.assertEqual(api_env[prefix + "_REFRESH_TASK_" + suffix]["value"], expected)
+        self.assertEqual(output["site-queue"]["rateLimits"], {"maxConcurrentDispatches": 2, "maxDispatchesPerSecond": 0.2})
+        self.assertEqual(output["queue"]["rateLimits"], {"maxConcurrentDispatches": 1, "maxDispatchesPerSecond": 0.1})
+        for key in ("stackdriverLoggingConfig", "retryConfig"):
+            self.assertEqual(output["site-queue"][key], output["queue"][key])
 
 
 if __name__ == "__main__":

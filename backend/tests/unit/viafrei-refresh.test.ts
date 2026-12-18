@@ -31,6 +31,53 @@ void test("temporary site enqueue failures are distinguishable from disabled or 
 });
 const unusedDownload = () => assert.fail("Unexpected nationwide download");
 
+void test("staging site tasks reach their own authenticated worker even while an import is waiting", async (t) => {
+  const env = {
+    NEXTSTOP_ENVIRONMENT: "staging", LIVE_REFRESH_TASK_QUEUE: queue.queue,
+    LIVE_REFRESH_TASK_TARGET: queue.target, LIVE_REFRESH_TASK_SERVICE_ACCOUNT: queue.serviceAccount,
+    SITE_REFRESH_TASK_QUEUE: queue.queue.replace("/availability", "/sites"),
+    SITE_REFRESH_TASK_TARGET: "https://nextstop-sites-test-ew.a.run.app/refresh",
+  };
+  for (const invalid of [{ SITE_REFRESH_TASK_QUEUE: "" }, { SITE_REFRESH_TASK_TARGET: "" },
+    { NEXTSTOP_ENVIRONMENT: "production" }, { SITE_REFRESH_TASK_TARGET: queue.target },
+    { SITE_REFRESH_TASK_QUEUE: queue.queue }, { SITE_REFRESH_TASK_QUEUE: env.SITE_REFRESH_TASK_QUEUE.replace("west3", "west1") }]) {
+    assert.throws(() => cloudLiveRefreshConfiguration({ ...env, ...invalid }));
+  }
+  const config = cloudLiveRefreshConfiguration(env);
+  const received: ViaFreiRefresh[] = [];
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const deliveries: Promise<number>[] = [];
+  const app = createCloudLiveRefreshApp(undefined, { isAuthorized: () => Promise.resolve(true) }, undefined,
+    (site) => { received.push(site); if (received.length === 2) started.resolve(); return release.promise; });
+  t.after(() => app.close());
+  const signal = new CloudTasksRefreshSignal(config, {
+    createTask: ({ parent, task }) => {
+      const request = task!.httpRequest!;
+      assert.equal(request.oidcToken?.audience, new URL(request.url!).origin);
+      if (parent === queue.queue) {
+        assert.equal(request.url, queue.target);
+        assert.equal(String(request.body), '{"providerId":"enbw"}');
+        return Promise.resolve();
+      }
+      assert.equal(parent, env.SITE_REFRESH_TASK_QUEUE);
+      assert.equal(request.url, env.SITE_REFRESH_TASK_TARGET);
+      assert.ok(task?.name?.startsWith(parent + "/tasks/"));
+      deliveries.push(app.inject({ method: "POST", url: "/refresh", payload: String(request.body),
+        headers: { "content-type": "application/json" } }).then(reply => reply.statusCode));
+      return Promise.resolve();
+    }, close: () => Promise.resolve(),
+  });
+  assert.ok(await signal.signal("enbw"));
+  assert.deepEqual(await Promise.all([signal.signal(job), signal.signal({ ...job, anchorLocationId: otherId })]), [true, true]);
+  await started.promise;
+  const rejected = await app.inject({ method: "POST", url: "/refresh", payload: { providerId: "enbw" } });
+  assert.equal(rejected.statusCode, 400);
+  release.resolve();
+  assert.deepEqual(await Promise.all(deliveries), [204, 204]);
+  assert.deepEqual(received.map(site => site.anchorLocationId).sort(), [job.anchorLocationId,otherId]);
+});
+
 void test("Cloud Tasks coalesces duplicate site requests per minute and distinguishes both projection and anchor", async () => {
   const taskNames: string[] = [];
   const payloads: ViaFreiRefresh[] = [];

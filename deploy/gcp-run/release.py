@@ -14,8 +14,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from render import (JOBS, PROJECT, STAGING, TARGETS, log_exclusion,
-                    QUEUE, REGION, SCHEDULES, SERVICES, ConfigurationError, account,
+from render import (JOBS, PROJECT, STAGING, TARGETS, log_exclusion, service_names,
+                    QUEUE, SITE_QUEUE, REGION, SCHEDULES, ConfigurationError, account,
                     canonical, release_id, render, validate, write_rendered)
 
 
@@ -76,18 +76,19 @@ def json_command(command):
         raise ReleaseError("Cloud metadata response was not valid JSON.") from None
 
 
-def service_snapshot(rows):
+def service_snapshot(rows, target=STAGING):
     result = {}
+    services = service_names(target)
     for row in rows:
         name = row.get("metadata", {}).get("name", "")
         short = name.removeprefix("nextstop-")
-        if short not in SERVICES:
+        if short not in services:
             continue
         traffic = []
-        for target in row.get("status", {}).get("traffic", []):
-            entry = {"revisionName": target.get("revisionName"), "percent": target.get("percent", 0)}
-            if "tag" in target:
-                entry["tag"] = target["tag"]
+        for allocation in row.get("status", {}).get("traffic", []):
+            entry = {"revisionName": allocation.get("revisionName"), "percent": allocation.get("percent", 0)}
+            if "tag" in allocation:
+                entry["tag"] = allocation["tag"]
             traffic.append(entry)
         if not traffic:
             raise ReleaseError("Existing service has no stable resolved traffic snapshot.")
@@ -104,15 +105,29 @@ def same_traffic(left, right):
     return normalize(left) == normalize(right)
 
 
-def definitions_plan(config, output, queue_exists):
+def queue_command(queue, exists, target):
+    limits = queue["rateLimits"]
+    retry = queue["retryConfig"]
+    return gcloud("tasks", "queues", "update" if exists else "create", queue["name"].rsplit("/", 1)[-1],
+                  "--location=" + REGION, f"--max-concurrent-dispatches={limits['maxConcurrentDispatches']}",
+                  f"--max-dispatches-per-second={limits['maxDispatchesPerSecond']}",
+                  f"--max-attempts={retry['maxAttempts']}", "--max-retry-duration=" + retry["maxRetryDuration"],
+                  "--min-backoff=" + retry["minBackoff"], "--max-backoff=" + retry["maxBackoff"],
+                  f"--max-doublings={retry['maxDoublings']}",
+                  f"--log-sampling-ratio={queue['stackdriverLoggingConfig']['samplingRatio']}", target=target)
+
+
+def definitions_plan(config, output, queue_exists, *, site_queue_exists=False):
     validate(config, config.get("environment"))
     target = TARGETS[config["environment"]]
-    queue = render(config)["queue"]
-    commands = [gcloud("tasks", "queues", "update" if queue_exists else "create", QUEUE,
-                       "--location=" + REGION, "--max-concurrent-dispatches=1", "--max-dispatches-per-second=0.1",
-                       "--max-attempts=3", "--max-retry-duration=0s", "--min-backoff=660s", "--max-backoff=660s",
-                       "--max-doublings=0", "--log-sampling-ratio=0", target=target)]
-    for name in ("api", "auth", "live", "broker"):
+    manifests = render(config)
+    queue = manifests["queue"]
+    commands = [queue_command(queue, queue_exists, target)]
+    if target == STAGING:
+        commands.append(queue_command(manifests["site-queue"], site_queue_exists, target))
+    for name in service_names(target):
+        if name == "gateway":
+            continue
         commands.append(gcloud("run", "services", "replace", str(output / (name + ".json")), "--region=" + REGION, target=target))
     commands.append([sys.executable, str(Path(__file__).with_name("gateway_tags.py")),
                      "--project=" + target.project, "--manifest", str(output / "gateway.json"),
@@ -132,28 +147,58 @@ def definitions_plan(config, output, queue_exists):
                                 "retainedTraffic is a fresh resolved snapshot of these exact services"],
               "doesNotPerform": ["IAM changes", "secret creation", "database creation or migrations", "DNS changes",
                                  "scheduler creation or resume", "job execution", "existing gateway traffic promotion"]}
-    result["planSha256"] = hashlib.sha256(canonical({"plan": result, "manifests": render(config)}).encode()).hexdigest()
+    result["planSha256"] = hashlib.sha256(canonical({"plan": result, "manifests": manifests}).encode()).hexdigest()
     return result
+
+
+def require_binding(policy, role, identity):
+    grants = [binding for binding in policy.get("bindings", []) if binding.get("role") == role]
+    if len(grants) != 1 or grants[0].get("condition") or grants[0].get("members") != ["serviceAccount:" + identity]:
+        raise ReleaseError("The sites resource lacks the expected exclusive service account binding.")
 
 
 def verify_private_iam(rows, target=STAGING):
     for row in rows:
         name = row.get("metadata", {}).get("name", "")
-        if name.removeprefix("nextstop-") not in SERVICES or name == "nextstop-gateway":
+        if name.removeprefix("nextstop-") not in service_names(target) or name == "nextstop-gateway":
             continue
-        if str(row.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/invoker-iam-disabled", "false")).lower() == "true":
+        annotations = row.get("metadata", {}).get("annotations", {})
+        if str(annotations.get("run.googleapis.com/invoker-iam-disabled", "false")).lower() == "true":
             raise ReleaseError("A private runtime service has disabled the IAM invoker check.")
+        if name == "nextstop-sites" and (annotations.get("run.googleapis.com/maxScale") != "1"
+                                         or annotations.get("run.googleapis.com/minScale", "0") != "0"):
+            raise ReleaseError("The sites worker must scale between zero and one instance.")
         policy = json_command(gcloud("run", "services", "get-iam-policy", name, "--region=" + REGION, "--format=json(bindings)", target=target))
         if any(member in {"allUsers", "allAuthenticatedUsers"}
                for binding in policy.get("bindings", []) for member in binding.get("members", [])):
             raise ReleaseError("A private runtime service has a public IAM binding.")
+        if name == "nextstop-sites":
+            require_binding(policy, "roles/run.invoker", account("tasks", target))
+
+
+def verify_site_queue(queue, expected):
+    # Cloud Tasks omits zero-valued fields and computes its own maxBurstSize.
+    retry = queue.get("retryConfig", {})
+    if (queue.get("name") != expected["name"] or queue.get("state") != "RUNNING"
+            or any(queue.get("rateLimits", {}).get(k) != v for k, v in expected["rateLimits"].items())
+            or any(retry.get(k, {"maxDoublings": 0, "maxRetryDuration": "0s"}.get(k)) != v
+                   for k, v in expected["retryConfig"].items())
+            or queue.get("stackdriverLoggingConfig", {}).get("samplingRatio", 0) != 0
+            or queue.get("httpTarget") or queue.get("appEngineRoutingOverride")):
+        raise ReleaseError("The sites queue target, rate, retries or logging differ from the staging policy.")
+    policy = json_command(gcloud("tasks", "queues", "get-iam-policy", SITE_QUEUE,
+                                 "--location=" + REGION, "--format=json(bindings)", target=STAGING))
+    if any(member in {"allUsers", "allAuthenticatedUsers"}
+           for binding in policy.get("bindings", []) for member in binding.get("members", [])):
+        raise ReleaseError("The sites queue has a public IAM binding.")
+    require_binding(policy, "roles/cloudtasks.enqueuer", account("api", STAGING))
 
 
 def verify_candidates(config):
     """Read immutable candidate metadata, without accessing environment values in secrets."""
     target = TARGETS[config["environment"]]
     manifests = render(config)
-    for name in SERVICES:
+    for name in service_names(target):
         expected = manifests[name]["spec"]["template"]
         row = json_command(gcloud("run", "revisions", "describe", expected["metadata"]["name"],
                                   "--region=" + REGION, "--format=json(metadata,spec,status)", target=target))
@@ -162,7 +207,7 @@ def verify_candidates(config):
         expected_container = expected["spec"]["containers"][0]
         annotations = row.get("metadata", {}).get("annotations", {})
         if (row.get("metadata", {}).get("name") != expected["metadata"]["name"]
-                or spec.get("serviceAccountName") != account(name, target) or len(containers) != 1
+                or spec.get("serviceAccountName") != expected["spec"]["serviceAccountName"] or len(containers) != 1
                 or not any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", []))):
             raise ReleaseError("A candidate revision is missing, not ready or has the wrong identity.")
         container = containers[0]
@@ -182,15 +227,16 @@ def verify_candidates(config):
             raise ReleaseError("Candidate image, command or pinned environment differs from the reviewed release.")
 
 
-def preflight(config, queue_exists, candidates_applied=False):
+def preflight(config, queue_exists, candidates_applied=False, *, site_queue_exists=False):
     validate(config, config.get("environment"))
     target = TARGETS[config["environment"]]
     project = json_command(gcloud("projects", "describe", target.project, "--format=json(projectNumber,projectId)", target=target))
     if (project.get("projectId"), str(project.get("projectNumber"))) != (target.project, target.number):
         raise ReleaseError("Project identity does not match the configured Cloud Run project.")
     rows = current_services(target)
-    actual = service_snapshot(rows)
-    expected = ({name: render(config)[name]["spec"]["traffic"] for name in SERVICES}
+    actual = service_snapshot(rows, target)
+    manifests = render(config)
+    expected = ({name: manifests[name]["spec"]["traffic"] for name in service_names(target)}
                 if candidates_applied else config["retainedTraffic"])
     if not same_traffic(actual, expected):
         raise ReleaseError("Serving traffic changed; capture a fresh snapshot and review a new plan.")
@@ -215,10 +261,17 @@ def preflight(config, queue_exists, candidates_applied=False):
     if not any(row.get("name") == expected_exclusion["name"] and row.get("filter") == expected_exclusion["filter"]
                and not row.get("disabled", False) for row in sink.get("exclusions", [])):
         raise ReleaseError("The required raw-request-log exclusion is not active.")
-    queues = json_command(gcloud("tasks", "queues", "list", "--location=" + REGION, "--format=json(name)", target=target))
+    fields = "name,state,rateLimits,retryConfig,stackdriverLoggingConfig,httpTarget,appEngineRoutingOverride" if target == STAGING else "name"
+    queues = json_command(gcloud("tasks", "queues", "list", "--location=" + REGION, f"--format=json({fields})", target=target))
     found = any(row.get("name", "").rsplit("/", 1)[-1] == QUEUE for row in queues)
     if found != (queue_exists or candidates_applied):
         raise ReleaseError("Queue existence changed; review an updated plan.")
+    if target == STAGING:
+        site_queues = [row for row in queues if row.get("name", "").rsplit("/", 1)[-1] == SITE_QUEUE]
+        if len(site_queues) != int(site_queue_exists or candidates_applied):
+            raise ReleaseError("Sites queue existence changed; review an updated plan.")
+        if site_queues:
+            verify_site_queue(site_queues[0], manifests["site-queue"])
     schedules = json_command(gcloud("scheduler", "jobs", "list", "--location=" + REGION, "--format=json(name,state)", target=target))
     ours = {"nextstop-" + name for name in SCHEDULES}
     if any(row.get("name", "").rsplit("/", 1)[-1] in ours and row.get("state") != "PAUSED" for row in schedules):
@@ -253,9 +306,10 @@ def promotion_plan(config):
     # Older gateways use immutable API/auth tags. Private default transitions do
     # not redirect their API calls; shared live-task wire compatibility is a gate.
     target = TARGETS[config["environment"]]
+    workers = ("live", "sites") if target == STAGING else ("live",)
     return [gcloud("run", "services", "update-traffic", "nextstop-" + name, "--region=" + REGION,
                    "--to-revisions=nextstop-" + name + "-" + release_id(config) + "=100", target=target)
-            for name in ("live", "broker", "api", "auth", "gateway")]
+            for name in (*workers, "broker", "api", "auth", "gateway")]
 
 
 def finalize_public_gateway(config, *, restored=False):
@@ -282,6 +336,7 @@ def main():
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--queue-exists", action="store_true")
+    parser.add_argument("--site-queue-exists", action="store_true")
     parser.add_argument("--expected-plan-sha256")
     parser.add_argument("--verification", type=Path)
     args = parser.parse_args()
@@ -295,7 +350,7 @@ def main():
         if config["project"] != args.project:
             raise ReleaseError("Configuration does not match the explicit project.")
         output = args.output.resolve()
-        plan = definitions_plan(config, output, args.queue_exists)
+        plan = definitions_plan(config, output, args.queue_exists, site_queue_exists=args.site_queue_exists)
         if args.mode == "plan":
             write_rendered(config, output)
             print(json.dumps(plan, indent=2))
@@ -305,7 +360,7 @@ def main():
         if args.mode in {"finalize-public", "finalize-restored"}:
             finalize_public_gateway(config, restored=args.mode == "finalize-restored")
             return
-        preflight(config, args.queue_exists, candidates_applied=args.mode == "promote")
+        preflight(config, args.queue_exists, candidates_applied=args.mode == "promote", site_queue_exists=args.site_queue_exists)
         if args.mode == "apply-definitions":
             write_rendered(config, output)
             commands = plan["commands"]

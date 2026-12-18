@@ -40,7 +40,9 @@ export interface AvailabilityReading {
     readonly siteRetryAt?: Date;
   }>;
 }
-export interface LiveRefreshSignaling { signal(target: LiveRefreshTarget): Promise<boolean> }
+export interface LiveRefreshSignaling {
+  signal(target: LiveRefreshTarget, demandStartedAt?: number): Promise<boolean>;
+}
 export interface CandidateAvailabilityReading { read(request: AvailabilityRequest): Promise<AvailabilityResponse> }
 export class InvalidAvailabilityContextError extends Error {
   constructor() { super("Availability context or selection is invalid or expired."); this.name = "InvalidAvailabilityContextError"; }
@@ -94,7 +96,7 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
     }
     const result = await this.repository.read(context, request.candidates, now);
     // Only this secondary request waits for a bounded internal acknowledgement, never provider I/O.
-    const targets: LiveRefreshTarget[] = [...result.refreshProviders];
+    const targets: LiveRefreshTarget[] = [];
     const missingStatusSites = new Set(result.missingStatusSiteIds);
     const sites = [...new Set(result.refreshSiteIds)].sort((a, b) => Number(missingStatusSites.has(b)) - Number(missingStatusSites.has(a)))
       .slice(0, availabilityLimits.maximumSiteRefreshesPerRead);
@@ -102,8 +104,12 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
       targets.push({ providerId: "viafrei", projectionId: context.projectionId, anchorLocationId,
         ...(result.powerGroupSiteIds?.includes(anchorLocationId) ? { includePowerGroups: true } : {}) });
     }
+    targets.push(...new Set(result.refreshProviders));
+    // Rereads and operator breakdowns share the same signed search lifetime.
+    // Never use a client-supplied timestamp or send this value to a publisher.
+    const demandStartedAt = context.expiresAt - availabilityLimits.contextLifetimeSeconds * 1_000;
     const retryDelays = await Promise.all(targets.map(async (target) => {
-      try { return await this.refresh.signal(target) ? 2 : Infinity; }
+      try { return await this.refresh.signal(target, demandStartedAt) ? 2 : Infinity; }
       catch {
         return typeof target !== "string" && missingStatusSites.has(target.anchorLocationId)
           ? availabilityLimits.refreshAfterSeconds : Infinity;

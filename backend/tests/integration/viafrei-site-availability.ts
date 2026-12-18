@@ -350,7 +350,7 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     const assertOnlyFirstEligible = async () => {
       const both = await read(400,[lew],"campus");
       assert.deepEqual(both.refreshSiteIds,[firstId]); assert.equal(both.powerGroupSiteIds,undefined);
-      assert.ok(both.refreshProviders.includes("ionity_ecomovement")); assert.ok(both.refreshProviders.includes("chargecloud"));
+      assert.deepEqual(both.refreshProviders,["chargecloud","ionity_ecomovement"]);
       let sourceCalls = 0;
       await refreshViaFreiSite(pool,{projectionId,anchorLocationId:mixedAnchor},
         {read: () => { sourceCalls++; return Promise.resolve(null); }},clock);

@@ -142,7 +142,7 @@ class DeployTests(unittest.TestCase):
         config = configuration()
         if target is render.PRODUCTION:
             config = production.configuration(config["commit"], config["backendImage"], config["acceptanceEvidence"])
-        config["retainedTraffic"] = {name: [{"revisionName": "nextstop-" + name + "-old", "percent": 100, "tag": "r-111111111111"}] for name in render.SERVICES}
+        config["retainedTraffic"] = {name: [{"revisionName": "nextstop-" + name + "-old", "percent": 100, "tag": "r-111111111111"}] for name in render.service_names(target)}
         commands, actions = [], []
 
         def run(command, **_kwargs):
@@ -187,6 +187,9 @@ class DeployTests(unittest.TestCase):
         first_service = next(i for i, command in enumerate(commands) if command[1:4] == ["run", "services", "replace"])
         self.assertLess(execute, first_service)
         traffic = [command for command in commands if "update-traffic" in command]
+        self.assertEqual([cmd[4] for cmd in traffic], ["nextstop-live", "nextstop-sites", "nextstop-broker",
+                                                     "nextstop-api", "nextstop-auth", "nextstop-gateway"])
+        self.assertTrue(any(c[1:5] == ["tasks", "queues", "update", "nextstop-sites"] for c in commands))
         self.assertEqual(traffic[-1][4], "nextstop-gateway")
         self.assertEqual(actions, ["pause", "resume", "retire"])
 
@@ -201,6 +204,7 @@ class DeployTests(unittest.TestCase):
         cloud = [cmd for cmd in commands if cmd[0] == "gcloud"]
         self.assertTrue(cloud)
         self.assertTrue(all("--project=" + render.PRODUCTION.project in cmd for cmd in cloud))
+        self.assertNotIn("sites", str(commands))
 
     def test_cleanup_conflict_never_rolls_back_a_verified_release(self):
         commands, actions = self.pipeline(fail_cleanup=True)
@@ -227,10 +231,17 @@ class DeployTests(unittest.TestCase):
     def test_public_failure_restores_original_gateway_first_and_keeps_jobs_paused(self):
         commands, actions = self.pipeline(fail_public=True)
         rollbacks = [command for command in commands if any(arg.endswith("-old=100") for arg in command)]
-        self.assertEqual(len(rollbacks), 5)
+        self.assertEqual(len(rollbacks), 6)
         self.assertEqual(rollbacks[0][4], "nextstop-gateway")
         self.assertNotIn("resume", actions)
         self.assertIn("verify-restored-and-retire", actions)
+
+    def test_first_sites_rollback_restores_existing_services_and_leaves_new_worker_to_drain(self):
+        config = configuration()
+        config["retainedTraffic"] = {name: [{"revisionName": "nextstop-" + name + "-old", "percent": 100}]
+                                     for name in render.SERVICES}
+        commands = deploy.rollback_plan(config)
+        self.assertEqual([c[4] for c in commands], ["nextstop-" + name for name in render.SERVICES])
 
     def test_preflight_failure_restores_previous_schedules_without_job_mutation(self):
         commands, actions = self.pipeline(fail_preflight=True)

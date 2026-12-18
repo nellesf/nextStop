@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AvailabilityContextCodec, CandidateAvailability } from "../../src/application/candidate-availability.js";
 import { CloudTasksRefreshSignal, cloudLiveRefreshConfiguration, cloudLiveRefreshLimits,
   type LiveTaskCreating } from "../../src/application/cloud-tasks-refresh-signal.js";
 import { CloudLiveRefresh, createCloudLiveRefreshApp, GoogleTaskAuthenticator } from "../../src/jobs/cloud-live-refresh.js";
@@ -65,6 +66,66 @@ void test("separate API instances enqueue identical provider-only tasks in a min
   assert.ok(await first.signal("ionity_ecomovement"));
   assert.deepEqual(requests.slice(3).map((entry) => entry.task?.dispatchDeadline?.seconds), [300, 300, 540]);
   await first.close(); assert.equal(closed, 1);
+});
+
+void test("one cold search signals each source once across repeated batches, minute boundaries and API replicas", async () => {
+  const start = Date.parse("2026-12-18T06:55:59Z");
+  let time = start;
+  const names = new Set<string>();
+  const bodies: string[] = [];
+  const client: LiveTaskCreating = {
+    createTask: (request) => {
+      const task = request.task;
+      assert.ok(task?.name);
+      bodies.push(String(task.httpRequest?.body));
+      if (names.has(task.name)) return Promise.reject(Object.assign(new Error("duplicate"), { code: 6 }));
+      names.add(task.name);
+      return Promise.resolve();
+    },
+    close: () => Promise.resolve(),
+  };
+  const codec = new AvailabilityContextCodec("only-a-test-key-never-use-in-production");
+  const projectionId = "10000000-0000-4000-8000-000000000001";
+  const anchor = "20000000-0000-4000-8000-000000000002";
+  const signed = () => codec.encode({ projectionId, germanStatusPolicy: "lastReported",
+    candidateKind: "campus", minimumPowerKW: 150, expiresAt: time + 3_600_000 });
+  const request = { context: signed(), candidates: [{ id: "30000000-0000-4000-8000-000000000003", operatorNames: ["A","B"] }] };
+  const replica = () => new CandidateAvailability(codec, { read: () => Promise.resolve({
+    candidates: request.candidates.map(item => ({ ...item, availability: {
+      knownAvailable: 0, knownUnavailable: 1, unknown: 2, total: 3, complete: false,
+    } })),
+    refreshProviders: ["chargecloud","ionity_ecomovement","enbw","ewe_go","tesla_de","enbw"] as const,
+    refreshSiteIds: [anchor,anchor], missingStatusSiteIds: [anchor],
+  }) }, new CloudTasksRefreshSignal(configuration, client, () => time), () => new Date(time));
+  const first = replica();
+  await Promise.all([first.read(request), first.read(request)]);
+  for (const seconds of [2,6,14,29,59,91,180,240,300,360,433]) {
+    time = start + seconds * 1_000;
+    assert.ok((await first.read(request)).refreshPending);
+  }
+  assert.equal(bodies.length, 6);
+  assert.equal(names.size, 6);
+  assert.ok((await replica().read(request)).refreshPending);
+  assert.equal(names.size, 6);
+  assert.ok(bodies.every(body => !body.includes(request.context) && !body.includes(request.candidates[0]!.id)));
+  assert.ok((await first.read({ ...request, context: signed() })).refreshPending);
+  assert.equal(names.size, 12);
+});
+
+void test("a failed acknowledgement can be retried under the exact same task name", async () => {
+  const names: string[] = [];
+  const signal = new CloudTasksRefreshSignal(configuration, {
+    createTask: (request) => {
+      assert.ok(request.task?.name);
+      names.push(request.task.name);
+      return names.length === 1 ? Promise.reject(new Error("offline")) : Promise.resolve();
+    }, close: () => Promise.resolve(),
+  });
+  assert.equal(await signal.signal("enbw", 0), false);
+  assert.equal(await signal.signal("enbw", 0), true);
+  assert.equal(await signal.signal("enbw", 0), true);
+  assert.equal(names.length, 2);
+  assert.equal(names[0], names[1]);
 });
 
 void test("only ALREADY_EXISTS counts as accepted; credential/permission/provider errors remain private", async () => {

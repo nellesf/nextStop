@@ -302,14 +302,27 @@ The optional minimum defaults to off for new and existing profiles and remains i
 
 With the minimum enabled, a pending lookup is part of the search. If the
 confirmed free count is below the minimum and the remaining unknown points
-could bring it up to that minimum, wait for the lookup to finish before
-publishing results. Recheck only undecided parks, respecting the server's
-retry delay. Count any points still unknown when the lookup finishes. If a
+could bring it up to that minimum, wait for the lookup to finish or for the
+shared 40-second live check to expire before publishing results (owner decision,
+2026-12-18). The budget includes requests, retry delays, later pages, replacements
+and any restart of the signed search. Route calculations and Apple place checks
+are separate. Recheck only undecided parks, respecting the server's retry delay.
+At the deadline, retain each current reading and count the unresolved remainder
+as unknown. Do not restart the check when displaying results. A mixed park can
+still need one read per operator to split its totals. If a
 park fails, fill its slot from the next candidates in driving-distance order.
 The search can accept a park immediately when enough points are confirmed
 free and reject it when even all unknown points would leave it short.
 
 With the optional minimum off, availability remains informational and the app can request the live overlay after displaying the five results. The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. The app marks retained site counts when the source flags an old report or the latest fetch fails.
+
+On Staging a separate private Cloud Run service and queue handle at most two
+site lookups concurrently (owner decision, 2026-12-18). A large catalogue
+update cannot occupy either of these slots. The national worker keeps its
+single dispatch limit. German task names use the issue minute of the signed
+search and the public refresh target. Rereading a result in a later minute
+does not enqueue the same work again. Swiss data can expire mid-search and
+retains the rolling task window. No search token is included in a task.
 
 ## Attribution and operations
 

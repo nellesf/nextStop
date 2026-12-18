@@ -40,6 +40,11 @@ class ProductionTests(unittest.TestCase):
         commands = release.definitions_plan(config, Path("/tmp/example"), True)["commands"] + release.promotion_plan(config)
         self.assertTrue(all("--project=" + render.PRODUCTION.project in cmd for cmd in commands))
         self.assertTrue(all("nextstop-tech-testing" not in str(item) for item in items.values()))
+        self.assertNotIn("sites", str(items))
+        self.assertNotIn("SITE_REFRESH", str(items))
+        self.assertNotIn("sites", str(commands))
+        with self.assertRaises(render.ConfigurationError):
+            render.render({**config, "retainedTraffic": {"sites": [{"revisionName": "nextstop-sites-old", "percent": 100}]}})
 
     def test_no_placeholder_evidence_or_cross_target_runtime_is_accepted(self):
         config = production.configuration(COMMIT, IMAGE, None, offline=True)
