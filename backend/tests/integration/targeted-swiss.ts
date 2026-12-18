@@ -67,6 +67,15 @@ export async function verifyTargetedSwiss(pool: Pool): Promise<void> {
           await publishSiteStatus(pool, task, sources, error => failures.push(error), now);
         }
       }
+      // The poll started 150 ms before the worker published. A response
+      // newer than the poll must not finalize the search as unknown.
+      if (round === 0) {
+        const racing = await repository.read(context, selection, new Date(+now() - 150));
+        assert.equal(racing.candidates[0]?.availability.unknown, 2);
+        assert.equal(racing.siteRefreshPending, true);
+        assert.equal(racing.refreshScopes?.get(campus.id)?.get(site.operator.name)?.siteRefreshPending, true);
+        assert.equal(tasks.length, 0);
+      }
       const result = await repository.read(context, selection, now());
       assert.equal(failures.length, round === 2 ? 1 : 0);
       assert.equal(tasks.length, 0);

@@ -45,7 +45,15 @@ export async function dispatchSiteLookups<T extends Plan>(pool: Pool, queue: Sit
   const pending = new Set<string>();
   let rows = plan;
   if (tasks.size) {
-    const receipts = await pool.query<{key:string; pending:boolean}>(`SELECT receipt_key AS key,payload ? 'pending' AS pending
+    // The operator plan can take longer than a site lookup. Aggregation rejects
+    // observations newer than this poll's start. Keep a reread pending for just
+    // those replies, without another upstream request or hiding older points.
+    const receipts = await pool.query<{key:string; pending:boolean; newer:boolean}>(`SELECT receipt_key AS key,
+        payload ? 'pending' AS pending,
+        coalesce((payload->'observation'->>'fetchedAt')::timestamptz > $2, false) OR EXISTS (
+          SELECT FROM jsonb_array_elements(payload->'points') point
+          WHERE (point->>'observedAt')::timestamptz > $2
+        ) AS newer
       FROM nextstop.site_status_receipts WHERE receipt_key=ANY($1::text[]) AND expires_at > $2`,[[...tasks.keys()],now]);
     const received = new Set<string>();
     for (const {key,pending:busy} of receipts.rows) {
@@ -54,6 +62,7 @@ export async function dispatchSiteLookups<T extends Plan>(pool: Pool, queue: Sit
     }
     const ready = [...tasks.values()].filter(task => received.has(task.receiptKey) && !pending.has(task.receiptKey));
     if (ready.length) rows = await aggregate(ready);
+    for (const {key, newer} of receipts.rows) if (newer) pending.add(key);
     if (rows.length!==plan.length || rows.some(row=>!byOperator.has(operatorKey(row)))) throw new InvalidAvailabilityContextError();
     const missing = [...tasks.values()].filter(task=>!received.has(task.receiptKey));
     const batch = missing.slice(0,availabilityLimits.maximumSiteRefreshesPerRead);
