@@ -417,6 +417,18 @@ A changed version immediately retires evidence from the previous publication.
 Geographic evidence expires after 48 hours. A qualifying request then reads
 only the identified operator site's live counts from ViaFrei.
 
+On 2026-12-18 the owner authorized autostrom plus via the same eRound
+publication. [Westfalen Weser Ladeservice](https://medien.ww-energie.com/pressreleases/westfalen-weser-ladeservice-staerkt-ladeinfrastruktur-durch-partnerschaft-mit-autostrom-punkt-plus-3353255)
+operates the backend for multiple brands. Accept its site for Autostrom plus
+GmbH only when every individual `DE*AUP*` EVSE, installation membership,
+CCS rating, postcode and pin satisfies the identified-site checks above.
+An empty published house number is allowed with this proof. Require the
+current catalogue and exclude competing sites under either operator name.
+The anonymous status must identify the exact eRound site and agree with
+its published address, pin and equipment. Keep the two carriageways separate.
+A missing identity cannot trigger a national feed import for this operator.
+Existing individual observations retain priority over an overlapping total.
+
 On 2026-12-10 the owner approved counting the two physical outlets of an
 installation even when the register repeats its EVSE ID on both slots. Each
 slot must carry a different valid meter public key. An independent operator

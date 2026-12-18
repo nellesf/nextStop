@@ -12,6 +12,7 @@ export interface ViaFreiSite extends GeographicCoordinate {
   readonly operator: ViaFreiOperator;
   readonly registerOperator?: string;
   readonly eroundProof?: ERoundProof;
+  readonly verifiedERound?: { readonly siteId: string; readonly operator: string; readonly numberless: boolean };
   readonly meteredPair?: ERoundMeteredPair | null;
   readonly registerHouseNumber?: string | null;
   readonly verifyGeographicSite?: (source: GeographicCoordinate, signal: AbortSignal, registerPinIds?: readonly string[]) => Promise<boolean>;
@@ -104,7 +105,13 @@ export function searchRows(result: SiteRow): readonly SiteRow[] {
 
 export function matchesOperatorLabel(label: unknown, site: ViaFreiSite): boolean {
   const name = text(label);
-  return site.operator === "eround" ? name === site.registerOperator : sources[site.operator].labels.includes(normalized(name));
+  return site.operator === "eround" ? name === site.registerOperator || name === site.verifiedERound?.operator : sources[site.operator].labels.includes(normalized(name));
+}
+
+// A number embedded in a motorway name is not a house number. For a
+// verified numberless record require the published street verbatim.
+function numberlessKey(street: string): string {
+  return "street:" + street.trim().normalize("NFC").toLowerCase().replace(/\s+/gu, " ");
 }
 
 function candidateStreetKey(row: SiteRow, site: ViaFreiSite, verifiedAnonymousId?: string): string | undefined {
@@ -121,6 +128,9 @@ function candidateStreetKey(row: SiteRow, site: ViaFreiSite, verifiedAnonymousId
   const house = address.number == null ? "" : text(address.number);
   if (address.postcode !== site.postalCode ||
       normalized(text(address.city).replace(/\s+\([^()]+\)$/u, "")) !== normalized(site.city.replace(/\s+\([^()]+\)$/u, ""))) return undefined;
+  if (site.verifiedERound?.numberless) {
+    return !house && row.siteId === site.verifiedERound.siteId ? numberlessKey(street) : undefined;
+  }
   return streetKey((street + " " + house).trim());
 }
 
@@ -133,7 +143,7 @@ export function sameIsolatedSite(row: SiteRow, full: SiteRow & { readonly siteId
 }
 
 export function singleCandidate(rows: readonly SiteRow[], site: ViaFreiSite, verifiedAnonymousId?: string): (SiteRow & { readonly siteId: string }) | null {
-  const registerKey = streetKey(site.address);
+  const registerKey = site.verifiedERound?.numberless ? numberlessKey(site.address) : streetKey(site.address);
   const review = reviewedRegisterAddress(site);
   const reviewedSpelling = review && (registerKey ? registerKey === streetKey(review.registerAddress) :
     site.address.trim().replace(/\s+/gu, " ") === review.registerAddress);

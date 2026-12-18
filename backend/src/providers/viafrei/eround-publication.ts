@@ -4,10 +4,12 @@ import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
 import { list, record, sourceInstant } from "../mobilithek/observations.js";
 import directory from "./eround-directory.generated.json" with { type: "json" };
+import { autostromSites, autostromOperator, autostromBackend } from "./eround-seeds.js";
 
 export type ERoundSite = (typeof directory.sites)[number];
 export const eroundSites = [...directory.sites, ...directory.identifiedSites];
-const seeds = new Map(eroundSites.map(site => [site.id, site]));
+const seeds = new Map([...eroundSites, ...autostromSites].map(site => [site.id, site]));
+const autostromIds = new Set(autostromSites.map(site => site.id));
 const offer = directory.source;
 export const eroundRegisterCheckMilliseconds = 28_000;
 export const eroundCatalogueTransferMilliseconds = 90_000;
@@ -55,6 +57,11 @@ function sameStation(station: unknown, index: number, seed: ERoundSite): boolean
   const lines = list(address.addressLine).map(record);
   const line = (kind: string) => {
     const values = lines.filter(v => path(v,"type","value") === kind);
+    if (kind === "houseNumber" && !seed.houseNumber && autostromIds.has(seed.id)) {
+      if (values.length !== 1) return null;
+      const entries = list(path(values[0],"text","values")).map(record).filter(v => v.lang === "de");
+      return entries.length === 1 && typeof entries[0]!.value === "string" ? entries[0]!.value.trim() : null;
+    }
     return values.length === 1 ? german(values[0]!.text) : null;
   };
   const refills = list(path(station,"refillPoint"));
@@ -134,7 +141,9 @@ export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now
     }
     const owner = operatorName(seed.operator);
     const radius = germanLiveSiteMatchRadiusMeters + germanGeographicMatchRadiusMeters;
-    neighbours[id] = claims.filter(other => other.id !== id && possiblySameOperator(owner,other.owner) &&
+    const partner = owner === operatorName(autostromBackend) && autostromIds.has(id) ? operatorName(autostromOperator) : undefined;
+    neighbours[id] = claims.filter(other => other.id !== id &&
+      (possiblySameOperator(owner,other.owner) || (partner && possiblySameOperator(partner,other.owner))) &&
       seed.stations.some(st => Math.abs(st.latitude - other.position.latitude) < 0.003 &&
         geodesicDistanceMeters(st,other.position) <= radius)).map(other => other.position);
   }

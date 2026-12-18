@@ -6,6 +6,7 @@ import { pointLiveProvidersSQL } from "./point-live-providers.js";
 import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-site-availability.js";
 import { siteInventoryMembershipsSQL } from "./site-inventory-availability.js";
 import { eroundDirectoryParameter, viaFreiTargetsSQL, viaFreiOperatorSQL } from "./viafrei-targets.js";
+import { autostromOperator } from "../providers/viafrei/eround-seeds.js";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext,
   type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection,
   type OperatorRefreshScope } from "../application/candidate-availability.js";
@@ -243,9 +244,13 @@ WITH requested AS (
       AND (NOT evse.has_observation OR source.provider = ANY(evse.reporting_providers)) AS can_resolve
   FROM selected_evses evse CROSS JOIN LATERAL unnest(evse.refresh_providers) source(provider)
   LEFT JOIN reviewed_cabinets cabinet USING (id,operator_name,possible_shared_site)
-  WHERE NOT $9 OR evse.has_observation OR (coalesce(${viaFreiOperatorSQL("evse.operator_name")},'') NOT IN ('jet','edri')
-    AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=evse.id AND t.operator_name=evse.operator_name
-      AND evse.evse_key=ANY(t.evse_keys)))
+  -- Autostrom uses its targeted site proof. Only refresh a nationwide feed
+  -- when it has actually supplied a reading for this particular EVSE.
+  WHERE NOT $9 OR CASE WHEN evse.operator_name='${autostromOperator}'
+    THEN evse.has_observation AND source.provider = ANY(evse.reporting_providers)
+    ELSE evse.has_observation OR (coalesce(${viaFreiOperatorSQL("evse.operator_name")},'') NOT IN ('jet','edri')
+      AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=evse.id AND t.operator_name=evse.operator_name
+        AND evse.evse_key=ANY(t.evse_keys))) END
   UNION ALL
   SELECT catalog.id, catalog.operator_name, catalog.provider, EXISTS (
     SELECT FROM register_memberships reg JOIN selected_evses evse USING (id,operator_name,evse_key)
@@ -253,7 +258,7 @@ WITH requested AS (
       AND (reg.location_id=catalog.location_id OR (catalog.location_id IS NULL AND EXISTS (
         SELECT FROM plenitude_points p WHERE p.id=reg.id AND p.charging_point_id=reg.charging_point_id))))
   FROM catalog_refresh catalog
-  WHERE coalesce(${viaFreiOperatorSQL("catalog.operator_name")},'') NOT IN ('jet','edri')
+  WHERE catalog.operator_name<>'${autostromOperator}' AND coalesce(${viaFreiOperatorSQL("catalog.operator_name")},'') NOT IN ('jet','edri')
     AND NOT EXISTS (SELECT FROM viafrei_targets t WHERE t.id=catalog.id AND t.operator_name=catalog.operator_name
       AND catalog.location_id=ANY(t.member_ids))
 ), provider_totals AS (

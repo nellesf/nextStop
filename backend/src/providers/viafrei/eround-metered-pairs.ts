@@ -7,6 +7,7 @@ import { germanLiveSiteMatchRadiusMeters, type GermanSiteInventory } from "../..
 import { near, potentiallySameOperator, type MotorwayClaim } from "../../domain/motorway-operator-neighbours.js";
 import type { ERoundMeteredPair, NormalizedLocationObservation } from "../../domain/normalized-charging.js";
 import directory from "./eround-directory.generated.json" with { type: "json" };
+import { eroundCatalogueSeedHash } from "./eround-seeds.js";
 import type { ERoundSite, Neighbours } from "./eround-publication.js";
 import { registerCCS } from "./reviewed-site-addresses.js";
 
@@ -37,9 +38,10 @@ export function meteredPairSites(asOf: Date, receipt?: ERoundStaticReceipt): Can
   if (Date.parse(directory.publishedAt) > asOf.getTime()) return result;
   // The offer version is the HTTP filename timestamp. The validated DATEX timestamp
   // may differ by up to an hour, including a version slightly before publication.
-  const newer = receipt?.knownVersion && (receipt.seedHash === directory.sourceSHA256 ||
+  const knownSeed = receipt?.seedHash === directory.sourceSHA256 || receipt?.seedHash === eroundCatalogueSeedHash;
+  const newer = receipt?.knownVersion && (knownSeed ||
     receipt.knownVersion.getTime() >= Date.parse(directory.publishedAt) - 3_600_000);
-  if (newer && (receipt.seedHash !== directory.sourceSHA256 || !/^[a-f0-9]{64}$/u.test(receipt.bodyHash ?? "") || !receipt.verifiedVersion ||
+  if (newer && (!knownSeed || !/^[a-f0-9]{64}$/u.test(receipt.bodyHash ?? "") || !receipt.verifiedVersion ||
     +receipt.verifiedVersion !== +receipt.knownVersion || +receipt.verifiedVersion > +asOf)) return result;
   const original: Neighbours = directory.neighbours;
   for (const site of directory.sites) {

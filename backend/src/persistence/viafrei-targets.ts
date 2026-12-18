@@ -3,13 +3,25 @@ import { germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { availabilityLimits } from "../application/candidate-availability.js";
 import { viaFreiCachedPin, viaFreiGeographicSiteSQL } from "./viafrei-geographic-site.js";
 import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames, eroundOutletIds } from "../providers/viafrei/eround-directory.js";
+import { autostromInventoryHash, autostromOperator, autostromSites, eroundCatalogueSeedHash } from "../providers/viafrei/eround-seeds.js";
 import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { registerCCS } from "../providers/viafrei/reviewed-site-addresses.js";
 
 const register = bundesnetzagenturDescriptor.id;
 // The compact source index is bound as a parameter. Missing register installations cannot enqueue work.
-export const eroundDirectoryParameter = JSON.stringify({operators: eroundOperatorNames, installations: eroundInstallationIds, outlets:Object.fromEntries(eroundOutletIds.map(id => [id, true])), inventoryHash: eroundInventoryHash});
+// Avoid scheduling a site lookup for a subset, a mixed installation or a mismatched rating.
+// Normalized EVSE keys are alphanumeric. Sort by ID before appending integer kW.
+const autostromInventories = Object.fromEntries(autostromSites.map(site => [
+  site.stations.flatMap(station => station.points).sort((a,b) => a.evse < b.evse ? -1 : a.evse > b.evse ? 1 : 0)
+    .map(p => p.evse + ":" + p.kw).join(","), site.id,
+]));
+export const eroundDirectoryParameter = JSON.stringify({
+  operators: eroundOperatorNames, installations: eroundInstallationIds, outlets:Object.fromEntries(eroundOutletIds.map(id => [id, true])),
+  inventoryHash: eroundInventoryHash, catalogueSeed: eroundCatalogueSeedHash, autostromInventories, autostromInventoryHash,
+});
+const autostrom = `a.operator_name='${autostromOperator}'`;
+const inventoryHash = `(SELECT evidence->>(CASE WHEN ${autostrom} THEN 'autostromInventoryHash' ELSE 'inventoryHash' END) FROM eround_directory)`;
 const sourceDirectory = (parameter: string) => `eround_directory AS MATERIALIZED (SELECT ${parameter}::jsonb AS evidence)`;
 const inDirectory = (field: string, value: string) => `(SELECT evidence->'${field}' FROM eround_directory) ? (${value})`;
 export const viaFreiOperatorSQL = (name: string) => `CASE
@@ -34,6 +46,9 @@ const simpleCCS = `p.maximum_power_kw > 0 AND jsonb_array_length(p.connectors)=1
   AND p.connectors->0->>'sourceValue'='${registerCCS}'
   AND (p.connectors->0->>'maximumPowerKW')::numeric=p.maximum_power_kw`;
 const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(p.maximum_power_kw) AS min_power,
+    CASE WHEN ${autostrom} THEN (SELECT evidence->'autostromInventories' FROM eround_directory)->>
+      string_agg(p.canonical_evse_identity||':'||p.maximum_power_kw,',' ORDER BY p.canonical_evse_identity COLLATE "C")
+        FILTER (WHERE ${autostrom}) END AS autostrom_id,
     array_agg(DISTINCT l.location_id ORDER BY l.location_id) AS location_ids,
     (array_agg(${pairMarker}) FILTER (WHERE ${pairMarker} IS NOT NULL))[1] AS metered_pair${extraColumns}
   FROM nextstop.normalized_charging_locations l
@@ -45,8 +60,9 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
   HAVING count(*) BETWEEN 1 AND 256 AND bool_and((
     l.source_reference->>'providerId'='${register}' AND p.provider_id='${register}' AND ${siteAddress("l")}=${siteAddress("a")}
     AND p.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'
-    AND (${viaFreiOperatorSQL("a.operator_name")} <> 'eround' OR ${inDirectory("installations","l.source_reference->>'sourceRecordId'")}
-      OR ${inDirectory("outlets","p.canonical_evse_identity")})
+    AND CASE WHEN ${autostrom} THEN p.identity_decision='exact' AND p.canonical_evse_identity IS NOT NULL AND ${simpleCCS}
+      ELSE ${viaFreiOperatorSQL("a.operator_name")} <> 'eround' OR ${inDirectory("installations","l.source_reference->>'sourceRecordId'")}
+        OR ${inDirectory("outlets","p.canonical_evse_identity")} END
     AND ((p.identity_decision='unresolved' AND (p.native_identity IS NULL OR
         (${pairMarker} IS NOT NULL AND upper(replace(p.native_identity,'*',''))=${pairMarker}->>'registerEVSEKey'
           AND ${pairMarker}->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory)
@@ -68,6 +84,7 @@ const operatorForAnchor = `CASE WHEN inv.metered_pair IS NOT NULL THEN 'eround' 
 const geography = (pin: string, at: string, distantRegisterIds?: string) =>
   viaFreiGeographicSiteSQL('a.projection_id','inv.location_ids','a.operator_name',operatorForAnchor,pin,at,distantRegisterIds);
 const anchorValid = (at: string) => `a.active AND a.source_reference->>'providerId'='${register}'
+  AND (NOT (${autostrom}) OR inv.autostrom_id IS NOT NULL)
   AND a.address->>'postalCode' ~ '^[0-9]{5}$' AND length(trim(a.address->>'city')) > 0
   AND length(trim(a.address->>'street')) > 0 AND CASE
     WHEN NOT (${missingNumber}) OR ${operatorForAnchor}='eround' THEN TRUE
@@ -77,7 +94,7 @@ const anchorValid = (at: string) => `a.active AND a.source_reference->>'provider
 const storedPin = viaFreiCachedPin("(cache.observation->'geographicSite')");
 const cacheIdentity = `CASE WHEN cache.observation ? 'geographicSite' THEN
     ${missingNumber} AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'receipt.proof_at',"(cache.observation->'distantRegisterPinIds')")}
-  WHEN ${missingNumber} THEN ${operatorForAnchor}='eround' AND cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory)
+  WHEN ${missingNumber} THEN ${operatorForAnchor}='eround' AND cache.observation->>'inventoryHash'=${inventoryHash}
   ELSE TRUE END`;
 
 const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::int AS qualified_total,
@@ -155,9 +172,13 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
   CROSS JOIN LATERAL (SELECT CASE WHEN (cache.observation->>'total')::integer=inv.total
     AND cache.observation->>'operator'=${operatorForAnchor}
     AND (${meteredPairCacheSQL})
-    AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory))
+    AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=${inventoryHash})
+    AND (NOT (${autostrom}) OR (cache.observation->>'sourceRecordId'=inv.autostrom_id AND cache.observation->>'catalogueHash' IS NOT NULL))
     AND (cache.observation->>'catalogueHash' IS NULL OR EXISTS (SELECT FROM nextstop.eround_catalogue c
-      WHERE c.seed_hash=(SELECT evidence->>'inventoryHash' FROM eround_directory) AND c.body_hash=cache.observation->>'catalogueHash'
+      WHERE (c.seed_hash=(SELECT evidence->>'catalogueSeed' FROM eround_directory) OR
+        (NOT (${autostrom}) AND c.seed_hash=(SELECT evidence->>'inventoryHash' FROM eround_directory)))
+        AND c.body_hash=cache.observation->>'catalogueHash'
+        AND (NOT (${autostrom}) OR jsonb_typeof(c.neighbours->inv.autostrom_id)='array')
         AND c.verified_version=c.known_version AND c.checked_at <= receipt.proof_at
         AND (inv.metered_pair IS NULL OR (c.checked_at > receipt.proof_at-interval '24 hours'
           AND CASE WHEN jsonb_typeof(c.neighbours->(inv.metered_pair->>'siteId'))='array' THEN NOT EXISTS (

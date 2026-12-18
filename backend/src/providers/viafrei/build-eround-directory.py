@@ -47,7 +47,7 @@ def key(raw):
     return raw.replace('*', '').upper()
 
 
-def evidence(sites):
+def evidence(sites, autostrom_plus=False):
     site_ids = collections.Counter(s['idG'] for s in sites)
     station_ids, point_ids, native_keys = collections.Counter(), collections.Counter(), collections.Counter()
     for site in sites:
@@ -70,6 +70,8 @@ def evidence(sites):
             owners = {german(station['operator']['afacAnOrganisation']['name']) for station in stations}
             require(len(owners) == 1)
             owner = owners.pop()
+            if autostrom_plus:
+                require(owner == 'Westfalen Weser Ladeservice GmbH')
             require(len(owner) <= 256 and not any(ord(ch) < 32 for ch in owner))
             indexed = True
             for station in stations:
@@ -85,8 +87,11 @@ def evidence(sites):
                 address = location['locLocationExtensionG']['FacilityLocation']['address']
                 require(address['countryCode'] == 'DE' and re.fullmatch('[0-9]{5}', address['postcode']))
                 def line(kind):
-                    value, = [german(v['text']) for v in address['addressLine'] if v['type']['value'] == kind]
-                    return value
+                    value, = [v['text'] for v in address['addressLine'] if v['type']['value'] == kind]
+                    if autostrom_plus and kind == 'houseNumber':
+                        house, = [v['value'].strip() for v in value['values'] if v.get('lang') == 'de']
+                        return house
+                    return german(value)
                 current = (address['postcode'], german(address['city']), line('street'), line('houseNumber'))
                 require(site_address is None or current == site_address)
                 site_address = current
@@ -96,6 +101,8 @@ def evidence(sites):
                     point = item['aegiElectricChargingPoint']
                     native, = ids(point, 'evseId')
                     evse = key(native)
+                    if autostrom_plus:
+                        require(re.fullmatch('DEAUPE[A-Z0-9]+', evse))
                     require(re.fullmatch('DE[A-Z0-9]{3}E[A-Z0-9]{1,48}', evse) and native_keys[evse] == point_ids[point['idG']] == 1)
                     require(point['currentType']['value'] == 'dc' and point['numberOfConnectors'] == 1)
                     connector, = point['connector']
@@ -145,8 +152,11 @@ def neighbouring_pins(sites, candidates):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--input', type=Path, help='local gzipped or uncompressed copy of the complete public static offer')
-    cli.add_argument('--output', type=Path, default=Path(__file__).with_name('eround-directory.generated.json'))
+    cli.add_argument('--autostrom-plus', action='store_true', help='extract only individually identified DE*AUP outlets operated through Westfalen Weser')
+    cli.add_argument('--output', type=Path)
     args = cli.parse_args()
+    if not args.output:
+        args.output = Path(__file__).with_name('eround-autostrom.generated.json' if args.autostrom_plus else 'eround-directory.generated.json')
     if args.input:
         with args.input.open('rb') as stream:
             data = bounded(stream, MAX_PAYLOAD)
@@ -168,7 +178,7 @@ def main():
     require(all(not t.get('energyInfrastructureSiteByReference') for t in tables))
     sites = [s for table in tables for s in table['energyInfrastructureSite']]
     require(0 < len(sites) <= 100_000)
-    directory, identified = evidence(sites)
+    directory, identified = evidence(sites, args.autostrom_plus)
     require(directory)
     metadata = {'source': URL, 'license': 'CC0-1.0', 'publishedAt': publication['publicationTime'],
                 'sourceSHA256': hashlib.sha256(data).hexdigest(), 'tableIds': table_ids}

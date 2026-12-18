@@ -1,5 +1,6 @@
 import { needsGeographicProof, readGeographicSite } from "./geographic-site.js";
 import { eroundDirectoryTarget, eroundInventoryHash } from "./eround-directory.js";
+import { autostromInventoryHash, autostromOperator } from "./eround-seeds.js";
 import { eroundCatalogueTransferMilliseconds, eroundRegisterCheckMilliseconds } from "./eround-publication.js";
 import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, namedDirectoryTarget, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
@@ -36,14 +37,16 @@ export class ViaFreiClient {
         const target = await eroundDirectoryTarget(site, proofDeadline);
         if (!target) return null;
         const deadline = AbortSignal.timeout(12_000);
-        const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode };
+        const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode,
+          verifiedERound: {siteId:target.siteId, operator:target.publisherOperator, numberless:target.numberless} };
         const result = await this.transport.search(target, 1, deadline);
         const rows = searchRows(result);
         const row = rows.length === 1 ? singleCandidate(rows, verifiedSite, target.siteId) : null;
         if (!row || !identifiesTarget(row, target) || !target.matchesEquipment(row)) return null;
         const observation = readObservation(verifiedSite, row, result, this.now().toISOString());
         if (!observation) return null;
-        const full = { ...observation, ...(site.meteredPair ? {meteredPair: site.meteredPair} : {}), inventoryHash: eroundInventoryHash, ...(target.catalogueHash ? {catalogueHash:target.catalogueHash} : {}) };
+        const inventoryHash = site.registerOperator === autostromOperator ? autostromInventoryHash : eroundInventoryHash;
+        const full = { ...observation, ...(site.meteredPair ? {meteredPair: site.meteredPair} : {}), inventoryHash, ...(target.catalogueHash ? {catalogueHash:target.catalogueHash} : {}) };
         if (!site.includePowerGroups) return full;
         return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now, target.verifiedOutlets);
       }

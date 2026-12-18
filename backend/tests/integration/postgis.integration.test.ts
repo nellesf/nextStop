@@ -11,6 +11,7 @@ import { verifyViaFreiGeographicSite } from "./viafrei-geographic-site.js";
 import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
 import { verifyMeteredSiteAvailability } from "./eround-metered-availability.js";
 import { verifyIdentifiedERoundSites } from "./eround-identified-sites.js";
+import { verifyAutostromERoundSites } from "./eround-autostrom.js";
 import { verifyERoundSiteAvailability } from "./eround-site-availability.js";
 import { verifyChargePointOutletIdentity } from "./chargepoint-identity.js";
 import { verifyAllegoOutletIdentity } from "./allego-identity.js";
@@ -148,6 +149,9 @@ void test(
     });
     await context.test("exact eRound outlets validate Rösrath and Rottweil with bounded catalogue refresh",async () => {
       await verifyIdentifiedERoundSites(pool);
+    });
+    await context.test("autostrom plus requires the full eRound inventory on the selected A8 side", async () => {
+      await verifyAutostromERoundSites(pool);
     });
     await context.test("a metered pair uses only its proven whole-site eRound status", async () => {
       await verifyMeteredSiteAvailability(pool);

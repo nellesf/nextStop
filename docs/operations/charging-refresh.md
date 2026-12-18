@@ -417,6 +417,22 @@ a different address. The cached site's `catalogueHash` binds its reported counts
 to the verified version. Other register-aligned sites continue to use their
 pinned publication.
 
+For autostrom plus, run the same generator with `--autostrom-plus` to update
+the supplemental index. Use `--input` for a previously downloaded complete
+eRound file. Keep the base directory pinned so existing metered-pair proofs
+retain their original inventory hash. The shared catalogue seed combines
+both source digests. The first autostrom plus lookup after an index change
+requires a publication checked against both indexes. Concurrent site workers
+share the catalogue transfer. A site-specific report carries the supplemental
+inventory digest and the current catalogue digest.
+
+Verify Streitheimer Forst at 300 kW with six CCS outlets per side. The
+register identifies Autostrom plus GmbH and eRound names Westfalen Weser
+Ladeservice GmbH. South uses `DE*AUP*E12701*01` through `DE*AUP*E12703*02`
+and north uses `DE*AUP*E13001*01` through `DE*AUP*E13003*02`. An unknown
+ID, changed power or missing source identity must prevent a site request.
+Retain the source's stale marker even after a successful transfer.
+
 Migration 0025 creates `nextstop.viafrei_site_cache`, keyed by projection and
 register location. Check `observation` for the source ID, counts, source time,
 fetch time, source stale flag, hash and credits. A 45-second fenced lease
