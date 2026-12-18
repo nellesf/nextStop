@@ -60,14 +60,11 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
       XCTAssertEqual(result.eligibleOperatorNames, ["Numbat GmbH", "EnBW mobility+ AG und Co.KG"])
       let reading = try XCTUnwrap(outcome.initialAvailability.first { $0.key.id == parkID }?.value)
       XCTAssertEqual(reading.value.totalCount, 6)
-      let context = try XCTUnwrap(outcome.availabilityContext)
-      let selection = ChargingAvailabilitySelection(id: parkID,
-        operatorNames: ["EnBW mobility+ AG und Co.KG"], expectedChargingPoints: 2)
-      let batch = try await service.fetchAvailability(context: context, candidates: [selection])
-      let enbw = try XCTUnwrap(batch.candidates[parkID])
+      let enbw = RideAvailabilitySnapshot(outcome).availability(
+        for: result, operatorName: "EnBW mobility+ AG und Co.KG")
       XCTAssertEqual(enbw.totalCount, 2)
       XCTAssertEqual(enbw.unknownCount, 0, "Both 300 kW EVSEs have a reported operator status.")
-      let evidence = XCTAttachment(string: "\(enbw.knownAvailableCount) available of \(enbw.totalCount), \(enbw.unknownCount) unknown at \(batch.generatedAt)")
+      let evidence = XCTAttachment(string: "\(enbw.knownAvailableCount) available of \(enbw.totalCount), \(enbw.unknownCount) unknown at \(outcome.availabilityEvaluatedAt)")
       evidence.name = "Ingolstadt EnBW 300 kW"
       evidence.lifetime = .keepAlways
       add(evidence)
@@ -96,11 +93,9 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
         request: RouteSearchRequest(requestID: UUID(), route: route.polyline, criteria: criteria)))
       let operators = ["EWE Go GmbH": 4, "EnBW mobility+ AG und Co.KG": 6]
       let result = try XCTUnwrap(outcome.results.first { $0.eligibleOperatorNames == Set(operators.keys) })
-      let display = RideAvailabilityController(fetcher: service)
-      defer { display.cancel() }
-      await display.refresh(outcome)
+      let display = RideAvailabilitySnapshot(outcome)
       for (name, count) in operators {
-        let value = display.availability(for: result, operatorName: name, onDemand: true)
+        let value = display.availability(for: result, operatorName: name)
         XCTAssertEqual(value.totalCount, count, name)
         XCTAssertGreaterThan(value.knownAvailableCount + value.knownUnavailableCount, 0, name)
         let reading = XCTAttachment(string:

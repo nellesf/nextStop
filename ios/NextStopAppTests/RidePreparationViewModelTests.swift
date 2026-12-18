@@ -1019,9 +1019,8 @@ final class RidePreparationViewModelTests: XCTestCase {
     )
     let locationProvider = LocationProviderStub(result: .success(origin))
     let routePlanner = RoutePlannerStub(result: .success(route))
-    let candidateSearcher = CandidateSearcherStub(
-      result: .success(RideCandidateSearchOutcome(results: [], coverage: coverage))
-    )
+    let emptyOutcome = RideCandidateSearchOutcome(results: [], coverage: coverage)
+    let candidateSearcher = CandidateSearcherStub(result: .success(emptyOutcome))
     let viewModel = RidePreparationViewModel(
       draft: RideSearchDraft(destination: destination),
       locationProvider: locationProvider,
@@ -1037,7 +1036,7 @@ final class RidePreparationViewModelTests: XCTestCase {
     XCTAssertEqual(candidateSearcher.preparedRides, [preparedRide])
     XCTAssertEqual(
       viewModel.candidateSearchState,
-      .noResults(RideCandidateSearchOutcome(results: [], coverage: coverage))
+      .noResults(emptyOutcome)
     )
 
     await viewModel.prepareRouteAndSearch()
@@ -1209,7 +1208,7 @@ final class RidePreparationViewModelTests: XCTestCase {
 }
 
 @MainActor
-private final class LocationProviderStub: CurrentLocationProviding {
+final class LocationProviderStub: CurrentLocationProviding {
   let result: Result<Coordinate, any Error>
   private(set) var requestCount = 0
 
@@ -1224,7 +1223,7 @@ private final class LocationProviderStub: CurrentLocationProviding {
 }
 
 @MainActor
-private final class RoutePlannerStub: RoutePlanning, DrivingDistanceProviding {
+final class RoutePlannerStub: RoutePlanning, DrivingDistanceProviding {
   var result: Result<PlannedRoute, any Error>
   private(set) var receivedOrigin: Coordinate?
   private(set) var receivedDestination: Coordinate?

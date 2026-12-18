@@ -26,7 +26,7 @@ each campus or individual fine park must still meet the selected minimum count.
 Each remaining operator appears once per restaurant result with its combined EVSE
 count and one 48-point Apple Maps button. iPhone and CarPlay reuse confirmed
 charger Place IDs on device across launches while the original site evidence
-matches. Routing and availability are checked anew. Handoff uses the match and
+matches. Each search checks availability along the selected route. Handoff uses the match and
 original lookup scope to open the native Apple place by stable Place ID. The
 restaurant has a separate button whose Apple lookup runs only on tap; OSM remains
 the restaurant search predicate. CarPlay uses the same confirmed operator list,
@@ -103,6 +103,13 @@ it can receive reports.
   reports retain their full qualifying count with unknown status. The
   displayed result total sums these operator counts. See
   [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
+- iPhone and CarPlay finish availability checks before showing results. With
+  the minimum off, only the final results need a lookup. With it on, the app
+  skips parks that cannot qualify and waits for pending statuses at qualifying
+  parks even when enough points are already free. All availability requests
+  and waits share 40 seconds per search. Unresolved points remain unknown.
+  The displayed counts stay fixed while the list is open and on return.
+  Choose **Refresh search** to get a new reading.
 - A selected food chain must be within 500 m geodesic distance of the
   power-filtered fine-park navigation coordinate.
 - With a selected food chain, fine parks that match the same stable restaurant POI
@@ -130,9 +137,9 @@ it can receive reports.
 
 Staging can opt into [monthly static imports and demand-driven
 availability](docs/adr/0019-demand-driven-staging-ingestion.md). The app requests
-status while selecting parks when a minimum availability is set, or after results
-appear when it is off. Shared snapshots and worker leases replace idle live polling. Production keeps its
-existing schedule until separately released. The subsequent staging hosting
+status during the search. Shared snapshots and worker leases replace idle live
+polling. Production keeps its existing schedule until separately released.
+The subsequent staging hosting
 decision uses [Cloud Run and small Cloud SQL](docs/adr/0020-cloud-run-cloud-sql-staging.md),
 with bounded jobs and private provider caches. Application instances can scale to
 zero; the database remains running. See the [deployment and cost model](deploy/gcp-run/README.md)

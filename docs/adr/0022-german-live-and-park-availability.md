@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-07
-- Owner decision: introduce a minimum number of free EVSEs in Germany and Switzerland, count unknown EVSEs toward it, and stop live lookups as soon as the closest qualifying results are established.
+- Owner decision: introduce a minimum number of free EVSEs in Germany and Switzerland, count unknown EVSEs toward it, and stop evaluating additional parks once the closest qualifying results are established.
 
 ## Data sources
 
@@ -307,7 +307,7 @@ per-operator display and availability denominator. Bind the inventory to a
 static projection so a search, its later pages and its availability requests
 all use the same site capacity. Reassess physical capacity on every successful
 charging static import using the current operator catalogues. Between imports,
-the app continues to refresh the occupancy of those EVSEs on demand.
+the app checks the status of those EVSEs on demand during searches.
 
 At Winterbruckenweg 66 in Friedberg the register dated 2026-11-12 contains
 six IONITY installations from 2021 and six from 2024 at identical coordinates.
@@ -323,37 +323,52 @@ The optional minimum defaults to off for new and existing profiles and remains i
 
 1. Find static candidates along the actual route, apply the existing power, distance, park-size and restaurant criteria, and confirm eligible operators with the existing Apple place matcher.
 2. With the optional minimum enabled, evaluate **reported free + unknown** across all eligible operators of one charging campus. With a restaurant selected, apply the same rule to each fine park before building the final restaurant result. Occupied, reserved and out-of-service EVSEs contribute zero. Each power-qualified, deduplicated EVSE counts once.
-3. Check live status in actual driving-distance order, in batches limited by the open result slots. If a candidate fails, check the next one. Stop when five results qualify and no remaining candidate can displace the fifth. A straight-line lower bound can prove this only when it is strictly greater than the fifth driving distance. Restaurant groups may require additional static pages to establish their membership and the distance of their nearest qualifying park.
+3. With the minimum enabled, check live status in actual driving-distance order,
+   in batches limited by the open result slots. Reject a park immediately if
+   reported free plus unknown falls below the minimum. Fill its slot from the
+   next candidates. Stop considering additional parks once five results qualify
+   and no remaining candidate can displace the fifth. A straight-line lower
+   bound can prove this only when it is strictly greater than the fifth driving
+   distance. Restaurant groups may require additional static pages to establish
+   their membership and the distance of their nearest qualifying park.
+   With the minimum off, finish ranking first and request status only for the
+   surviving parks in the final results. Status then has no effect on eligibility.
 4. On iPhone and CarPlay, show availability alongside each operator's navigation
    option (owner decision, 2026-12-08). A restaurant result combines that
    operator's counts across qualifying parks. Reuse readings for the same
-   candidate and operator. The signed endpoint can return the operator breakdown
-   for a mixed park alongside the total. A missing breakdown contributes unknown
-   EVSEs to the affected operator until a separate read resolves it.
+   candidate and operator. A single selected operator can use the park reading
+   for that selection. For a mixed park use the verified breakdown returned
+   with the total. If some status is known but its breakdown is missing or
+   invalid, request the selected operators separately within the same budget.
+   Reconcile the rows before filtering. A final all-unknown total needs no
+   further lookup. Never attribute a mixed park's total to an individual operator.
 5. For display only (owner decision, 2026-12-18), when an operator has at least
    one known status, show only the reported EVSEs, including known unavailable
    ones, and the number reported free. Omit unknown EVSEs from that row and the
    displayed result total. Operators with no known status retain their full
-   qualifying count and a loading or unknown indicator. Sum the displayed rows
+   qualifying count and an unknown indicator. Sum the displayed rows
    for the park or restaurant total. The original counts still apply to all
-   filters, including the free minimum, and to refresh requests. Later display
-   updates preserve the completed search and Apple navigation targets.
+   filters, including the free minimum, and to availability requests.
 
-With the minimum enabled, a pending lookup is part of the search. If the
-confirmed free count is below the minimum and the remaining unknown points
-could bring it up to that minimum, wait for the lookup to finish or for the
-shared 40-second live check to expire before publishing results (owner decision,
-2026-12-18). The budget includes requests, retry delays, later pages, replacements
-and any restart of the signed search. Route calculations and Apple place checks
-are separate. Recheck only undecided parks, respecting the server's retry delay.
-At the deadline, retain each current reading and count the unresolved remainder
-as unknown. Do not restart the check when displaying results. Fall back to
-one read per operator only when a mixed park lacks a usable breakdown. If a
-park fails, fill its slot from the next candidates in driving-distance order.
-The search can accept a park immediately when enough points are confirmed
-free and reject it when even all unknown points would leave it short.
+On 2026-12-18 the owner approved a fixed availability snapshot for each
+completed search on iPhone and CarPlay. Finish all availability checks before
+display. If a refresh can still resolve unknown EVSEs at a park that could
+qualify, wait for that update even when the confirmed free count already meets
+the minimum. Follow each park's retry hint and any endpoint-wide backoff.
+An unknown status with no pending update needs no further wait.
 
-With the optional minimum off, availability remains informational and the app can request the live overlay after displaying the five results. The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. The app marks retained site counts when the source flags an old report or the latest fetch fails.
+One 40-second budget covers availability requests and waits across all pages,
+replacement parks, operator lookups and any restart of the signed search.
+Route calculations and Apple place checks are separate. At the deadline,
+retain valid counts, treat the unresolved remainder as unknown and stop
+requesting status. Preserve confirmed unavailable counts when applying the
+minimum. Check observation validity during search, including Swiss expiry.
+After display, keep the same counts and source warnings in the list and its
+details. Elapsed time, returning to the list and resuming the app trigger
+neither a new read nor a change to this snapshot. The driver can refresh the
+search manually to get a new snapshot.
+
+The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. The app marks retained site counts when the source flags an old report or the latest fetch fails.
 
 On Staging a separate private Cloud Run service and queue handle at most two
 site lookups concurrently (owner decision, 2026-12-18). A large catalogue
@@ -377,7 +392,7 @@ The owner approved four search optimizations on 2026-12-18.
   endpoint-wide throttling and the shared deadline. Older responses retain
   their batch-level fallback.
 - Read the park totals and operator counts together. Reuse an exact, complete
-  breakdown for the initial display. Keep the park as the unit of eligibility.
+  breakdown for the displayed snapshot. Keep the park as the unit of eligibility.
 
 ## Attribution and operations
 

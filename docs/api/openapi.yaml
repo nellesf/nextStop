@@ -39,7 +39,8 @@ paths:
       summary: Read park availability for a selected set of confirmed operators
       description: |
         Enabled by the demand-driven runtime. Prefer reportedAvailabilityContext from search when available.
-        The client can request status during its optional park eligibility check or after results are displayed.
+        The app requests status during search, before showing results. Without
+        a free-EVSE minimum it requests status only for the final results.
         Send only selected campus/fine-park IDs and their exact confirmed operator
         names; do not send original Apple lookup evidence or route geometry.
         The signed context binds the static projection, candidate mode and minimum
@@ -54,18 +55,21 @@ paths:
         inventories can signal a provider refresh when cached
         data is missing or older than 60 seconds. The acknowledgement
         has a one-second deadline. A shared lease and cooldown coalesce downloads
-        across API instances. Before display the app retries only pending parks
-        where the unresolved points can change eligibility, within a shared
-        40-second live budget. Each park respects its own retry interval. It
-        reuses operator counts from the same response for display. Older servers
-        may return only the batch-level refresh hints and the park total.
-        For the display overlay the app uses at most an
-        initial display request plus three display refresh attempts at least 10 seconds apart.
+        across API instances. When the minimum is set, the app rejects a park
+        as soon as reported free plus unknown falls below that minimum.
+        Otherwise it waits for pending updates to unknown EVSEs even if enough
+        EVSEs are already free. Each park respects its own retry interval and
+        any endpoint-wide backoff. Older servers may return only batch-level
+        refresh hints and the park total. All availability requests and waits,
+        including operator lookups, share one 40-second budget per search.
+        At the deadline the app retains valid counts and treats unresolved EVSEs
+        as unknown. Displayed counts remain fixed until a new search, including
+        when the driver returns to the list or a source reading expires.
         With reportedAvailabilityContext, German status remains current until updated or removed.
         Swiss status expires after 300 seconds. A known result has an explicit validUntil
         bounded by the signed context and any Swiss observations. The original availabilityContext
-        retains the five-minute contract for older clients. Availability
-        failure leaves displayed charging results intact. Responses are not cached
+        retains the five-minute contract for older clients. The app evaluates
+        freshness during search. Responses are not cached
         by HTTP intermediaries; selected IDs and operators are not persisted as jobs.
       security:
         - bearerAuth: []
@@ -841,8 +845,9 @@ components:
                 description: |
                   Optional complete breakdown of the same selected EVSEs at the same instant.
                   Each requested operator occurs exactly once. Counts across operators add
-                  up to the corresponding park counts. A client can request individual
-                  operator counts when the breakdown is absent.
+                  up to the corresponding park counts. If a mixed park's breakdown is
+                  absent or invalid, the app can request individual operator counts
+                  during the same search within the remaining availability budget.
                 items:
                   type: object
                   additionalProperties: false

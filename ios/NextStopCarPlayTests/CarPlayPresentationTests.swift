@@ -7,46 +7,38 @@ import XCTest
 
 @MainActor
 final class CarPlayPresentationTests: XCTestCase {
-  private let availability = RideAvailabilityController(
-    fetcher: nil, now: { Date(timeIntervalSince1970: 0) }
-  )
+  private let searchTime = Date(timeIntervalSince1970: 0)
 
-  private func staticAvailability(_ result: RouteSearchResult, _ name: String) -> ParkAvailability {
-    availability.availability(for: result, operatorName: name, onDemand: false)
-  }
-
-  func testLiveOverlayUpdatesVisibleCountsAndPreservesDestinationAndActions() throws {
+  func testResultsAndOperatorListStayFixedUntilAnotherSearchCompletes() throws {
     let result = try makeResult(
       id: "10000000-0000-4000-8000-000000000001", name: "Synthetic park",
       drivingMeters: 80_000, knownAvailable: 0, unknown: 4)
-    let outcome = RideCandidateSearchOutcome(
-      results: [result],
-      coverage: CandidateSearchCoverage(
-        status: .complete, activeSourceIDs: [], unavailableSourceIDs: [],
-        projectionUpdatedAt: .distantPast),
-      availabilityContext: "context")
+    let outcome = try makeOutcome(result, readings: [(result, "Operator", 2, 1)])
     let presenter = CarPlayPresenter(localizer: germanLocalizer())
-    let before = presenter.results(
-      outcome, criteria: SearchConfiguration.defaultCriteria, availability: staticAvailability)
-    let live = try ParkAvailability(
-      knownAvailableCount: 2, knownUnavailableCount: 1, unknownCount: 1, totalCount: 4)
-    let after = presenter.results(
-      outcome, criteria: SearchConfiguration.defaultCriteria, availability: { _, _ in live })
-    XCTAssertEqual(after.points.map(\.id), before.points.map(\.id))
-    XCTAssertEqual(after.points.map(\.coordinate), before.points.map(\.coordinate))
-    XCTAssertEqual(before.points.map(\.title), ["4 Ladepunkte"])
-    XCTAssertEqual(after.points.map(\.title), ["3 Ladepunkte"])
-    XCTAssertEqual(after.points.map(\.detailTitle), before.points.map(\.detailTitle))
-    XCTAssertEqual(after.points.map(\.subtitle), before.points.map(\.subtitle))
-    XCTAssertEqual(
-      after.points.map(\.operatorsActionTitle), before.points.map(\.operatorsActionTitle))
-    XCTAssertEqual(
-      after.points.map(\.restaurantActionTitle), before.points.map(\.restaurantActionTitle))
-    let summary = try XCTUnwrap(after.points.first?.detailSummary)
+    let criteria = SearchConfiguration.defaultCriteria
+    let display = presenter.results(outcome, criteria: criteria)
+    let point = try XCTUnwrap(display.points.first)
+    XCTAssertEqual(point.title, "3 Ladepunkte")
+    XCTAssertEqual(point.operators, [
+      CarPlayOperatorPresentation(name: "Operator", detail: "2 frei gemeldet · 3 Ladepunkte")
+    ])
+    let summary = try XCTUnwrap(point.detailSummary)
     XCTAssertTrue(summary.contains("3 passende Ladepunkte\nOperator · 2 frei gemeldet · 3 Ladepunkte"))
     XCTAssertFalse(summary.contains("unbekannt"))
-    XCTAssertEqual(result.chargingPointCount, 4)
-    XCTAssertEqual(outcome.results, [result])
+    XCTAssertEqual(point.result, result)
+    XCTAssertEqual(point.result.chargingPointCount, 4)
+
+    let refreshed = try makeOutcome(result, readings: [(result, "Operator", 1, 3)])
+    let newPoint = try XCTUnwrap(presenter.results(refreshed, criteria: criteria).points.first)
+    XCTAssertEqual(newPoint.title, "4 Ladepunkte")
+    XCTAssertEqual(newPoint.operators.first?.detail, "1 frei gemeldet · 4 Ladepunkte")
+    XCTAssertEqual(newPoint.id, point.id)
+    XCTAssertEqual(newPoint.coordinate, point.coordinate)
+    XCTAssertEqual(newPoint.detailTitle, point.detailTitle)
+    XCTAssertEqual(newPoint.subtitle, point.subtitle)
+    XCTAssertEqual(newPoint.operatorsActionTitle, point.operatorsActionTitle)
+    XCTAssertEqual(newPoint.restaurantActionTitle, point.restaurantActionTitle)
+    XCTAssertEqual(presenter.results(outcome, criteria: criteria), display)
   }
 
   func testPartiallyReportedUnavailablePointsAreStillCountedAndSingularIsLocalized() throws {
@@ -54,23 +46,18 @@ final class CarPlayPresentationTests: XCTestCase {
       id: "10000000-0000-4000-8000-000000000001", name: "Plenitude",
       drivingMeters: 80_000, knownAvailable: 0, unknown: 3,
       operators: [try OperatorChargingPointSummary(name: "Plenitude", chargingPointCount: 5)])
-    let outcome = RideCandidateSearchOutcome(
-      results: [result],
-      coverage: CandidateSearchCoverage(
-        status: .complete, activeSourceIDs: [], unavailableSourceIDs: [],
-        projectionUpdatedAt: .distantPast))
+    let outcome = try makeOutcome(result, readings: [(result, "Plenitude", 0, 2)])
     let presenter = CarPlayPresenter(localizer: germanLocalizer())
     let point = try XCTUnwrap(presenter.results(
-      outcome, criteria: SearchConfiguration.defaultCriteria, availability: staticAvailability).points.first)
+      outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
     XCTAssertEqual(point.title, "2 Ladepunkte")
     XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
       "2 passende Ladepunkte\nPlenitude · 0 frei gemeldet · 2 Ladepunkte"))
-    let one = try ParkAvailability(
-      knownAvailableCount: 0, knownUnavailableCount: 1, unknownCount: 4, totalCount: 5)
-    let changed = try XCTUnwrap(presenter.results(
-      outcome, criteria: SearchConfiguration.defaultCriteria, availability: { _, _ in one }).points.first)
-    XCTAssertEqual(changed.title, "1 Ladepunkt")
-    XCTAssertTrue(try XCTUnwrap(changed.detailSummary).contains(
+    let single = try makeOutcome(result, readings: [(result, "Plenitude", 0, 1)])
+    let one = try XCTUnwrap(presenter.results(
+      single, criteria: SearchConfiguration.defaultCriteria).points.first)
+    XCTAssertEqual(one.title, "1 Ladepunkt")
+    XCTAssertTrue(try XCTUnwrap(one.detailSummary).contains(
       "1 passender Ladepunkt\nPlenitude · 0 frei gemeldet · 1 Ladepunkt"))
   }
 
@@ -314,14 +301,12 @@ final class CarPlayPresentationTests: XCTestCase {
           transportName: "Geofabrik",
           transportURL: URL(string: "https://download.geofabrik.de/")!
         )
-      ]
+      ],
+      availabilityEvaluatedAt: searchTime
     )
 
     let presentation = CarPlayPresenter(localizer: germanLocalizer()).results(
-      outcome,
-      criteria: try makeProfile().criteria,
-      availability: staticAvailability
-    )
+      outcome, criteria: try makeProfile().criteria)
 
     XCTAssertEqual(presentation.title, "Passende Ladestopps")
     XCTAssertEqual(presentation.points.map(\.title), ["2 Ladepunkte", "4 Ladepunkte"])
@@ -348,7 +333,7 @@ final class CarPlayPresentationTests: XCTestCase {
     var filteredCriteria = try makeProfile().criteria
     filteredCriteria.minimumAvailableChargingPoints = .two
     let filtered = CarPlayPresenter(localizer: germanLocalizer()).results(
-      outcome, criteria: filteredCriteria, availability: staticAvailability)
+      outcome, criteria: filteredCriteria)
     XCTAssertEqual(filtered.points, presentation.points)
     XCTAssertEqual(presentation.coverageMessage, "Live-Daten teilweise verfügbar")
     XCTAssertEqual(presentation.attributionMessage, "© OpenStreetMap contributors")
@@ -390,34 +375,15 @@ final class CarPlayPresentationTests: XCTestCase {
       relatedCandidates: [second.candidate],
       matchingFoodPOI: foodPOI
     )
-    let outcome = RideCandidateSearchOutcome(
-      results: [groupedResult],
-      coverage: CandidateSearchCoverage(
-        status: .complete,
-        activeSourceIDs: ["bundesnetzagentur_ladesaeulenregister"],
-        unavailableSourceIDs: [],
-        projectionUpdatedAt: Date(timeIntervalSince1970: 0)
-      )
-    )
-
-    let presenter = CarPlayPresenter(localizer: germanLocalizer())
-    let aral = try ParkAvailability(
-      knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: 3, totalCount: 3)
-    let enbw = try ParkAvailability(
-      knownAvailableCount: 2, knownUnavailableCount: 0, unknownCount: 1, totalCount: 3)
-    let ionity = try ParkAvailability(
-      knownAvailableCount: 0, knownUnavailableCount: 2, unknownCount: 0, totalCount: 2)
-    let readings = ["Aral pulse": aral, "EnBW mobility+": enbw, "IONITY": ionity]
-    let availability: (RouteSearchResult, String) -> ParkAvailability = { _, name in readings[name]! }
-    let presentation = presenter.results(outcome, criteria: try makeProfile().criteria, availability: availability)
-    let loadingRows = presenter.operators(
-      for: groupedResult, isLoading: { _, name in name != "IONITY" }, availability: availability)
-    XCTAssertEqual(loadingRows.map(\.detail), [
-      "Belegung wird abgefragt … · 3 Ladepunkte",
-      "2 frei gemeldet · Weitere Belegung wird abgefragt … · 2 Ladepunkte",
-      "0 frei gemeldet · 2 Ladepunkte",
+    let outcome = try makeOutcome(groupedResult, readings: [
+      (first, "EnBW mobility+", 2, 0),
+      (first, "IONITY", 0, 2),
+      (second, "EnBW mobility+", 0, 0),
+      (second, "Aral pulse", 0, 0),
     ])
 
+    let presenter = CarPlayPresenter(localizer: germanLocalizer())
+    let presentation = presenter.results(outcome, criteria: try makeProfile().criteria)
     XCTAssertEqual(presentation.points.count, 1)
     XCTAssertEqual(presentation.points[0].title, "7 Ladepunkte")
     XCTAssertEqual(groupedResult.chargingPointCount, 8)
@@ -435,7 +401,7 @@ final class CarPlayPresentationTests: XCTestCase {
     )
     XCTAssertEqual(presentation.points[0].restaurantActionTitle, "Zum Restaurant")
     XCTAssertEqual(
-      presenter.operators(for: groupedResult, availability: availability),
+      presentation.points[0].operators,
       [
         CarPlayOperatorPresentation(
           name: "Aral pulse", detail: "0 frei gemeldet, 3 unbekannt · 3 Ladepunkte"
@@ -472,13 +438,13 @@ final class CarPlayPresentationTests: XCTestCase {
         status: .stale,
         activeSourceIDs: ["bundesnetzagentur_ladesaeulenregister"],
         unavailableSourceIDs: [],
-        projectionUpdatedAt: Date(timeIntervalSince1970: 0)
-      )
+        projectionUpdatedAt: searchTime
+      ),
+      availabilityEvaluatedAt: searchTime
     )
     let presenter = CarPlayPresenter(localizer: germanLocalizer())
 
-    let presentation = presenter.results(
-      outcome, criteria: try makeProfile().criteria, availability: staticAvailability)
+    let presentation = presenter.results(outcome, criteria: try makeProfile().criteria)
     let point = try XCTUnwrap(presentation.points.first)
 
     XCTAssertEqual(point.title, "4 Ladepunkte")
@@ -491,14 +457,41 @@ final class CarPlayPresentationTests: XCTestCase {
       "109 km Fahrstrecke\n4 passende Ladepunkte\nAral pulse · 0 frei gemeldet, 1 unbekannt · 1 Ladepunkt\nEnBW mobility+ · 0 frei gemeldet, 1 unbekannt · 1 Ladepunkt\nIONITY · 0 frei gemeldet, 1 unbekannt · 1 Ladepunkt\nTesla · 0 frei gemeldet, 1 unbekannt · 1 Ladepunkt\n150 kW oder höher"
     )
     XCTAssertEqual(
-      presenter.operators(for: result, availability: staticAvailability).map(\.name),
+      point.operators.map(\.name),
       ["Aral pulse", "EnBW mobility+", "IONITY", "Tesla"]
     )
     XCTAssertEqual(
-      presenter.operators(for: result, availability: staticAvailability).map(\.detail),
+      point.operators.map(\.detail),
       Array(repeating: "0 frei gemeldet, 1 unbekannt · 1 Ladepunkt", count: 4)
     )
     XCTAssertEqual(presentation.coverageMessage, "Ladedaten nicht aktuell")
+  }
+
+  private func makeOutcome(
+    _ result: RouteSearchResult,
+    readings: [(park: RouteSearchResult, name: String, available: Int, unavailable: Int)]
+  ) throws -> RideCandidateSearchOutcome {
+    var values: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
+    for reading in readings {
+      let selection = try XCTUnwrap(ChargingAvailabilitySelection.operatorSelections(for: reading.park)
+        .first { $0.operatorNames == [reading.name] })
+      let reported = reading.available + reading.unavailable
+      values[selection] = RideAvailabilityReading(
+        value: try ParkAvailability(
+          knownAvailableCount: reading.available, knownUnavailableCount: reading.unavailable,
+          unknownCount: selection.expectedChargingPoints - reported,
+          totalCount: selection.expectedChargingPoints,
+          lastLiveObservationAt: reported > 0 ? searchTime : nil),
+        expiresAt: searchTime.addingTimeInterval(300),
+        refreshPending: reported < selection.expectedChargingPoints)
+    }
+    return RideCandidateSearchOutcome(
+      results: [result],
+      coverage: CandidateSearchCoverage(
+        status: .complete, activeSourceIDs: [], unavailableSourceIDs: [],
+        projectionUpdatedAt: searchTime),
+      availabilityContext: "context", initialOperatorAvailability: values,
+      availabilityEvaluatedAt: searchTime)
   }
 
   private func makeProfile(foodChain: FoodChain? = .mcdonalds) throws -> UserProfile {
@@ -606,8 +599,6 @@ final class CarPlayPresentationTests: XCTestCase {
       "ride.result.matching_charging_points.one": "%lld passender Ladepunkt",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",
-      "ride.result.availability.loading": "Belegung wird abgefragt …",
-      "ride.result.availability.updating.format": "%lld frei gemeldet · Weitere Belegung wird abgefragt …",
       "ride.result.availability.partial.format": "%lld frei gemeldet, %lld unbekannt",
       "ride.results.screen.title": "Passende Ladestopps",
       "carplay.coverage.degraded": "Live-Daten teilweise verfügbar",

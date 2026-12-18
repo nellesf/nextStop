@@ -1,7 +1,7 @@
 # ADR 0019: Monthly staging imports and demand-driven availability
 
 - Status: Accepted for staging
-- Subsequent change: [ADR 0022](0022-german-live-and-park-availability.md) adds two German feeds and a pre-display lookup when a minimum availability is selected.
+- Subsequent change: [ADR 0022](0022-german-live-and-park-availability.md#search-and-presentation) covers German feeds and the timing of availability checks for all searches.
 - Date: 2026-10-04
 - Owner authorization: implement the discussed monthly static imports and live
   availability on demand in staging, validate costs early, and do not exceed the
@@ -37,10 +37,11 @@ profile, destination or installation identity. The context is stable across page
 
 The app requests availability for selected candidate IDs and confirmed operator
 names. The API recomputes deduplicated, power-qualified availability only for that
-selection. With a free-point minimum, the app checks eligibility during search
-under [ADR 0022](0022-german-live-and-park-availability.md). Otherwise iPhone
-and CarPlay can show availability after displaying results. Both discard
-abandoned-search updates and preserve the original Apple place evidence.
+selection. Under [ADR 0022](0022-german-live-and-park-availability.md#search-and-presentation),
+iPhone and CarPlay resolve availability during search within one 40-second
+budget. With the optional minimum off, only the final results need status
+requests. Both surfaces preserve the original Apple place evidence and keep
+the displayed counts fixed until the driver starts a new search.
 
 Only an actual selected Swiss EVSE can trigger a refresh. A fresh shared database
 snapshot serves concurrent requests. Data older than 60 seconds can request a

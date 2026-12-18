@@ -20,13 +20,15 @@ To check a cold JET site, use a single search for each scenario. Repeating the
 search with a warm cache can hide a timing bug. Keep the provider's observation
 time separate from the time the worker fetched it.
 
-- With a free-EVSE minimum, check that the search stays in progress while a
-  pending response could change eligibility. If the park fails, the first list
-  must already contain the next qualifying park when one exists. Reproduce this
-  without provider traffic in `RideCandidateSearchCoordinatorTests` using
-  `testColdParkThatEventuallyReportsFullIsReplacedBeforeSearchReturns`.
-- With the minimum off, open the list once and leave it visible. Record the first
-  status on the operator row and its next update within the same search.
+- With a free-EVSE minimum, check that the search waits for pending statuses
+  even at parks with enough confirmed free points. A park that fails must
+  already be replaced in the first list when another park qualifies. Run
+  `testPendingParkWithEnoughReportedFreePointsCanStillLoseItsPlaceBeforeDisplay`
+  in `RideCandidateSearchCoordinatorTests` without provider traffic.
+- With the minimum off, verify only the final results trigger availability
+  lookups and those finish before display. In both modes verify that staying
+  on the list, leaving and returning, and opening operator details trigger
+  no availability request or change in counts. Start a new search to refresh.
 
 Before handing a filter build to a driver, exercise a cold, mixed-operator
 search in the simulator with at least seven ordered parks. Hold a national

@@ -269,23 +269,27 @@ The backend first selects the candidate entity from `foodChain`: one
 projection and applies entity-wide minimum EVSE count, exact route corridor,
 origin lower bound, and, for fine parks, the exact restaurant predicate before
 stable pagination. In demand mode it returns a signed context for the separate
-availability lookup. In legacy mode it includes live counts for the selected page. The iOS application performs the operations that only
-MapKit can truthfully provide:
+availability lookup. In legacy mode it includes live counts for the selected
+page. The iOS application completes the search using MapKit for driving
+distances and Apple place confirmation.
 
-1. exact automobile distance from the current location to each candidate's same
-   power-filtered navigation coordinate;
-2. final distance-range filter;
-3. complete original grouping by stable restaurant POI ID when food is selected,
-   retaining every eligible fine park before any charger lookup;
-4. sequential bounded Apple confirmation per exact operator, counting only
-   confirmed operators and rechecking minimum EVSEs per campus or individual fine
-   park; discard units below that minimum and, if enabled, below the park-wide
-   minimum of confirmed free plus unknown EVSEs;
-5. restaurant regrouping from surviving fine parks, with confirmed counts summed
-   by exact operator name, then the final distance-only sort and five-result cap.
-   The nearest surviving fine park supplies a restaurant group's actual distance;
-   a campus keeps its original candidate distance. Later candidates replace
-   discarded results before the cap is applied.
+1. Calculate the exact driving distance from the current location to each
+   candidate's power-filtered navigation coordinate.
+2. Apply the final distance-range filter.
+3. If food is selected, group all eligible fine parks by stable restaurant POI
+   ID before any charger lookup.
+4. Confirm each exact operator through bounded, sequential Apple lookups.
+   Count only confirmed operators and recheck the minimum EVSE count per
+   campus or individual fine park. Discard units below that minimum or below
+   the optional park-wide minimum of confirmed free plus unknown EVSEs.
+5. Regroup restaurants using surviving fine parks, summing counts by exact
+   operator name. The nearest surviving fine park supplies the restaurant
+   group's actual driving distance. Each campus keeps its original distance.
+   Replace discarded results with later candidates, sort by driving distance
+   alone and keep at most five results.
+6. With the optional free-EVSE minimum off, request availability only for the
+   final results. In both modes complete the availability snapshot before
+   showing the list.
 
 Only no-food searches may stop once lower bounds prove five fully confirmed and
 count-qualified campuses. Food mode collects all candidates within the maximum
@@ -376,19 +380,27 @@ progress or straight-line distance.
 ## Stable ride snapshot
 
 The opt-in staging flow in [ADR 0019](../adr/0019-demand-driven-staging-ingestion.md)
-adds a separate availability display overlay. With the optional minimum off, after results appear only their
-surviving candidate IDs and confirmed exact operator names are sent with a signed
-static-projection/power context. A shared provider cache and privately signaled
-worker supply fresh counts without rerunning search. The overlay expires and is
-cancelled with its source screen/search; it never changes result membership,
-ordering, selection or original Apple lookup evidence. The candidate database
+uses a separate availability endpoint during search. The app sends selected
+candidate IDs and confirmed exact operator names with a signed context bound
+to the static projection, candidate mode and power threshold. A shared provider
+cache and privately signaled worker supply the readings. The candidate database
 role remains read-only. The internal worker signal is the staging-only exception
-to the listenerless worker described above. With the minimum enabled, the app uses the
-same endpoint while selecting results as specified in [ADR 0022](../adr/0022-german-live-and-park-availability.md).
-The API reads the park and operator counts together. The search tracks pending
-work per park and reuses the verified operator counts for display. Older
-responses allow a separate operator lookup. Where a restaurant groups multiple surviving parks, each row combines
-only that operator's EVSEs. Both the iPhone and CarPlay use the same breakdown.
+to the listenerless worker described above.
+
+Under [ADR 0022](../adr/0022-german-live-and-park-availability.md#search-and-presentation),
+the app immediately excludes a park if even its free and unknown EVSEs together
+cannot meet the selected minimum. For parks that could qualify, the search
+waits for pending updates to unknown EVSEs even when enough points are already
+free. Without a minimum, only the final results need availability checks.
+All availability requests and waits share a 40-second budget across pages,
+replacements and signed search retries. At expiry, valid counts stand and
+unresolved EVSEs remain unknown.
+
+The API reads the park and operator counts together. Use the selected total
+for a single operator and a validated breakdown for a mixed park. Any separate
+operator lookups needed for a missing or unusable breakdown must fit in the
+same budget. Where a restaurant groups multiple surviving parks, each row
+combines only that operator's EVSEs.
 
 [ADR 0020](../adr/0020-cloud-run-cloud-sql-staging.md) moves this opt-in staging
 runtime to separate IAM-protected Cloud Run services and small Cloud SQL. The
@@ -397,10 +409,12 @@ only a fixed provider identifier; the handler acknowledges after atomic
 publication. Scheduled bounded jobs replace idle timers, while the candidate
 database role remains read-only. [ADR 0021](../adr/0021-native-cloud-run-production-and-staging.md) extends this architecture to an independent production project and selects the stable native gateway in each environment. The existing production VM provides the controlled return path.
 
-A search creates a local `RideSearchSnapshot` containing criteria, route identity,
-candidate snapshot token, exact-distance results, and food matches. The displayed
-five are not re-ranked by background availability changes. Manual refresh creates
-a new snapshot after explicit confirmation.
+Each completed search retains the results, driving distances, food matches,
+Apple place evidence and availability counts on device. iPhone and CarPlay
+render the list and operator details from this fixed snapshot. Returning to a
+screen, resuming the app or passing a source expiry time leaves the displayed
+values unchanged and triggers no availability request. A manual search refresh
+creates a new snapshot.
 
 ## Failure boundaries
 

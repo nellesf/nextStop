@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
         71E25BAAE91D4C239C1BA101 /* ChargingAvailabilityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71E25BAAE91D4C239C1BA102 /* ChargingAvailabilityService.swift */; };
-        71E25BAAE91D4C239C1BA103 /* RideAvailabilityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71E25BAAE91D4C239C1BA104 /* RideAvailabilityController.swift */; };
+        71E25BAAE91D4C239C1BA103 /* RideAvailabilitySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71E25BAAE91D4C239C1BA104 /* RideAvailabilitySnapshot.swift */; };
         71E25BAAE91D4C239C1BA105 /* ChargingAvailabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71E25BAAE91D4C239C1BA106 /* ChargingAvailabilityTests.swift */; };
 		050E23D3B93A3C8AAD075383 /* UserErrorReportServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 406EB6483EECCF311A49216A /* UserErrorReportServiceTests.swift */; };
 		07A06DBA369465D30F84C301 /* NextStopAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46DDA3E6D59A155AE8F8449D /* NextStopAppDelegate.swift */; };
@@ -128,7 +128,7 @@
 
 /* Begin PBXFileReference section */
         71E25BAAE91D4C239C1BA102 /* ChargingAvailabilityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChargingAvailabilityService.swift; sourceTree = "<group>"; };
-        71E25BAAE91D4C239C1BA104 /* RideAvailabilityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideAvailabilityController.swift; sourceTree = "<group>"; };
+        71E25BAAE91D4C239C1BA104 /* RideAvailabilitySnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideAvailabilitySnapshot.swift; sourceTree = "<group>"; };
         71E25BAAE91D4C239C1BA106 /* ChargingAvailabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChargingAvailabilityTests.swift; sourceTree = "<group>"; };
 		052BC999E87B980D119B136E /* ApplePlaceResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplePlaceResolver.swift; sourceTree = "<group>"; };
 		074C4C58DD0F068D1D0D0E6B /* RoutePlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePlanning.swift; sourceTree = "<group>"; };
@@ -305,7 +305,7 @@
 			isa = PBXGroup;
 			children = (
 				5A825E7AD85738EBD516CC46 /* RideCandidateSearchCoordinator.swift */,
-                71E25BAAE91D4C239C1BA104 /* RideAvailabilityController.swift */,
+                71E25BAAE91D4C239C1BA104 /* RideAvailabilitySnapshot.swift */,
 				55B04819F20DF73D6E6CFD8B /* RideIntentRouter.swift */,
 				50F8127D1C6D8CA2A9AD873B /* RidePreparationView.swift */,
 				93FD9DB740858C65ADE3EEA1 /* RidePreparationViewModel.swift */,
@@ -751,7 +751,7 @@
 				436A2733A0519F0D0053C624 /* CandidateSearchRequestDTO.swift in Sources */,
 				8B0639F296A99367B2022597 /* CandidateSearchService.swift in Sources */,
                 71E25BAAE91D4C239C1BA101 /* ChargingAvailabilityService.swift in Sources */,
-                71E25BAAE91D4C239C1BA103 /* RideAvailabilityController.swift in Sources */,
+                71E25BAAE91D4C239C1BA103 /* RideAvailabilitySnapshot.swift in Sources */,
 				DBCF24C52F1F8595231851AC /* CarPlayAppleMapsLauncher.swift in Sources */,
 				7389907E5C7023E358518CDE /* CarPlayPresentation.swift in Sources */,
 				607BAC3847F580C18F2AA8C6 /* CarPlayResultPlaceResolver.swift in Sources */,

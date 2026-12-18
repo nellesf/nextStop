@@ -20,7 +20,7 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
   let initialAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading]
   let initialOperatorAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading]
   let liveCheckTimedOut: Bool
-  let availabilityRetryAt: Date?
+  let availabilityEvaluatedAt: Date
 
   init(
     results: [RouteSearchResult],
@@ -30,7 +30,7 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
     initialAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:],
     initialOperatorAvailability: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:],
     liveCheckTimedOut: Bool = false,
-    availabilityRetryAt: Date? = nil
+    availabilityEvaluatedAt: Date = Date()
   ) {
     self.results = results
     self.coverage = coverage
@@ -39,7 +39,7 @@ struct RideCandidateSearchOutcome: Equatable, Sendable {
     self.initialAvailability = initialAvailability
     self.initialOperatorAvailability = initialOperatorAvailability
     self.liveCheckTimedOut = liveCheckTimedOut
-    self.availabilityRetryAt = availabilityRetryAt
+    self.availabilityEvaluatedAt = availabilityEvaluatedAt
   }
 
   func initialReading(for selection: ChargingAvailabilitySelection) -> RideAvailabilityReading? {
@@ -222,7 +222,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
             criteria: request.criteria
           )
         {
-          return try self.outcome(
+          return try await self.outcome(
             results: batchResults,
             routingFailureLowerBounds: routingFailureLowerBounds,
             coverage: searchCoverage,
@@ -248,7 +248,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
           nextLowerBound: reachedEnd ? nil : page.candidates.last?.straightLineLowerBound
         )
       guard let nextCursor = page.nextCursor else {
-        return try outcome(
+        return try await outcome(
           results: selectedResults,
           routingFailureLowerBounds: routingFailureLowerBounds,
           coverage: searchCoverage,
@@ -260,7 +260,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       }
       if let lastLowerBound = page.candidates.last?.straightLineLowerBound {
         if lastLowerBound > upperDistance {
-          return try outcome(
+          return try await outcome(
             results: selectedResults,
             routingFailureLowerBounds: routingFailureLowerBounds,
             coverage: searchCoverage,
@@ -275,7 +275,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
           nextLowerBound: lastLowerBound,
           criteria: request.criteria
         ) {
-          return try outcome(
+          return try await outcome(
             results: selectedResults,
             routingFailureLowerBounds: routingFailureLowerBounds,
             coverage: searchCoverage,
@@ -413,11 +413,12 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       if let context {
         try await live.resolve(pending.map(\.unit), context: context, minimum: minimum)
       }
+      let checkedAt = now()
       for member in pending {
         if policy.restrictToOperators(
           member.unit, operatorNames: member.unit.eligibleOperatorNames ?? [],
           criteria: criteria,
-          availability: context == nil ? nil : live.availability(for: member.unit), now: now())
+          availability: context == nil ? nil : live.availability(for: member.unit, at: checkedAt), now: checkedAt)
           != nil
         {
           winners.insert(member.group)
@@ -432,10 +433,11 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     if let context {
       try await live.resolve(confirmedGroups, context: context, minimum: minimum)
     }
+    let evaluatedAt = live.markEvaluationTime()
     return confirmedGroups.compactMap { group in
       policy.restrictToOperators(
         group, operatorNames: group.eligibleOperatorNames ?? [], criteria: criteria,
-        availability: context == nil ? nil : live.availability(for: group), now: now())
+        availability: context == nil ? nil : live.availability(for: group, at: evaluatedAt), now: evaluatedAt)
     }.sorted(by: ChargingParkSearchPolicy.precedes)
   }
 
@@ -447,24 +449,32 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     availabilityContext: String?,
     live: SearchAvailabilityLookup,
     criteria: RideCriteria
-  ) throws -> RideCandidateSearchOutcome {
+  ) async throws -> RideCandidateSearchOutcome {
     guard let coverage, let attributions else {
       throw RideCandidateSearchError.candidateResponseInvalid
     }
+    let results = try validatedResults(
+      results, routingFailureLowerBounds: routingFailureLowerBounds, criteria: criteria)
+    if criteria.minimumAvailableChargingPoints == nil {
+      // Only the final ranking needs live data when availability cannot affect membership.
+      repeat {
+        if let availabilityContext {
+          try await live.resolve(results, context: availabilityContext, minimum: nil)
+        }
+        live.markEvaluationTime()
+      } while try live.discardExpiredReadings()
+    }
+    try Task.checkCancellation()
     let selections = Set(ChargingAvailabilitySelection.from(results))
     return RideCandidateSearchOutcome(
-      results: try validatedResults(
-        results,
-        routingFailureLowerBounds: routingFailureLowerBounds,
-        criteria: criteria
-      ),
+      results: results,
       coverage: coverage,
       attributions: attributions,
       availabilityContext: availabilityContext,
       initialAvailability: live.readings.filter { selections.contains($0.key) },
       initialOperatorAvailability: live.operatorReadings(for: selections),
       liveCheckTimedOut: live.timedOut,
-      availabilityRetryAt: live.endpointRetryAt
+      availabilityEvaluatedAt: live.evaluatedAt
     )
   }
 
@@ -601,12 +611,10 @@ private struct EnrichmentBatchOutcome: Sendable {
   let routingFailureLowerBounds: [Meters]
 }
 
-/// The exact set of confirmed operators is part of the cache key. The display can reuse
-/// a filter read only while both the signed context and the observation are current.
+/// A selection covers an exact set of confirmed operators within one signed search.
 struct RideAvailabilityReading: Equatable, Sendable {
   let value: ParkAvailability
   let expiresAt: Date
-  let refreshAfter: Date
   let refreshPending: Bool
 }
 
@@ -645,10 +653,10 @@ private final class SearchAvailabilityLookup {
   private let sleep: @MainActor (TimeInterval) async throws -> Void
   private var contextDeadline: Date?
   private lazy var pollTime = now()
+  private(set) lazy var evaluatedAt = now()
   private var unavailable = false
   private let budget: SearchAvailabilityBudget
   private(set) var timedOut = false
-  private(set) var endpointRetryAt: Date?
   private(set) var readings: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
   private var breakdowns: [ChargingAvailabilitySelection: [ChargingAvailabilitySelection: RideAvailabilityReading]] = [:]
 
@@ -675,17 +683,23 @@ private final class SearchAvailabilityLookup {
     self.budget = budget
   }
 
-  func availability(for result: RouteSearchResult) -> [UUID: ParkAvailability] {
+  @discardableResult
+  func markEvaluationTime() -> Date {
+    evaluatedAt = now()
+    return evaluatedAt
+  }
+
+  func availability(for result: RouteSearchResult, at instant: Date) -> [UUID: ParkAvailability] {
     var values: [UUID: ParkAvailability] = [:]
     for selection in ChargingAvailabilitySelection.from([result]) {
-      if let reading = readings[selection], reading.expiresAt > now() {
+      if let reading = readings[selection], reading.expiresAt > instant {
         values[selection.id] = reading.value
       }
     }
     return values
   }
 
-  func resolve(_ results: [RouteSearchResult], context: String, minimum: Int)
+  func resolve(_ results: [RouteSearchResult], context: String, minimum: Int?)
     async throws
   {
     guard let fetcher, !unavailable, !timedOut else { return }
@@ -696,6 +710,8 @@ private final class SearchAvailabilityLookup {
       let batch = Array(missing[offset..<min(offset + 50, missing.count)])
       do {
         try await resolveBatch(batch, operators: operators, fetcher: fetcher, context: context, minimum: minimum)
+        try await resolveMissingBreakdowns(
+          batch, operators: operators, fetcher: fetcher, context: context, minimum: minimum)
       } catch is SearchAvailabilityBudget.Exhausted {
         try Task.checkCancellation()
         // Keep all confirmed counts. Only the unresolved remainder qualifies
@@ -709,7 +725,11 @@ private final class SearchAvailabilityLookup {
       } catch {
         try Task.checkCancellation()
         // A failed reread cannot turn an outstanding decision into a qualifying park.
-        if batch.contains(where: { readings[$0]?.refreshPending == true }) {
+        if let minimum, batch.contains(where: {
+          guard let reading = readings[$0], reading.refreshPending else { return false }
+          return reading.value.knownAvailableCount < minimum
+            && reading.value.knownAvailableCount + reading.value.unknownCount >= minimum
+        }) {
           throw RideCandidateSearchError.candidateServiceUnavailable
         }
         // Without any pending decision, an unavailable source still contributes unknowns.
@@ -719,8 +739,63 @@ private final class SearchAvailabilityLookup {
     }
   }
 
+  /// Older servers and size-limited responses may omit the split of a park total.
+  /// Resolve it within the original search budget, before the park is filtered.
+  private func resolveMissingBreakdowns(
+    _ batch: [ChargingAvailabilitySelection], operators: [UUID: [ChargingAvailabilitySelection]],
+    fetcher: any ChargingAvailabilityFetching, context: String, minimum: Int?
+  ) async throws {
+    let parks = batch.filter { selection in
+      guard selection.operatorNames.count > 1, breakdowns[selection] == nil,
+        let value = readings[selection]?.value else { return false }
+      return value.unknownCount < value.totalCount
+        && value.knownAvailableCount + value.unknownCount >= (minimum ?? 0)
+    }
+    guard !parks.isEmpty else { return }
+    let selections = parks.flatMap { operators[$0.id] ?? [] }
+    defer {
+      for park in parks {
+        let keys = operators[park.id] ?? []
+        let details = readings.filter { keys.contains($0.key) }
+        if details.count == keys.count {
+          applyBreakdown(details, to: park)
+        }
+      }
+      for key in selections { readings[key] = nil }
+    }
+    for group in ChargingAvailabilitySelection.displayBatches(selections) {
+      try await resolveBatch(group, operators: [:], fetcher: fetcher, context: context, minimum: nil)
+    }
+  }
+
+  private func applyBreakdown(
+    _ details: [ChargingAvailabilitySelection: RideAvailabilityReading],
+    to park: ChargingAvailabilitySelection
+  ) {
+    guard let original = readings[park] else { return }
+    let known = details.values.filter { $0.value.unknownCount < $0.value.totalCount }
+    let free = known.reduce(0) { $0 + $1.value.knownAvailableCount }
+    let unavailable = known.reduce(0) { $0 + $1.value.knownUnavailableCount }
+    let unknown = park.expectedChargingPoints - free - unavailable
+    // A later partial response must not erase confirmed occupied points. A complete
+    // newer breakdown can supersede the earlier total for both filter and display.
+    guard unknown <= original.value.unknownCount,
+      unknown == 0 || unavailable >= original.value.knownUnavailableCount,
+      let expiry = known.map(\.expiresAt).min(), expiry > now(),
+      let aggregate = try? ParkAvailability(
+        knownAvailableCount: free, knownUnavailableCount: unavailable,
+        unknownCount: unknown, totalCount: park.expectedChargingPoints,
+        lastLiveObservationAt: known.compactMap(\.value.lastLiveObservationAt).max(),
+        validUntil: expiry, staleReportAt: known.compactMap(\.value.staleReportAt).min())
+    else { return }
+    readings[park] = RideAvailabilityReading(
+      value: aggregate, expiresAt: expiry,
+      refreshPending: details.values.contains(where: \.refreshPending))
+    breakdowns[park] = details
+  }
+
   func discardExpiredReadings() throws -> Bool {
-    let current = now()
+    let current = evaluatedAt
     if let contextDeadline, current >= contextDeadline {
       throw RideCandidateSearchError.candidateSnapshotExpired
     }
@@ -739,7 +814,7 @@ private final class SearchAvailabilityLookup {
 
   private func resolveBatch(
     _ selections: [ChargingAvailabilitySelection], operators: [UUID: [ChargingAvailabilitySelection]],
-    fetcher: any ChargingAvailabilityFetching, context: String, minimum: Int
+    fetcher: any ChargingAvailabilityFetching, context: String, minimum: Int?
   ) async throws {
     var schedule = Dictionary(uniqueKeysWithValues: selections.map { ($0, ScheduledCheck(nextRead: pollTime)) })
     var deadline = contextDeadline
@@ -796,16 +871,10 @@ private final class SearchAvailabilityLookup {
         try Task.checkCancellation()
         guard budget.remaining > 0 else { throw SearchAvailabilityBudget.Exhausted.timeout }
         pollTime = max(now(), pollTime)
-        endpointRetryAt = nil
         return response
       } catch {
         try Task.checkCancellation()
         guard budget.remaining > 0 else { throw SearchAvailabilityBudget.Exhausted.timeout }
-        if case .temporarilyUnavailable(let retryAfter) = error as? ChargingAvailabilityError {
-          // A 429/503 applies to the whole endpoint, including the operator
-          // breakdown the list might otherwise request on first display.
-          endpointRetryAt = now().addingTimeInterval(retryAfter)
-        }
         let offline = (error as? URLError)?.code == .notConnectedToInternet
         guard let retryAfter = ChargingAvailabilityError.retryDelay(after: error),
           failures < (retrying ? 2 : 1), retrying || !offline
@@ -830,7 +899,7 @@ private final class SearchAvailabilityLookup {
 
   private func record(
     _ response: ChargingAvailabilityBatch, for batch: [ChargingAvailabilitySelection],
-    operators: [UUID: [ChargingAvailabilitySelection]], minimum: Int
+    operators: [UUID: [ChargingAvailabilitySelection]], minimum: Int?
   ) throws -> Set<ChargingAvailabilitySelection> {
     guard Set(response.candidates.keys) == Set(batch.map(\.id)),
       batch.allSatisfy({ response.candidates[$0.id]?.totalCount == $0.expectedChargingPoints })
@@ -846,6 +915,16 @@ private final class SearchAvailabilityLookup {
         value = try ParkAvailability(
           knownAvailableCount: 0, knownUnavailableCount: 0,
           unknownCount: value.totalCount, totalCount: value.totalCount)
+      }
+      // A pending placeholder must not erase a still-valid partial reading while
+      // the source is working. Preserve its matching operator rows and expiry.
+      if refresh.pending, let previous = readings[selection], previous.expiresAt > received,
+        value.unknownCount > previous.value.unknownCount,
+        value.knownAvailableCount <= previous.value.knownAvailableCount,
+        value.knownUnavailableCount <= previous.value.knownUnavailableCount
+      {
+        pending.insert(selection)
+        continue
       }
       readings[selection] = reading(value, refresh: refresh, response: response)
       breakdowns[selection] = nil
@@ -867,8 +946,10 @@ private final class SearchAvailabilityLookup {
         }
         breakdowns[selection] = details
       }
-      if refresh.pending, value.knownAvailableCount + terminalUnknown < minimum,
-        value.knownAvailableCount + value.unknownCount >= minimum
+      // Final unknowns are already settled. For any park that could appear in the
+      // list, finish the other pending reports even if enough EVSEs are free now.
+      if refresh.pending, value.unknownCount > terminalUnknown,
+        value.knownAvailableCount + value.unknownCount >= (minimum ?? 0)
       {
         pending.insert(selection)
       }
@@ -879,10 +960,8 @@ private final class SearchAvailabilityLookup {
   private func reading(
     _ value: ParkAvailability, refresh: ChargingAvailabilityRefresh, response: ChargingAvailabilityBatch
   ) -> RideAvailabilityReading {
-    let delay = refresh.pending ? max(1, refresh.retryAfterSeconds ?? 2) : 60
     return RideAvailabilityReading(
       value: value, expiresAt: min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt),
-      refreshAfter: min(response.contextExpiresAt, response.generatedAt.addingTimeInterval(delay)),
       refreshPending: refresh.pending)
   }
 

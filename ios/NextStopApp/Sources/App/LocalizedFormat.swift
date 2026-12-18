@@ -2,7 +2,7 @@ import Foundation
 import NextStopCore
 
 /// One presentation snapshot for the operator rows and their park or restaurant total.
-/// The original counts remain available to search, refresh requests and navigation.
+/// Search and navigation keep the original counts.
 struct ChargingPointPresentation {
   struct OperatorRow: Identifiable {
     var id: String { name }
@@ -16,7 +16,6 @@ struct ChargingPointPresentation {
 
   init(
     _ result: RouteSearchResult,
-    isLoading: (RouteSearchResult, String) -> Bool = { _, _ in false },
     availability: (RouteSearchResult, String) -> ParkAvailability,
     locale: Locale = .current,
     localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
@@ -28,8 +27,7 @@ struct ChargingPointPresentation {
         name: summary.name,
         chargingPointCount: reported > 0 ? reported : summary.chargingPointCount,
         status: LocalizedFormat.availability(
-          reading, showAllUnknown: true, isLoading: isLoading(result, summary.name),
-          locale: locale, localize: localize)
+          reading, showAllUnknown: true, locale: locale, localize: localize)
       )
     }
   }
@@ -39,7 +37,6 @@ enum LocalizedFormat {
   static func availability(
     _ availability: ParkAvailability,
     showAllUnknown: Bool,
-    isLoading: Bool = false,
     locale: Locale = .current,
     localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
   ) -> String? {
@@ -47,12 +44,9 @@ enum LocalizedFormat {
     let available = Int64(availability.knownAvailableCount)
     let summary: String
     if availability.unknownCount == availability.totalCount {
-      if isLoading { return localize("ride.result.availability.loading") }
       if !showAllUnknown { return nil }
       summary = String(format: localize("ride.result.availability.partial.format"), locale: locale,
         available, Int64(availability.unknownCount))
-    } else if isLoading && !availability.isComplete {
-      summary = String(format: localize("ride.result.availability.updating.format"), locale: locale, available)
     } else {
       summary = String(format: localize("ride.result.availability.complete.format"), locale: locale, available)
     }

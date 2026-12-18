@@ -77,7 +77,9 @@ struct CarPlayOperatorPresentation: Equatable, Sendable {
 }
 
 struct CarPlayResultPresentation: Equatable, Sendable {
-  let id: UUID
+  let result: RouteSearchResult
+  var id: UUID { result.id }
+  let operators: [CarPlayOperatorPresentation]
   let coordinate: Coordinate
   let title: String
   let subtitle: String
@@ -198,31 +200,20 @@ struct CarPlayPresenter {
 
   func results(
     _ outcome: RideCandidateSearchOutcome,
-    criteria: RideCriteria,
-    isLoading: (RouteSearchResult, String) -> Bool = { _, _ in false },
-    availability: (RouteSearchResult, String) -> ParkAvailability
+    criteria: RideCriteria
   ) -> CarPlayResultsPresentation {
     precondition(outcome.results.count <= SearchConfiguration.maximumResultCount)
+    let snapshot = RideAvailabilitySnapshot(outcome)
     return CarPlayResultsPresentation(
       title: localizer.text("ride.results.screen.title"),
       points: outcome.results.map {
-        result($0, criteria: criteria, isLoading: isLoading, availability: availability)
+        result($0, criteria: criteria, snapshot: snapshot)
       },
       coverageMessage: coverageMessage(outcome.coverage),
       attributionMessage: outcome.attributions.isEmpty
         ? nil
         : outcome.attributions.map(\.notice).joined(separator: " · ")
     )
-  }
-
-  func operators(
-    for result: RouteSearchResult,
-    isLoading: (RouteSearchResult, String) -> Bool = { _, _ in false },
-    availability: (RouteSearchResult, String) -> ParkAvailability
-  ) -> [CarPlayOperatorPresentation] {
-    operators(in: ChargingPointPresentation(
-      result, isLoading: isLoading, availability: availability,
-      locale: localizer.locale, localize: localizer.text))
   }
 
   private func operators(in points: ChargingPointPresentation) -> [CarPlayOperatorPresentation] {
@@ -281,8 +272,7 @@ struct CarPlayPresenter {
   private func result(
     _ routeResult: RouteSearchResult,
     criteria: RideCriteria,
-    isLoading: (RouteSearchResult, String) -> Bool,
-    availability: (RouteSearchResult, String) -> ParkAvailability
+    snapshot: RideAvailabilitySnapshot
   ) -> CarPlayResultPresentation {
     let candidate = routeResult.candidate
     let park = candidate.park
@@ -292,12 +282,13 @@ struct CarPlayPresenter {
       Int64(roundedKilometers(candidate.actualDrivingDistance.value))
     )
     let points = ChargingPointPresentation(
-      routeResult, isLoading: isLoading, availability: availability,
+      routeResult, availability: snapshot.availability,
       locale: localizer.locale, localize: localizer.text)
     let total = points.chargingPointCount
     let matchingChargingPoints = LocalizedFormat.matchingChargingPoints(
       total, locale: localizer.locale, localize: localizer.text)
-    let operatorSummary = operators(in: points).map {
+    let rows = operators(in: points)
+    let operatorSummary = rows.map {
       localizer.format("carplay.result.operator.format", $0.name, $0.detail)
     }
     .joined(separator: "\n")
@@ -312,7 +303,8 @@ struct CarPlayPresenter {
     let title = foodPOI?.name ?? routeResult.displayName
     let coordinate = foodPOI?.coordinate ?? park.navigationCoordinate
     return CarPlayResultPresentation(
-      id: routeResult.id,
+      result: routeResult,
+      operators: rows,
       coordinate: coordinate,
       title: chargingPoints(total),
       subtitle: drivingDistance,

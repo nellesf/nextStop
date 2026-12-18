@@ -5,9 +5,7 @@ import UIKit
 
 struct RidePreparationView: View {
   @Environment(\.openURL) private var openURL
-  @Environment(\.scenePhase) private var scenePhase
   @StateObject private var viewModel: RidePreparationViewModel
-  @StateObject private var availability: RideAvailabilityController
   private let navigationLauncher: any AppleMapsLaunching
   @State private var placeResolver: any ApplePlaceResolving
 
@@ -72,10 +70,6 @@ struct RidePreparationView: View {
     )
     navigationLauncher = AppleMapsLauncher(diagnostics: diagnostics)
     _placeResolver = State(initialValue: resolver)
-    _availability = StateObject(
-      wrappedValue: RideAvailabilityController(
-        fetcher: candidatePageSearcher as? any ChargingAvailabilityFetching
-      ))
   }
 
   @MainActor
@@ -96,7 +90,6 @@ struct RidePreparationView: View {
     _viewModel = StateObject(wrappedValue: viewModel)
     self.navigationLauncher = navigationLauncher
     _placeResolver = State(initialValue: placeResolver)
-    _availability = StateObject(wrappedValue: RideAvailabilityController(fetcher: nil))
   }
 
   var body: some View {
@@ -116,9 +109,6 @@ struct RidePreparationView: View {
     )
     .navigationTitle("ride.title")
     .navigationBarTitleDisplayMode(.inline)
-    .onReceive(viewModel.$candidateSearchState) { state in
-      if case .results(let outcome) = state { availability.prepareForDisplay(outcome) }
-    }
     .task {
       await viewModel.prepareRouteAndSearch()
     }
@@ -249,8 +239,7 @@ struct RidePreparationView: View {
 
   private func resultsContent(_ outcome: RideCandidateSearchOutcome) -> some View {
     let results = outcome.results
-    let refreshIdentity = RideAvailabilityRefreshIdentity(
-      outcome: outcome, isActive: scenePhase == .active)
+    let snapshot = RideAvailabilitySnapshot(outcome)
     return VStack(alignment: .leading, spacing: 12) {
       coverageNotice(outcome.coverage)
 
@@ -259,6 +248,7 @@ struct RidePreparationView: View {
       ForEach(Array(results.enumerated()), id: \.element.applePlaceGroupID) { index, result in
         resultCard(
           result,
+          points: ChargingPointPresentation(result, availability: snapshot.availability),
           position: index + 1,
           lookupLocations: result.locationLookups
         )
@@ -277,10 +267,6 @@ struct RidePreparationView: View {
       .buttonStyle(.bordered)
       .tint(Color(.label))
     }
-    .task(id: refreshIdentity) {
-      await availability.refresh(outcome, isActive: refreshIdentity.isActive)
-    }
-    .onDisappear { availability.cancel() }
   }
 
   private func resultsHeader(count: Int) -> some View {
@@ -383,14 +369,10 @@ struct RidePreparationView: View {
   @ViewBuilder
   private func resultCard(
     _ result: RouteSearchResult,
+    points: ChargingPointPresentation,
     position: Int,
     lookupLocations: [ChargingLocationLookup]
   ) -> some View {
-    let context = viewModel.availabilityContext
-    let points = ChargingPointPresentation(
-      result,
-      isLoading: { availability.isLoading(for: $0, operatorName: $1, context: context) },
-      availability: { availability.availability(for: $0, operatorName: $1, onDemand: context != nil) })
     if let foodPOI = result.matchingFoodPOI {
       restaurantResultCard(
         result,
