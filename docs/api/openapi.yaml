@@ -50,18 +50,16 @@ paths:
         larger selections use sequential batches. Maximum body size is 128 KiB.
         Authentication matches candidate search; concurrency is separately bounded
         to two requests, and proxy ingress shares the 60/minute/IP search limit.
-        Cached data is returned immediately. Selected Swiss EVSEs, uniquely
-        identified German EVSEs and complete reviewed German operator-site
-        inventories can signal a provider refresh when cached
-        data is missing or older than 60 seconds. The acknowledgement
-        has a one-second deadline. A shared lease and cooldown coalesce downloads
-        across API instances. When the minimum is set, the app rejects a park
+        Targeted reads use fresh site tasks scoped to the signed search.
+        Polls share a reply key per target. Each targeted transfer has ten
+        seconds from actual start and one retry on timeout, subject to source
+        backoff and worker limits. When the minimum is set, the app rejects a park
         as soon as reported free plus unknown falls below that minimum.
         Otherwise it waits for pending updates to unknown EVSEs even if enough
         EVSEs are already free. Each park respects its own retry interval and
         any endpoint-wide backoff. Older servers may return only batch-level
-        refresh hints and the park total. All availability requests and waits,
-        including operator lookups, share one 40-second budget per search.
+        refresh hints and the park total. Each new batch including separate
+        operator lookups has its own polling window of up to 90 seconds.
         At the deadline the app retains valid counts and treats unresolved EVSEs
         as unknown. Displayed counts remain fixed until a new search, including
         when the driver returns to the list or a source reading expires.

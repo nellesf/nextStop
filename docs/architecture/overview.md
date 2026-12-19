@@ -402,14 +402,15 @@ the app immediately excludes a park if even its free and unknown EVSEs together
 cannot meet the selected minimum. For parks that could qualify, the search
 waits for pending updates to unknown EVSEs even when enough points are already
 free. Without a minimum, only the final results need availability checks.
-All availability requests and waits share a 40-second budget across pages,
-replacements and signed search retries. At expiry, valid counts stand and
+Each targeted read has ten seconds after admission and one retry on timeout.
+Each new batch gets an independent polling window of up to 90 seconds to
+cover dispatch, execution and transport. At expiry, valid counts stand and
 unresolved EVSEs remain unknown.
 
 The API reads the park and operator counts together. Use the selected total
 for a single operator and a validated breakdown for a mixed park. Any separate
-operator lookups needed for a missing or unusable breakdown must fit in the
-same budget. Where a restaurant groups multiple surviving parks, each row
+operator lookups needed for a missing or unusable breakdown start their own
+window. Where a restaurant groups multiple surviving parks, each row
 combines only that operator's EVSEs.
 
 [ADR 0020](../adr/0020-cloud-run-cloud-sql-staging.md) moves this opt-in staging

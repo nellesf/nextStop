@@ -75,13 +75,15 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
       (snapshot_id,provider_id,provider_evse_key,native_identity,availability_state,observed_at,source_reference)
       SELECT $1,'enbw',k,k,'available',$2,'{}' FROM unnest($3::text[]) k`,[previous,now,keys]);
     let calls = 0;
-    const complete = async (outcome: "first" | "changed" | "offline", anonymous = true) => {
+    const complete = async (outcome: "first" | "changed" | "offline", anonymous = true, queuedMs = 0) => {
       const job = jobs.at(-1)!;
+      let workerTime = new Date(+now + queuedMs);
       assert.ok(job.providerId === "enbw" && job.locationId === "309434" && job.inventoryHash===(anonymous ? hash : undefined));
       const failures:unknown[] = [];
       const run = () => publishSiteStatus(pool,job,{
         german:{read:()=>{
           calls++;
+          if (queuedMs) workerTime = new Date(+workerTime + 19_000);
           if (outcome==="offline") throw new Error("offline");
           return Promise.resolve(keys.map((providerEVSEKey,i)=>({providerEVSEKey,nativeIdentity:providerEVSEKey,
             state: i===2 || (i===3 && outcome==="changed") ? "occupied" as const:"available" as const,
@@ -89,14 +91,15 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
               qualityTier:"operator" as const,contentHash:hash,observedAt:publishedAt,fetchedAt:timestamp}})));
         }},
         swiss:{readTargeted:()=>assert.fail()},viaFrei:{read:()=>assert.fail()},
-      },error=>failures.push(error),()=>now);
+      },error=>failures.push(error),()=>workerTime);
       await run();
       await run(); // delivery retry must not call the provider twice
       assert.equal(failures.length,outcome==="offline" ? 1:0);
     };
     const first=request(), next=request(), failure=request(), lowerPower=request(150);
     assert.deepEqual(await read(first),[true,2,0,0,2]);
-    await complete("first");
+    // Admission after 39 s must still permit a 10 s timeout and a 9 s retry.
+    await complete("first", true, 39_000);
     assert.deepEqual(await read(first),[false,2,1,1,0]);
     assert.deepEqual(await read(next),[true,2,0,0,2]);
     await complete("changed");

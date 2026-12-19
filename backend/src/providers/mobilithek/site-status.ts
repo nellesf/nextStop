@@ -3,7 +3,7 @@ import { germanLiveProviderIds, type GermanLiveProviderId, type LiveProviderId,
   type NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import { readNearbySites, type GermanNearbySites } from "./nearby-sites.js";
 import { list, LiveObservations, ocpiStatus, record, relayEVSEKey, sourceInstant } from "./observations.js";
-import { readJSON } from "./read-json.js";
+import { readLiveJSON } from "./read-json.js";
 import { RelayError } from "./relay-diagnostics.js";
 import { withRelayBackoff } from "./relay-pages.js";
 import { verifyReportedSiteInventories } from "./reviewed-sites.js";
@@ -12,7 +12,6 @@ import { providers, relayBase, relaySourceMetadata } from "./sources.js";
 import { TransferSlot } from "./transfer-slot.js";
 
 const sourceMetadataLifetimeMs = 60_000;
-const lookupTimeoutMs = 6_000;
 const maxBytes = 1_024 * 1_024;
 const maxOutlets = 256;
 
@@ -75,7 +74,7 @@ export class GermanSiteStatusClient {
     return this.metadataSlot.run(signal, async () => {
       const age = this.metadata ? +this.now() - this.metadata.checkedAt : Infinity;
       if (this.metadata && age >= 0 && age < sourceMetadataLifetimeMs) return this.metadata.payload;
-      const payload = await readJSON(relayBase + "/v1/sources", this.fetcher, signal, maxBytes);
+      const payload = await readLiveJSON(relayBase + "/v1/sources", this.fetcher, signal, maxBytes);
       this.metadata = { checkedAt: +this.now(), payload };
       return payload;
     });
@@ -92,9 +91,8 @@ export class GermanSiteStatusClient {
   }
 
   async discover(center: GeographicCoordinate, signal: AbortSignal): Promise<GermanNearbySites> {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(lookupTimeoutMs)]);
-    return readNearbySites(center, deadline, {
-      now: this.now, fetcher: this.fetcher, sources: () => this.sources(deadline),
+    return readNearbySites(center, signal, {
+      now: this.now, fetcher: this.fetcher, sources: () => this.sources(signal),
       readings: (provider, site, catalogue, fetchedAt) => {
         liveRevision(catalogue, provider, fetchedAt);
         return this.readings(provider, String(site.id), site, catalogue, fetchedAt);
@@ -109,12 +107,11 @@ export class GermanSiteStatusClient {
       (expectedInventoryHash !== undefined && !/^[a-f0-9]{64}$/u.test(expectedInventoryHash))) {
       throw new RelayError("invalid_row", "Invalid operator site demand.");
     }
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(lookupTimeoutMs)]);
-    const catalogue = await this.sources(deadline);
+    const catalogue = await this.sources(signal);
     const revision = liveRevision(catalogue, provider, this.now().toISOString());
     const url = relayBase + "/ocpi/3.0/locations/" + locationId;
-    const site = record(await readJSON(url, this.fetcher, deadline, maxBytes));
-    deadline.throwIfAborted();
+    const site = record(await readLiveJSON(url, this.fetcher, signal, maxBytes));
+    signal.throwIfAborted();
     if (site.id !== locationId || site.source !== providers[provider].relay || site.publish !== true || site.country !== "DEU") {
       throw new RelayError("invalid_row", "Operator site identity or scope changed.");
     }

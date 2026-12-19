@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
+import { withLiveLookupTimeout } from "../../domain/live-lookup.js";
 import type { NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import { maximumSwissRefreshEVSEs } from "../../application/live-refresh-request.js";
 import { downloadOcpiLocations, importedStatusIndex, ocpiLocationIndex } from "./ocpi-locations.js";
 import { locationsURL } from "./ocpi-location-client.js";
 import { ichTankeStromDescriptor as provider } from "./descriptor.js";
 import { downloadOcpiStatus, downloadOcpiStatusChanges, normalizeOcpiStatus, ocpiStatusKey,
-  OcpiStatusRateLimitError } from "./ocpi-status.js";
+  OcpiStatusRateLimitError, type OcpiStatusKey } from "./ocpi-status.js";
 
 type Directory = { index: ReturnType<typeof ocpiLocationIndex>; hash: string };
 type Options = {
@@ -62,6 +63,20 @@ export class SwissLiveClient {
     return this.directory;
   }
 
+  // Only retry this EVSE. A throttled peer must be able to veto the retry
+  // before the current pair finishes, without cancelling a completed status.
+  private status(id: OcpiStatusKey, signal: AbortSignal) {
+    return withLiveLookupTimeout(signal, async attempt => {
+      if (+this.now() < this.retryAt) throw new OcpiStatusRateLimitError();
+      try {
+        return await (this.options.status ?? downloadOcpiStatus)(id, { signal: attempt, now: this.now });
+      } catch (error) {
+        if (error instanceof OcpiStatusRateLimitError) this.retryAt = +this.now() + error.retryAfterSeconds * 1_000;
+        throw error;
+      }
+    }, (_, timedOut) => timedOut && +this.now() >= this.retryAt);
+  }
+
   /** Each selected EVSE gets a fresh status request, even after a previous miss. */
   async readTargeted(
     keys: readonly string[], signal: AbortSignal, staticIdentities?: readonly unknown[],
@@ -70,20 +85,19 @@ export class SwissLiveClient {
         keys.some(key => typeof key !== "string" || !/^[A-Z0-9]{4,64}$/u.test(key))) {
       throw new Error("Invalid Swiss demand.");
     }
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(workerDeadline)]);
-    deadline.throwIfAborted();
+    signal.throwIfAborted();
     if (+this.now() < this.retryAt) throw new OcpiStatusRateLimitError();
     const observations: NormalizedAvailabilityObservation[] = [];
     try {
-      const directory = await this.identities(deadline, staticIdentities);
+      const directory = await this.identities(AbortSignal.any([signal, AbortSignal.timeout(workerDeadline)]), staticIdentities);
       const requested = [...new Set<string>(keys)].sort();
       for (let i = 0; i < requested.length; i += concurrentRequests) {
-        deadline.throwIfAborted();
+        signal.throwIfAborted();
         const chunk = requested.slice(i, i + concurrentRequests);
         const responses = await Promise.allSettled(chunk.map(async key => {
           const id = directory.index.get(key);
           if (!id) return this.unknown(key, directory, "unmapped");
-          const record = await (this.options.status ?? downloadOcpiStatus)(id, { signal: deadline, now: this.now });
+          const record = await this.status(id, signal);
           if (!record) return this.unknown(key, directory, "not_found");
           if (ocpiStatusKey(record) !== ocpiStatusKey(id)) throw new Error("Swiss status identity changed.");
           return normalizeOcpiStatus(record, id.nativeIdentity);
@@ -93,9 +107,11 @@ export class SwissLiveClient {
           throw new OcpiStatusRateLimitError();
         }
       }
-      deadline.throwIfAborted();
+      signal.throwIfAborted();
     } catch (error) {
-      if (error instanceof OcpiStatusRateLimitError) this.retryAt = +this.now() + error.retryAfterSeconds * 1_000;
+      if (error instanceof OcpiStatusRateLimitError && +this.now() >= this.retryAt) {
+        this.retryAt = +this.now() + error.retryAfterSeconds * 1_000;
+      }
       // Preserve already confirmed unavailable points if the remaining requests time out.
       if (!observations.length) throw error;
     }

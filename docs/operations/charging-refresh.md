@@ -31,7 +31,7 @@ worker response. A second search within the same minute must produce a
 different task name for the same site, including after failure. Verify that
 neither national snapshots nor old ViaFrei counts answer the request.
 The worker claims an opaque reply key before contacting the source. It
-completes failed reads as unknown. Replies expire after 60 seconds and
+completes failed reads as unknown. Replies expire after 100 seconds and
 subsequent worker calls delete expired rows in bounded batches. The API
 has read-only access. Backups and handoffs exclude the reply data.
 
@@ -57,7 +57,12 @@ search or a successful HTTP response alone cannot establish this result.
 - One signed search must create at most one German task per distinct public
   target, even on different API instances. Check the private task boundary in
   `site-status-task.test.ts` and the PostGIS fixtures for Augsburg, JET and BFE.
-- The filter spends at most 40 seconds on availability across all batches.
+- Simulate a queued site, a stalled response body and an independent replacement
+  batch. Each targeted transfer gets ten seconds after admission and one retry
+  on timeout. A queued retry must release the relay first. Check that the
+  worker has up to 40 seconds after dispatch even after a long queue wait.
+  The app stops waiting after 90 seconds per batch (40 for admission, 40 for
+  execution and 10 for transport), or earlier as soon as the answer is final.
   At expiry, verify occupied points still count zero and only unresolved points
   count as unknown. Check the first five results and per-operator rows. The
   list must not restart polling after the deadline.
@@ -400,9 +405,9 @@ only public infrastructure coordinates, a fixed 1 km radius, a result limit
 and the response language. When several records are returned, a second query
 at the matched public station isolates the attribution. If the first response reaches its ten-site limit for JET,
 verify the same Monta site in the complete operator directory before isolating
-it. EDRI permits unnamed sites, which this directory would omit. All calls share a
-12-second deadline. If the socket closes during a search transfer, the worker can
-repeat that search step once within the same deadline for the entire site lookup.
+it. EDRI permits unnamed sites, which this directory would omit. Each search
+transfer has ten seconds. A timeout or interrupted socket can repeat the
+affected step once, with one shared retry per site.
 Each worker allows two concurrent site reads and up to
 twelve site reads per minute. It honors HTTP 429 backoff. Idle sites produce
 no polling traffic.
@@ -460,8 +465,8 @@ private worker issues a HEAD to eRound's public static offer at most once per
 a changed version. The body is streamed with a 32 MiB wire limit and 192 MiB
 decoded limit. The register check has 28 seconds. The shared catalogue check
 has up to 90 more seconds for HEAD, GET and validation, with a 105-second
-catalogue lease. The subsequent individual status read retains its 12-second
-deadline. Check `nextstop.eround_catalogue` for `known_version`,
+catalogue lease. The subsequent individual status read uses the ten-second
+transfer timeout. Check `nextstop.eround_catalogue` for `known_version`,
 `verified_version`, `published_at`, `checked_at`, and `body_hash`. Its site
 entries retain possible competing pins. A transfer failure backs off for five
 minutes. Replaced evidence and publications older than 48 hours cannot certify

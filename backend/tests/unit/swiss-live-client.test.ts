@@ -88,6 +88,67 @@ void test("a new search repeats all Swiss requests after known values, misses an
   assert.deepEqual(seen, ["0", "1", "2", "0", "1", "2"]);
 });
 
+void test("only a timed-out Swiss outlet retries, without losing verified peers or refetching the directory", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let directories = 0;
+  const seen: string[] = [];
+  const client = new SwissLiveClient({ now, locations: () => { directories++; return locations(); },
+    status: async (id, options) => {
+      const attempt = options?.signal;
+      assert.ok(attempt && !attempt.aborted);
+      seen.push(id.evse_uid);
+      if (id.evse_uid === "1" || (id.evse_uid === "2" && seen.filter(uid => uid === "2").length === 1)) {
+        // Let the parallel request complete before advancing the local clock.
+        await new Promise(resolve => setImmediate(resolve));
+        t.mock.timers.tick(9_999);
+        assert.equal(attempt.aborted, false);
+        t.mock.timers.tick(1);
+        attempt.throwIfAborted();
+        return assert.fail("Missing timeout signal.");
+      }
+      return row(id, id.evse_uid === "0" ? "CHARGING" : "AVAILABLE");
+    } });
+  const values = await client.readTargeted(ids.slice(0, 3), new AbortController().signal);
+  assert.deepEqual(values.map(o => [o.providerEVSEKey, o.state]), [[ids[0], "occupied"], [ids[2], "available"]]);
+  assert.deepEqual(seen, ["0", "1", "1", "2", "2"]);
+  assert.equal(directories, 1);
+});
+
+void test("an outer Swiss cancellation stops further chunks and never retries", async () => {
+  const caller = new AbortController();
+  let calls = 0;
+  let cancelled = false;
+  const client = new SwissLiveClient({ now, locations, status: async (id, options) => {
+    if (++calls === 1) return row(id);
+    await new Promise(resolve => setImmediate(resolve));
+    caller.abort(new DOMException("Search ended", "TimeoutError"));
+    cancelled = options?.signal?.aborted === true;
+    options?.signal?.throwIfAborted();
+    return assert.fail("Cancellation was not forwarded.");
+  } });
+  const partial = await client.readTargeted(ids, caller.signal);
+  assert.deepEqual(partial.map(o => o.state), ["occupied"]);
+  assert.equal(cancelled, true);
+  assert.equal(calls, 2);
+});
+
+void test("a Swiss rate limit stops the concurrent outlet's timeout retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0;
+  const client = new SwissLiveClient({ now, locations, status: async (id, options) => {
+    calls++;
+    if (id.evse_uid === "0") throw new OcpiStatusRateLimitError();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(10_000);
+    options?.signal?.throwIfAborted();
+    return row(id);
+  } });
+  const signal = new AbortController().signal;
+  await assert.rejects(client.readTargeted(ids, signal), OcpiStatusRateLimitError);
+  await assert.rejects(client.readTargeted(ids, signal), OcpiStatusRateLimitError);
+  assert.equal(calls, 2);
+});
+
 void test("parallel searches on legacy projections share a cold directory but fetch separate statuses", async () => {
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof locations>>>();
   const signal = new AbortController().signal;

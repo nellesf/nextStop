@@ -27,7 +27,6 @@ export class ViaFreiClient {
 
   async read(site: ViaFreiSite, signal?: AbortSignal): Promise<ViaFreiObservation | null> {
     signal?.throwIfAborted();
-    const timeout = (ms: number) => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
     const now = this.now().getTime();
     while (this.started.length && this.started[0]! <= now - 60_000) this.started.shift();
     if (this.active >= maximumConcurrentReads || this.started.length >= maximumReadsPerMinute) {
@@ -36,11 +35,14 @@ export class ViaFreiClient {
     this.active++;
     this.started.push(now);
     try {
+      // One identity per admitted site, even when two reads share a caller's
+      // cancellation signal. Each actual transport starts its own timeout.
+      const deadline = AbortSignal.any(signal ? [signal] : []);
       if (site.operator === "eround") {
-        const proofDeadline = timeout(eroundRegisterCheckMilliseconds + eroundCatalogueTransferMilliseconds);
+        const proofDeadline = AbortSignal.any([deadline,
+          AbortSignal.timeout(eroundRegisterCheckMilliseconds + eroundCatalogueTransferMilliseconds)]);
         const target = await eroundDirectoryTarget(site, proofDeadline);
-        if (!target) return await readERoundGroup(site, this.transport, proofDeadline, this.now);
-        const deadline = timeout(12_000);
+        if (!target) return await readERoundGroup(site, this.transport, proofDeadline, this.now, deadline);
         const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode,
           verifiedERound: {siteId:target.siteId, operator:target.publisherOperator, numberless:target.numberless} };
         const result = await this.transport.search(target, 1, deadline);
@@ -54,7 +56,6 @@ export class ViaFreiClient {
         if (!site.includePowerGroups) return full;
         return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now, target.verifiedOutlets);
       }
-      const deadline = timeout(12_000);
       if (site.operator === "vaylens") {
         const directory = await this.transport.search(site, candidateLimit, deadline, "LEW");
         if (new Set(site.registerPoints?.map(p => p.powerKW)).size > 1) {

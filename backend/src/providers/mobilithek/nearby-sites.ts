@@ -4,7 +4,7 @@ import {
   type GermanLiveProviderId, type GermanSiteInventory, type NormalizedAvailabilityObservation,
 } from "../../domain/live-provider.js";
 import { record, sourceInstant } from "./observations.js";
-import { readJSON } from "./read-json.js";
+import { readLiveJSON } from "./read-json.js";
 import { RelayError } from "./relay-diagnostics.js";
 import { GermanSiteCatalogue, maximumStaticImportAgeMs } from "./site-inventories.js";
 import { providers, relayBase, relaySourceMetadata } from "./sources.js";
@@ -68,7 +68,7 @@ export async function readNearbySites(center: GeographicCoordinate, signal: Abor
   const url = nearbyURL(center);
   const metadata = await client.sources();
   const sourceRevisions = revisions(metadata, client.now().toISOString());
-  const page = record(await readJSON(url.href, client.fetcher, signal, maximumPageBytes));
+  const page = record(await readLiveJSON(url.href, client.fetcher, signal, maximumPageBytes));
   signal.throwIfAborted();
   const fetchedAt = client.now().toISOString();
   if (!Array.isArray(page.items) || page.total_count !== page.items.length ||

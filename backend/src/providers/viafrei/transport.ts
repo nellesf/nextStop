@@ -1,5 +1,6 @@
 import { record } from "../mobilithek/observations.js";
 import type { GeographicCoordinate } from "../../domain/geodesy.js";
+import { withLiveLookupTimeout } from "../../domain/live-lookup.js";
 import { viaFreiRadiusKm } from "./sources.js";
 
 const endpoint = "https://mcp.viafrei.de/mcp";
@@ -68,7 +69,7 @@ export class TemporaryViaFreiFailure extends Error {}
 /** A missing source response and a delivered, contradictory response require different cache treatment. */
 export function viaFreiTransportUnavailable(error: unknown, deadline?: AbortSignal): boolean {
   if (error instanceof TemporaryViaFreiFailure || (deadline?.aborted && error === deadline.reason) ||
-      (deadline === undefined && error instanceof DOMException && error.name === "TimeoutError") || interruptedSocket(error)) return true;
+      (error instanceof DOMException && error.name === "TimeoutError") || interruptedSocket(error)) return true;
   if (!(error instanceof TypeError) || !error.cause || typeof error.cause !== "object" || !("code" in error.cause)) return false;
   return ["ECONNREFUSED","ETIMEDOUT","ENETUNREACH","EHOSTUNREACH","ENOTFOUND","EAI_AGAIN",
     "UND_ERR_CONNECT_TIMEOUT","UND_ERR_HEADERS_TIMEOUT","UND_ERR_BODY_TIMEOUT"].includes(String(error.cause.code));
@@ -76,19 +77,19 @@ export function viaFreiTransportUnavailable(error: unknown, deadline?: AbortSign
 
 export class ViaFreiTransport {
   private session: Promise<string> | undefined;
-  // ViaFreiClient uses one deadline for all searches belonging to a single public site.
-  private readonly retriedDeadlines = new WeakSet<AbortSignal>();
+  // All transfers for one public site share a single retry, including socket loss.
+  private readonly retriedSites = new WeakSet<AbortSignal>();
   private nextId = 0;
   private retryAt = 0;
   constructor(private readonly fetcher: typeof fetch, private readonly now: () => Date) {}
 
   private async post(message: object, signal: AbortSignal, session?: string): Promise<Response> {
+    signal.throwIfAborted();
     if (this.now().getTime() < this.retryAt) throw new TemporaryViaFreiFailure("ViaFrei requested backoff.");
     const response = await this.fetcher(endpoint, { method: "POST", redirect: "error", signal,
       headers: session ? { ...headers, "mcp-session-id": session, "mcp-protocol-version": protocol } : headers,
       body: JSON.stringify({ jsonrpc: "2.0", ...message }) });
     if (!response.ok || (response.url !== "" && response.url !== endpoint)) {
-      await response.body?.cancel();
       if (response.status === 404 && session) this.session = undefined;
       if (response.status === 429) {
         const now = this.now().getTime();
@@ -96,6 +97,7 @@ export class ViaFreiTransport {
         const until = delay && /^\d+$/u.test(delay) ? now + Number(delay) * 1000 : Date.parse(delay ?? "");
         this.retryAt = Number.isFinite(until) && until > now ? until : now + 60_000;
       }
+      await response.body?.cancel();
       if (response.status === 408 || response.status === 429 || (response.status >= 500 && response.status <= 599)) {
         throw new TemporaryViaFreiFailure("ViaFrei is temporarily unavailable.");
       }
@@ -120,15 +122,21 @@ export class ViaFreiTransport {
   }
 
   async search(site: GeographicCoordinate, limit: number, signal: AbortSignal, operator?: "JET" | "LEW", minimumPowerKW?: number): Promise<Readonly<Record<string, unknown>>> {
-    this.session ??= this.initialize(signal).catch((error: unknown) => { this.session = undefined; throw error; });
+    signal.throwIfAborted();
+    const retry = (error: unknown, timedOut: boolean) => {
+      if (this.retriedSites.has(signal) || this.now().getTime() < this.retryAt ||
+          error instanceof TemporaryViaFreiFailure || (!timedOut && !interruptedSocket(error))) return false;
+      this.retriedSites.add(signal);
+      return true;
+    };
+    // The shared session is established before timing a location request.
+    // A slow follow-up must not repeat a successful directory or group call.
+    this.session ??= withLiveLookupTimeout(signal, attempt => this.initialize(attempt),
+      (error, timedOut) => timedOut && retry(error, timedOut))
+      .catch((error: unknown) => { this.session = undefined; throw error; });
     const session = await this.session;
-    try {
-      return await this.searchOnce(site, limit, signal, session, operator, minimumPowerKW);
-    } catch (error) {
-      if (!interruptedSocket(error) || signal.aborted || this.retriedDeadlines.has(signal)) throw error;
-      this.retriedDeadlines.add(signal);
-      return this.searchOnce(site, limit, signal, session, operator, minimumPowerKW);
-    }
+    return withLiveLookupTimeout(signal,
+      attempt => this.searchOnce(site, limit, attempt, session, operator, minimumPowerKW), retry);
   }
 
   private async searchOnce(site: GeographicCoordinate, limit: number, signal: AbortSignal, session: string, operator?: "JET" | "LEW", minimumPowerKW?: number):

@@ -1,10 +1,19 @@
 import { gunzipSync } from "node:zlib";
+import { withLiveLookupTimeout } from "../../domain/live-lookup.js";
 import { RelayError } from "./relay-diagnostics.js";
 import type { TransferSlot } from "./transfer-slot.js";
 
 /** A worker can discard a partial generation, but its transfer still consumes the task's budget. */
 export interface DownloadByteBudget {
   remainingBytes: number;
+}
+
+/** Search-time requests only. Bulk imports keep their own budgets and retry policy. */
+export function readLiveJSON(url: string, fetcher: typeof fetch & { readonly transferSlot?: TransferSlot },
+  signal: AbortSignal, limit: number): Promise<unknown> {
+  const slot = fetcher.transferSlot;
+  return withLiveLookupTimeout(signal, attempt => readResponse(url, fetcher, attempt, limit),
+    undefined, slot && (begin => slot.run(signal, begin)));
 }
 
 export function readJSON(url: string, fetcher: typeof fetch & { readonly transferSlot?: TransferSlot },

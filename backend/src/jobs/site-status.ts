@@ -35,6 +35,9 @@ export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, source
   report: (error: unknown) => void, now: () => Date = () => new Date()) {
   const started = now();
   if (task.deadline <= +started || task.deadline > +started + siteStatusLimits.taskSeconds * 1_000 + siteStatusLimits.clockSkewMilliseconds) return;
+  // The envelope expires for admission. Once dispatched, Cloud Tasks starts
+  // its own clock. Waiting in the queue must not shorten a provider attempt.
+  const finishBy = +started + siteStatusLimits.taskSeconds * 1_000;
   await pool.query(`DELETE FROM nextstop.site_status_receipts WHERE receipt_key IN (
     SELECT receipt_key FROM nextstop.site_status_receipts WHERE expires_at <= $1
     ORDER BY expires_at LIMIT ${siteStatusLimits.cleanupBatch} FOR UPDATE SKIP LOCKED)`, [started]);
@@ -44,11 +47,12 @@ export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, source
   if (!claim.rowCount) return;
   let payload: object = {};
   try {
-    const remaining = task.deadline - +now();
+    // Let grouped reads publish completed EVSEs even when a sibling stalls.
+    const remaining = finishBy - +now() - siteStatusLimits.publicationReserveMilliseconds;
     if (remaining > 0) payload = await readSite(pool, task, sources, AbortSignal.timeout(remaining), now, report);
   } catch (error) {
     report(error);
   }
   await pool.query(`UPDATE nextstop.site_status_receipts SET payload=$2 WHERE receipt_key=$1 AND payload ? 'pending'`,
-    [task.receiptKey, JSON.stringify(+now() <= task.deadline ? payload : {})]);
+    [task.receiptKey, JSON.stringify(+now() <= finishBy ? payload : {})]);
 }

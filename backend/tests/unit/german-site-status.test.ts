@@ -254,3 +254,75 @@ void test("nearby searches share cooldown, require healthy static sources and is
   assert.equal(result.siteInventories.length, 1);
   await assert.rejects(result.observations("enbw", "309434"), { reason: "source_unhealthy" });
 });
+
+void test("a stalled body releases the slot before retry and a queued operator gets its own full timeout", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  const order: string[] = [];
+  const reader = new GermanSiteStatusClient({ now, fetchImplementation: async (url, options) => {
+    if (url === metadataURL) return Response.json(sources());
+    const attempt = options?.signal;
+    assert.ok(attempt);
+    assert.ok(typeof url === "string");
+    const id = url.split("/").at(-1)!;
+    order.push(id);
+    if (order.length === 1) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("{"));
+          attempt.addEventListener("abort", () => controller.error(attempt.reason), { once: true });
+        },
+      }), { headers: { "content-type": "application/json" } });
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, 9_000));
+    attempt.throwIfAborted();
+    return Response.json(id === "309434" ? augsburg() : {
+      ...augsburg(), id, source: providers.ionity_ecomovement.relay,
+      charging_pool: [{ evses: [outlet("DE*FAS*E123456", "1", 300, "AVAILABLE")] }],
+    });
+  } });
+  const both = Promise.all([reader.read("enbw", "309434", signal), reader.read("ionity_ecomovement", "326863", signal)]);
+  await flush();
+  t.mock.timers.tick(9_999);
+  await flush();
+  assert.deepEqual(order, ["309434"]);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.deepEqual(order, ["309434", "326863"]);
+  t.mock.timers.tick(9_000);
+  await flush();
+  assert.deepEqual(order, ["309434", "326863", "309434"]);
+  t.mock.timers.tick(9_000);
+  const [enbw, fastned] = await both;
+  assert.equal(enbw.length, 4);
+  assert.equal(fastned[0]?.state, "available");
+});
+
+void test("a second timeout finishes the lookup and caller cancellation never causes a retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  let attempts = 0;
+  const reader = new GermanSiteStatusClient({ now, fetchImplementation: (url, options) => {
+    if (url === metadataURL) return Promise.resolve(Response.json(sources()));
+    attempts++;
+    const active = options?.signal;
+    assert.ok(active);
+    return new Promise<Response>((_, reject) => {
+      active.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    });
+  } });
+  const failed = assert.rejects(reader.discover(registerPin, signal), { name: "TimeoutError" });
+  await flush();
+  t.mock.timers.tick(10_000);
+  await flush();
+  assert.equal(attempts, 2);
+  t.mock.timers.tick(10_000);
+  await failed;
+  assert.equal(attempts, 2);
+  const caller = new AbortController();
+  const stopped = assert.rejects(reader.read("enbw", "309434", caller.signal), { name: "AbortError" });
+  await flush();
+  caller.abort();
+  await stopped;
+  assert.equal(attempts, 3);
+});

@@ -39,6 +39,10 @@ function mock(results: readonly unknown[], fetchedAt = now) {
     assert.equal(new Headers(options?.headers).get("mcp-session-id"), "test-session");
     if (message.method === "notifications/initialized") return Promise.resolve(new Response(null, { status: 202 }));
     const raw = results[reads++];
+    if (typeof raw === "function") {
+      assert.ok(options?.signal);
+      return (raw as (attempt: AbortSignal) => Promise<Response>)(options.signal);
+    }
     if (raw instanceof Response) return Promise.resolve(raw);
     if (raw instanceof Error) return Promise.reject(raw);
     const { metadataOverride, ...structuredContent } = raw as { attribution?: string; license?: string; metadataOverride?: object };
@@ -313,7 +317,56 @@ void test("Fürstenwalde's repeated house number requires the exact EDRI site an
   assert.equal(await mock([result([edri])]).client.read(register), null);
 });
 
-void test("one interrupted MCP search transfer may retry within the original site deadline", async () => {
+void test("a ViaFrei timeout retries only the interrupted call with a new ten-second clock", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const expire = (attempt: AbortSignal) => {
+    t.mock.timers.tick(9_999);
+    assert.equal(attempt.aborted, false);
+    t.mock.timers.tick(1);
+    attempt.throwIfAborted();
+    return assert.fail("The transport did not receive its attempt signal.");
+  };
+  const success = mock([result([jet, { fromRegister: true }]), expire, result([jet])]);
+  assert.equal((await success.client.read(site))?.knownAvailable, 7);
+  const calls = success.requests.filter(r => r.method === "tools/call");
+  assert.deepEqual(calls.map(r => r.params.arguments.limit), [10, 1, 1]);
+  assert.deepEqual(calls[1]?.params.arguments, calls[2]?.params.arguments);
+  assert.notEqual(calls[1]?.id, calls[2]?.id);
+
+  const socket = new TypeError("terminated", { cause: { code: "ECONNRESET" } });
+  for (const failures of [[expire, expire], [expire, socket], [socket, expire]]) {
+    const exhausted = mock([...failures, result([jet])]);
+    await assert.rejects(exhausted.client.read(site), /timed out|terminated/u);
+    assert.equal(exhausted.requests.filter(r => r.method === "tools/call").length, 2);
+  }
+
+  const hardware = [150, 150, 400, 400, 400, 400, 400, 400].map((powerKW, index) => ({
+    installationId: String(100 + index), latitude: site.latitude, longitude: site.longitude, powerKW,
+    connectors: [{sourceValue: registerCCS, maximumPowerKW: powerKW}],
+  }));
+  const groups = mock([result([{ ...jet, maxPowerKw: 400 }]), expire, expire]);
+  const full = await groups.client.read({ ...site, registerPoints: hardware, includePowerGroups: true });
+  assert.equal(full?.knownAvailable, 7);
+  assert.equal(full?.powerGroupsTransportFailed, true);
+  assert.deepEqual(groups.requests.filter(r => r.method === "tools/call").map(r => r.params.arguments.min_power_kw),
+    [undefined, 400, 400]);
+});
+
+void test("a caller cancellation or external timeout cannot start a second ViaFrei call", async () => {
+  for (const name of ["AbortError", "TimeoutError"]) {
+    const caller = new AbortController();
+    const cancel = (attempt: AbortSignal) => {
+      caller.abort(new DOMException("Search ended", name));
+      attempt.throwIfAborted();
+      return assert.fail("Cancellation was not forwarded.");
+    };
+    const stopped = mock([cancel, result([jet])]);
+    await assert.rejects(stopped.client.read(site, caller.signal), { name });
+    assert.equal(stopped.requests.filter(r => r.method === "tools/call").length, 1);
+  }
+});
+
+void test("one interrupted MCP transfer may retry once across all calls for the same site", async () => {
   function interrupted(code: string = "UND_ERR_SOCKET"): Response {
     let chunks = 0;
     const body = new ReadableStream<Uint8Array>({ pull(controller) {

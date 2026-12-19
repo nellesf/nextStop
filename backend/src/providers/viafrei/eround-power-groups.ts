@@ -14,7 +14,8 @@ export const eroundGroupOutlets = stations.flatMap(s => s.points.map(p => p.evse
 /** Use this fallback only for the highest independently verified CCS rating.
  * Each installation must be wholly above or wholly below the selection.
  * Lower stations can disagree on power and count, never on a present ID. */
-export async function readERoundGroup(site: ViaFreiSite, transport: ViaFreiTransport, signal: AbortSignal, now: () => Date) {
+export async function readERoundGroup(site: ViaFreiSite, transport: ViaFreiTransport,
+  proofDeadline: AbortSignal, now: () => Date, signal: AbortSignal) {
   const points = site.registerPoints;
   if (!site.eroundProof || !site.includePowerGroups || site.meteredPair || site.operator !== "eround" ||
       !points || points.length !== site.total || !site.registerHouseNumber?.trim() || site.registerHouseNumber.trim()==="0") return null;
@@ -57,11 +58,11 @@ export async function readERoundGroup(site: ViaFreiSite, transport: ViaFreiTrans
     } else if (station.sourceSite!==source.id || !station.points.every(p=>p.kw===rating) || !matchesStation(station,members)) return null;
   }
   if (installations.size || !await site.eroundProof({source,sourceOnlyInstallationIds:[...disputed],
-    differentAddress:false,selectedHardware:true},signal)) return null;
+    differentAddress:false,selectedHardware:true},proofDeadline)) return null;
   const anchor = source.stations[0]!;
   // Query the public hardware class, never the driver's threshold. A report
   // for the whole site, a folded result or an incomplete class cannot substitute.
-  const result = await transport.search(anchor,1,AbortSignal.any([signal,AbortSignal.timeout(12_000)]),undefined,minimum);
+  const result = await transport.search(anchor,1,signal,undefined,minimum);
   const isolated = searchRows(result);
   const partial = {...site, total:fast.length,registerPoints:fast,
     verifiedERound:{siteId:source.id,operator:source.operator,numberless:false}};

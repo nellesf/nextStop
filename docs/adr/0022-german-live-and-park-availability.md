@@ -61,15 +61,32 @@ following rules replace the monthly German catalogue downloads and their
   Repeated polls and task deliveries share that key within the search.
   Never expose a route or nonce to an upstream source. The read-only API
   and private worker exchange normalized observations using short-lived
-  unlogged rows in schema 32. They expire for reads after 60 seconds, are
-  excluded from backup data and are pruned on subsequent work. This allows
-  for the app's single 40-second live budget and transport overhead.
+  unlogged rows in schema 32. They expire for reads after 100 seconds, are
+  excluded from backup data and are pruned on subsequent work. This keeps
+  the earliest replies available through the final poll for a batch.
 - A new search requests fresh status even after an unknown result or an
   outage. Respect publisher throttling. Failure, ambiguity and missing
   readings yield unknown. German status-change timestamps still describe
   the event, not the fetch. The publisher may lag behind the physical site.
   Source-flagged stale reports retain their existing indication. The
-  park-wide filter, partial display and pre-display deadline remain unchanged.
+  park-wide filter and partial display remain unchanged.
+
+### Independent transfer timeouts (2026-12-19)
+
+The owner approved a ten-second timeout from the actual start of each
+targeted status transfer and one automatic retry on timeout. This supersedes
+the shared search budget. Time spent waiting for dispatch or a relay slot
+does not consume the transfer timer. Include the response body. Release a
+shared slot before rejoining the queue. Retry only the failed step under the
+same task key. Respect cancellation, publisher backoff and evidence checks.
+ViaFrei shares its one retry per site with the existing socket-loss recovery.
+Swiss retries apply to an individual EVSE. Bulk imports remain separate.
+
+The task envelope allows up to 40 seconds for admission. The worker has
+its own 40-second execution limit from dispatch to bound all steps, including
+metadata, validation and retries. The app allows ten additional seconds for
+transport. These are failure safeguards. A complete answer ends polling
+immediately, including when a source cannot resolve a status.
 
 ### Operator ratings for identified EVSEs (2026-12-19)
 
@@ -568,9 +585,11 @@ qualify, wait for that update even when the confirmed free count already meets
 the minimum. Follow each park's retry hint and any endpoint-wide backoff.
 An unknown status with no pending update needs no further wait.
 
-One 40-second budget covers availability requests and waits across all pages,
-replacement parks, operator lookups and any restart of the signed search.
-Route calculations and Apple place checks are separate. At the deadline,
+Each newly submitted batch has its own 90-second polling window. Repeated
+polls for that batch use the same signed context and share the window.
+New pages, replacement parks, separate operator lookups and a signed search
+restart do not inherit an exhausted window. Route calculations and Apple
+place checks are separate. At the deadline for a batch,
 retain valid counts, treat the unresolved remainder as unknown and stop
 requesting status. Preserve confirmed unavailable counts when applying the
 minimum. Check observation validity during search, including Swiss expiry.

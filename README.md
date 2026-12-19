@@ -110,8 +110,9 @@ it can receive reports.
 - iPhone and CarPlay finish availability checks before showing results. With
   the minimum off, only the final results need a lookup. With it on, the app
   skips parks that cannot qualify and waits for pending statuses at qualifying
-  parks even when enough points are already free. All availability requests
-  and waits share 40 seconds per search. Unresolved points remain unknown.
+  parks even when enough points are already free. Each targeted status read
+  has ten seconds from transfer start and one retry on timeout. Later batches
+  have independent polling windows. Unresolved points remain unknown.
   The displayed counts stay fixed while the list is open and on return.
   Choose **Refresh search** to get a new reading.
 - A selected food chain must be within 500 m geodesic distance of the

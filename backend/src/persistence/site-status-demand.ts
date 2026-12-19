@@ -23,7 +23,7 @@ function replyKey(context: AvailabilityContext, target: SiteStatusTarget) {
 
 const operatorKey = (row: Plan) => JSON.stringify([row.id,row.operatorName]);
 
-/** Read-only API. Acknowledgements and 60 s worker replies are independent for
+/** Read-only API. Acknowledgements and short-lived worker replies are independent for
  * each (signed search, site). Read the current replies again through the exact
  * EVSE aggregation, including fresh negative results and conflicting sources. */
 export async function dispatchSiteLookups<T extends Plan>(pool: Pool, queue: SiteStatusDispatch,

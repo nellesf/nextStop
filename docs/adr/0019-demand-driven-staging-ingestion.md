@@ -50,8 +50,8 @@ profile, destination or installation identity. The context is stable across page
 The app requests availability for selected candidate IDs and confirmed operator
 names. The API recomputes deduplicated, power-qualified availability only for that
 selection. Under [ADR 0022](0022-german-live-and-park-availability.md#search-and-presentation),
-iPhone and CarPlay resolve availability during search within one 40-second
-budget. With the optional minimum off, only the final results need status
+iPhone and CarPlay resolve availability during search with independent
+timeouts per transfer. With the optional minimum off, only the final results need status
 requests. Both surfaces preserve the original Apple place evidence and keep
 the displayed counts fixed until the driver starts a new search.
 
