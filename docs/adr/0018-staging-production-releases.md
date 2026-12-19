@@ -53,8 +53,10 @@ Changes to that topology require a separate owner decision. Environment settings
 are committed; private configuration and credentials are not.
 
 Keep the central immutable image repository in `nextstop-tech-staging` and record
-its project independently of the staging compute project. Backend changes pass
-unit, contract, provider and real PostGIS tests. Trusted main commits produce a
+its project independently of the staging compute project. Follow
+[ADR 0020](0020-cloud-run-cloud-sql-staging.md#manual-feature-testing-and-pre-merge-acceptance)
+for manual feature iterations. Before merge, backend changes pass the full
+suite including unit, contract, provider and real PostGIS tests. Trusted main commits produce a
 commit-tagged image in a repository that enforces immutable tags. A rerun reuses
 the exact verified digest; registry errors must not be interpreted as a missing
 image. Deploy that artifact to staging first. Production promotion is an explicit

@@ -2,7 +2,7 @@
 
 - Status: Accepted for staging
 - Date: 2026-10-04
-- Amended: 2026-12-18 (owner-approved manual Staging test phase)
+- Amended: 2026-12-19 (owner-approved feature development and pre-merge checks)
 - Owner authorization: continue with the small Cloud SQL option in staging after
   comparing Google Cloud, Neon, and Kubernetes cash costs. Keep the monthly cost
   below the previous approximately EUR 70. Report a projected overrun and ask;
@@ -94,15 +94,30 @@ before promoting candidate traffic. Require live evidence for IAM, client-IP
 admission isolation, filtered restore and live-task compatibility. A new backend
 artifact is not production-approved merely because it runs in staging.
 
-During the manual Staging test phase, the owner allows skipping the isolated
-restore rehearsal and the idle scale-to-zero observation when both the schema
-and backup procedure are unchanged from the serving release. First verify a
-successful filtered Staging backup, including the completion receipt, pinned
-archive and report schema metadata, and the report-data exclusion. Record both
-skipped checks as such for the exact release. The receipt confirms a completed
-backup. Actual recovery and idle behavior remain unverified for that release.
-Any schema or backup change requires the full checks again. This exception
-does not extend to CI, migration handoffs or production.
+### Manual feature testing and pre-merge acceptance
+
+On 2026-12-19 the owner replaced the 2026-12-18 manual test exception.
+While a feature is in development, use only the steps technically necessary
+for safe deployment and the requested tests on existing Staging. This applies
+to every iteration, including changes to the schema or the backup procedure.
+Keep the target and artifact checks, access boundaries, log redaction,
+compatible migrations, rollback path and authenticated functional checks
+needed for that change. Run any test explicitly requested by the owner.
+
+Defer the rest of the release suite until the final feature candidate is
+ready for merge. An additive migration alone does not require an extra
+backup, a restore rehearsal or an idle wait during development. Keep
+scheduled backup and retention policies intact. Follow the
+[manual procedure and full checklist](../../deploy/gcp-run/README.md#manual-feature-testing-on-staging).
+Record the actual outcome of each check against the tested commit and image.
+
+Before merging into `main`, run the complete applicable suite on the final
+candidate. Require successful evidence for every deferred, interrupted or
+previously substituted check, including a real restore and both ingress tests.
+Resolve failures before merging. Changes to tested inputs invalidate the
+affected results. Development evidence cannot authorize CI promotion or
+production. Initial commissioning, environment transfers, destructive changes,
+automated release gates and production retain their existing prerequisites.
 
 [ADR 0021](0021-native-cloud-run-production-and-staging.md) selects the stable native gateway for staging and an independent native gateway and Cloud SQL target for production. Preserve a tested recovery path before removing the old VM and disks;
 stopping the VM alone leaves disk/address charges. After accepting writes on the

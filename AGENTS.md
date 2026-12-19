@@ -15,6 +15,19 @@ The architecture and recommendations were approved by the owner on 2026-08-13.
 Implementation is authorized under the accepted ADRs. New changes to an accepted
 decision still require the explicit approval described at the end of this file.
 
+## Feature development and merge readiness
+
+For manual tests of an unfinished feature on existing Staging, run only the
+steps needed to deploy safely and exercise the requested change. This also
+applies to additive schema changes. Follow the
+[Staging procedure](deploy/gcp-run/README.md#manual-feature-testing-on-staging)
+without requesting a new exception for each build. Record deferred checks.
+
+Before merging into `main`, complete the full applicable test and release
+checklist on the final candidate, including all deferred checks. Stop the
+merge if evidence is missing or a check fails. A merge still requires the
+owner's explicit instruction. Keep CI and production controls intact.
+
 ## Simulator screenshots
 
 Before capturing iPhone or CarPlay images, read

@@ -103,12 +103,13 @@ VM-bill saving. Usage-dependent charges and billing lag still need observation.
 Do not describe a list-price inventory estimate as an actual invoice comparison.
 Record baseline inventory and the owner's cost figure before deployment.
 
-Stage a tested immutable branch artifact through the existing readiness/search
-gates. This permits the requested staging experiment without merging the feature
+Stage a tested immutable branch artifact through the readiness and search
+checks in [ADR 0020](0020-cloud-run-cloud-sql-staging.md#manual-feature-testing-and-pre-merge-acceptance).
+This permits the requested staging experiment without merging the feature
 branch into main. It is not eligible for production promotion until the ordinary
 main/staging verification rules and explicit owner instruction are satisfied.
 Additive migrations preserve prior readers/writers and application rollback.
 
-Verify no idle live polling, coalescing for identical Swiss demand, no Swiss
+Before merge, verify no idle live polling, coalescing for identical Swiss demand, no Swiss
 download for German-only demand, expiry on failure, durable monthly dates,
 read-only API grants, and unchanged search results before calling staging complete.

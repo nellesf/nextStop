@@ -13,6 +13,61 @@ The fixed target is project `nextstop-tech-testing` (`353471052580`), region
 the application services scale to zero between requests. G1-small capacity and a
 full shadow import must be measured before accepting the migration.
 
+## Manual feature testing on Staging
+
+Use this procedure for an unfinished feature on the existing
+`nextstop-tech-testing` deployment. The owner approved it on 2026-12-19 in
+[ADR 0020](../../docs/adr/0020-cloud-run-cloud-sql-staging.md#manual-feature-testing-and-pre-merge-acceptance).
+It applies to simulator and device testing, including additive schema changes.
+
+1. Identify the changed components and the requested test. Reuse an existing
+   deployment if it already runs the required code and configuration. An app
+   change alone does not require a backend release.
+2. For a deployment, verify the Staging target, branch commit, immutable image
+   and configuration. Keep a working rollback revision. Preserve IAM,
+   authentication, privacy, logging exclusions and resource limits. Avoid
+   concurrent releases. Pause affected schedules before replacing jobs and
+   restore their previous states after verification.
+3. Apply only required compatible migrations and grants. Check compatibility
+   at changed service or task boundaries before routing traffic. Rebuild data
+   only when needed for the change or requested test. Keep the prior usable
+   projection. Preserve regular schedules, retention rules and import budgets.
+4. Verify readiness, authentication, database access and the changed path
+   with a representative request. Confirm the serving revision and run the
+   requested functional tests. Restore the prior service if activation fails.
+5. Record the commit, image, target, time, actual results and outstanding
+   checks in a separate development record. Distinguish failures, deferred
+   checks and interrupted runs. Never submit that record as release evidence.
+
+Defer the remaining acceptance work, including ad hoc backup jobs, temporary
+restore infrastructure, idle waits, full performance runs, extra import
+exercises and ingress probes. Run one during development only when needed
+for the specific change or explicitly requested. There is no per-build
+exception request. Keep the standard procedures for initial commissioning,
+data transfers, destructive operations, CI and production.
+
+### Required before merging into main
+
+Run the full applicable suite on the final feature candidate **before** the
+merge. The automated Staging release triggered by a successful `main` build
+runs later. Record evidence against the exact candidate and review deferred
+items from all iterations.
+
+- Run the repository's complete applicable build and test suites, including
+  real PostGIS integration, app and simulator regressions, and provider checks.
+- Verify image provenance and scans, configuration, migration and grant
+  checks, private IAM, logging exclusions, scheduler budgets, rollback,
+  authentication, public and private readiness and functional search.
+- Exercise live tasks and queue compatibility, database performance and
+  simultaneous scale-to-zero. Run the forwarded-prefix throttling test and
+  the two-client isolation test on the final candidate.
+- Create and verify a filtered backup, restore it in isolation, verify the
+  populated data, exclusions and grants, then confirm cleanup.
+- Resolve failures and rerun checks affected by changes. Missing, skipped,
+  interrupted or substituted results leave the merge blocked. Merge only on
+  explicit owner instruction. Preserve the trusted-main release process and
+  separate production authorization.
+
 ## Runtime and identity boundaries
 
 | Service | Entry point | Identity | Secrets / database access |
@@ -43,7 +98,7 @@ Scope each grant to the individual resource. Keep secrets restricted to the requ
 The gateway exposes a fixed path set, never `/token`, and forwards an IAM token in
 `X-Serverless-Authorization` while retaining the app's own authorization header.
 Its client-IP limiter accepts the Cloud Run ingress peer information only. The
-live ingress spoof/isolation test is a release gate; a unit test alone does not
+live ingress spoof/isolation test is a pre-merge and release gate. A unit test alone does not
 establish the platform's forwarding behavior. No raw request URLs, client IPs,
 tokens or payloads belong in application diagnostics.
 
@@ -122,8 +177,8 @@ must accept the new task schema before switching API traffic. Check two
 polls with the same signed context, then a different context for the same
 site within one minute. Require one provider read per search and no new
 national publication. Restore the verified bindings with their data and
-confirm that the site reply table is empty. Verify the full backup and restore path after the schema
-change. Roll back API traffic before draining and rolling back site tasks.
+confirm that the site reply table is empty during full pre-merge acceptance.
+Roll back API traffic before draining and rolling back site tasks.
 
 Expired availability retention runs in the existing hourly cleanup job, outside
 the live task's publication/acknowledgement path. It visits at most 64 expired
@@ -141,7 +196,7 @@ without granting the backup role access to report values. Auth records remain
 private recovery data. Receipt/checksums bind both objects to exact generations.
 Restore rehearsals must use a private isolated recovery database, never ordinary
 staging seeded with production private data. Backup access/retention and a real
-restore rehearsal are activation gates. Managed full backups and PITR remain off
+restore rehearsal are commissioning and pre-merge gates. Managed full backups and PITR remain off
 because they would retain report data contrary to the existing policy.
 
 The maintenance program is `node dist/src/jobs/maintenance-job.js` with
@@ -154,7 +209,7 @@ backup/recovery runs. Release preflight refuses an unfinished job execution.
 
 Scheduler JSON files are request templates, not applied by the release helper.
 Cloud Scheduler `state` is output-only and a newly created schedule is enabled.
-Create schedules only after all gates pass, or immediately pause them during an
+Create schedules only after commissioning gates pass, or immediately pause them during an
 explicit operator setup. Never assume a `state: PAUSED` field in create JSON keeps
 a new schedule dormant. Existing schedules must be paused before job definitions
 are replaced, then explicitly resumed after the verified release.
@@ -170,7 +225,7 @@ Creation briefly enables a job because Scheduler has no atomic paused-create
 operation. SIGINT/SIGTERM finish the current bounded pause verification before
 aborting. If pause confirmation fails, stop and inspect the four jobs before
 retrying. This helper never resumes or executes a job; activation remains a
-separate operator action after the release gates pass.
+separate operator action after the commissioning gates pass.
 
 ## Local configuration and reviewed release
 
@@ -262,7 +317,8 @@ Test the tagged candidate path while preserving the current gateway's API/auth
 targets. The gateway uses the candidate's immutable API/auth tag URLs and the
 untagged service URLs as IAM audiences. Google documents both the deterministic
 tag URL format and untagged audience requirement. Both task targets use their
-stable private service URLs. Compatibility with old and new tasks is a gate.
+stable private service URLs. Verify compatibility when task contracts change
+and during full acceptance.
 
 ### First staging rollout of the sites worker
 
@@ -297,6 +353,8 @@ gcloud run services add-iam-policy-binding nextstop-sites \
    the previous API uses only `nextstop-live`. Later rollbacks restore both
    worker allocations. Never purge either queue during a release.
 
+### Full release evidence
+
 Create a local verification JSON containing exactly `release`, `image`, `commit`,
 `verifiedAt` (timezone-qualified ISO UTC), plus these booleans set true only after
 the checks actually pass: `apiReady`, `authReady`, `syntheticSearchPassed`,
@@ -306,22 +364,11 @@ the checks actually pass: `apiReady`, `authReady`, `syntheticSearchPassed`,
 `idleScaleToZeroPassed`, `databasePerformancePassed`. Keep request bodies, tokens and private backup
 identifiers out of this evidence file and CI output.
 
-For manual iPhone tests on Staging, the owner granted standing approval on
-2026-12-09 to record the forwarded-prefix throttling test as skipped. A prior
-two-client isolation result may be reused after independently verifying its
-original immutable record, the gateway code and the deployed gateway configuration
-for the candidate. Record the original test and the equivalence checks separately
-from checks run on the candidate. Bind each manual release receipt to its commit,
-image, release and test window. Run the other release checks, including a filtered
-backup restore in isolated Staging resources when the restore scope changes.
-The standard CI and production release gates continue to apply to their releases.
+### Historical manual Staging checks
 
-For the manual Staging test phase the owner also approved the bounded
-[ADR 0020 exception](../../docs/adr/0020-cloud-run-cloud-sql-staging.md)
-on 2026-12-18. Verify the unchanged schema and backup procedure against the
-serving revision and check a completed filtered backup receipt before applying
-it. Report the isolated restore and idle observation as skipped. Keep manual
-receipts separate from the automated promotion path.
+The [manual feature testing procedure](#manual-feature-testing-on-staging)
+supersedes the former test exceptions for ongoing work. Earlier results below
+describe only the named builds.
 
 On 2026-12-18 Staging release `0258f9cf375f` deployed `4ef6b4451eda`.
 The private sites service processed JET while chargecloud imported 26,361
