@@ -155,7 +155,7 @@ def neighbouring_pins(sites, candidates):
 
 
 def separated_groups(sites, baseline):
-    """Keep the one homogeneous high-power site, including every lower-rated claim at that address."""
+    """Keep a single site's top CCS rating and all slower claims at that address."""
     owners = {s['operator'] for s in baseline}
     existing = {s['id'] for s in baseline}
     indexed, identified = evidence(sites, power_groups=True)
@@ -173,11 +173,11 @@ def separated_groups(sites, baseline):
             continue
         main, = high
         stations = main['stations'] + [s for site in low for s in site['stations']]
-        ratings = {p['kw'] for s in stations for p in s['points'] if p['kw'] > 50}
+        ratings = {p['kw'] for s in stations for p in s['points']}
+        peak = max(ratings)
         # Never partition one installation or turn a second plausible fast site into a neighbour exception.
-        if (len(ratings) != 1 or min(ratings) < 100 or
-                any(len({p['kw'] > 50 for p in s['points']}) != 1 for s in stations) or
-                not any(s['points'][0]['kw'] <= 50 for s in stations)):
+        if (len(ratings) < 2 or peak < 100 or
+                any(len({p['kw'] == peak for p in s['points']}) != 1 for s in stations)):
             continue
         if not low and main['id'] in existing:
             continue

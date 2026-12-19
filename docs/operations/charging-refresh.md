@@ -422,11 +422,12 @@ the register and the source disagree on power. A campus can span both addresses.
 Evaluate each separately against its own source report. For eRound, require the
 same published operator and complete physical inventory,
 matching point ratings, and all available register and outlet identifiers.
-For mixed AC/DC sites regenerate the separate index with
+For sites with multiple power levels regenerate the separate index with
 `build-eround-directory.py --input FILE --power-groups` using the pinned
 source. Verify the excluded power bound, installation list and isolated
-CCS count at Offenburg and Bremen. Confirm a query that includes slower
-hardware rejects this partial report.
+CCS count at Offenburg, Bremen and Wittlich. At Römerstraße 53 the two
+300 kW outlets may qualify alone at 200 or 300 kW. At 150 kW two more
+CCS outlets qualify, so reject a report limited to the fastest pair.
 For a register installation with a repeated EVSE ID, check the two distinct
 meter keys, the official installation number, the exact source pin and both
 publisher EVSE IDs. Check the full equipment, operator and postcode, competing

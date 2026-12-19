@@ -6,13 +6,12 @@ import { matchesStation, spelling } from "./eround-directory.js";
 import type { ViaFreiTransport } from "./transport.js";
 import groups from "./eround-power-groups.generated.json" with { type: "json" };
 
-export const eroundLowerMaximumKW = 50;
 export const eroundGroupHash = groups.sourceSHA256;
 const stations = groups.sites.flatMap(site => site.stations);
 export const eroundGroupInstallations = stations.filter(s => s.indexed).map(s => s.id);
 export const eroundGroupOutlets = stations.flatMap(s => s.points.map(p => p.evse));
 
-/** A mixed AC/DC site has exactly one qualifying CCS rating in this directory.
+/** Use this fallback only for the highest independently verified CCS rating.
  * Each installation must be wholly above or wholly below the selection.
  * Lower stations can disagree on power and count, never on a present ID. */
 export async function readERoundGroup(site: ViaFreiSite, transport: ViaFreiTransport, signal: AbortSignal, now: () => Date) {
@@ -34,11 +33,15 @@ export async function readERoundGroup(site: ViaFreiSite, transport: ViaFreiTrans
       keys.set(p.evseKey,p.installationId);
     }
   }
-  const fast = points.filter(p=>p.powerKW>eroundLowerMaximumKW);
-  const rating = fast[0]?.powerKW;
-  if (!rating || fast.length===points.length || fast.some(p=>p.powerKW!==rating)) return null;
-  const excludedMaximumPowerKW = Math.max(...points.filter(p=>p.powerKW<=eroundLowerMaximumKW).map(p=>p.powerKW),
-    ...source.stations.flatMap(s=>s.points.filter(p=>p.kw<=eroundLowerMaximumKW).map(p=>p.kw)));
+  const rating = Math.max(...points.map(p=>p.powerKW));
+  const fast = points.filter(p=>p.powerKW===rating);
+  const published = source.stations.flatMap(s=>s.points.map(p=>p.kw));
+  if (fast.length===points.length || Math.max(...published)!==rating) return null;
+  // Both sources must put every other outlet strictly below the threshold.
+  const excludedMaximumPowerKW = Math.max(...points.filter(p=>p.powerKW<rating).map(p=>p.powerKW),
+    ...published.filter(kw=>kw<rating));
+  const minimum = minimumPowerOptions.findLast(kw=>kw<=rating && kw>excludedMaximumPowerKW);
+  if (!minimum) return null;
   const disputed = new Set<string>();
   for (const station of source.stations) {
     const id = station.indexed ? station.id : keys.get(station.points[0]!.evse);
@@ -49,14 +52,12 @@ export async function readERoundGroup(site: ViaFreiSite, transport: ViaFreiTrans
         members.some(p=>geodesicDistanceMeters(station,p)>germanGeographicMatchRadiusMeters ||
           (p.evseKey != null && !station.points.some(other=>other.evse===p.evseKey)))) return null;
     if (station.id && station.id !== id) disputed.add(station.id);
-    if (station.points.every(p=>p.kw<=eroundLowerMaximumKW)) {
-      if (!members.every(p=>p.powerKW<=eroundLowerMaximumKW)) return null;
+    if (station.points.every(p=>p.kw<rating)) {
+      if (!members.every(p=>p.powerKW<rating)) return null;
     } else if (station.sourceSite!==source.id || !station.points.every(p=>p.kw===rating) || !matchesStation(station,members)) return null;
   }
   if (installations.size || !await site.eroundProof({source,sourceOnlyInstallationIds:[...disputed],
     differentAddress:false,selectedHardware:true},signal)) return null;
-  const minimum = minimumPowerOptions.findLast(kw=>kw<=rating && kw>eroundLowerMaximumKW);
-  if (!minimum) return null;
   const anchor = source.stations[0]!;
   // Query the public hardware class, never the driver's threshold. A report
   // for the whole site, a folded result or an incomplete class cannot substitute.

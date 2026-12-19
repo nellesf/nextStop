@@ -103,8 +103,10 @@ number of EVSEs nor override a disputed maximum rating.
   propagate the oldest report and any stale flag. Request only the higher
   group when it alone qualifies. A group total cannot supply individual
   statuses.
-- For eRound, a mixed installation group may isolate one complete CCS
-  rating. Verify the pinned directory, all installation identities and
+- For eRound, a mixed installation group may isolate the complete highest
+  CCS rating. Require the signed minimum to exceed every lower rating in
+  both inventories, including slower CCS groups. Verify the pinned directory,
+  all installation identities and
   claimed keys, proximity, address, operator and absence of rival claims.
   Require the exact qualifying installation list, matching equipment and
   an isolated report for that hardware group. No installation can straddle

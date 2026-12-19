@@ -19,6 +19,7 @@ export async function verifyERoundPowerGroups(pool: Pool): Promise<void> {
   const now=new Date("2026-12-19T10:00:00Z"), time=now.toISOString(), hash="e".repeat(64);
   const offenburg={city:"Offenburg",street:"Freiburger Str.",houseNumber:"29",postalCode:"77652"};
   const bremen={city:"Bremen",street:"Duckwitzstr.",houseNumber:"49",postalCode:"28199"};
+  const wittlich={city:"WITTLICH",street:"Römerstraße",houseNumber:"53",postalCode:"54516"};
   const station=(address:typeof bremen, ref:string, latitude:number, longitude:number,
     powers:number[], prefix?:string):NormalizedLocationObservation => {
     const sourceReference = { providerId,sourceRecordId:ref,qualityTier:"authority" as const,contentHash:hash,observedAt:time,fetchedAt:time };
@@ -41,6 +42,9 @@ export async function verifyERoundPowerGroups(pool: Pool): Promise<void> {
     station(bremen,"1147618",53.064200,8.771310,[320,320],"DEPWAEENC22285X017970"),
     station(bremen,"1147620",53.064160,8.771240,[320,320],"DEPWAEENC22285X017980"),
     station(bremen,"1147621",53.064160,8.771240,[320,320],"DEPWAEENC22285X017990"),
+    station(wittlich,"1050661",49.977,6.89,[150,150]),
+    station(wittlich,"1050662",49.977,6.89,[300,300]),
+    station(wittlich,"1050663",49.977,6.89,[22,22]),
   ];
   const locations=records.map(r=>r.location),parks=buildChargingParkProjection(locations),campuses=buildChargingCampusProjection(locations,parks);
   const writer=new ProjectionWriter(pool),repo=new PostgresCandidateAvailability(pool);
@@ -59,12 +63,18 @@ export async function verifyERoundPowerGroups(pool: Pool): Promise<void> {
     requests++;
     assert.equal(params.arguments.min_power_kw,300);
     assert.equal(params.arguments.limit,1);
-    const south=params.arguments.lat===48.469173;
-    const siteId=south?"bd0b5be21cbf3ba55f50c8d16db9219c":"59ba01ecdf55832f8e0e2bd1c3842039";
-    const address=south?offenburg:bremen, total=(south?4:8)+(wrongCount?1:0), maxPowerKw=south?300:320;
+    const source = [
+      {lat:48.469173,lon:7.937354,siteId:"bd0b5be21cbf3ba55f50c8d16db9219c",address:offenburg,count:4,maxPowerKw:300},
+      {lat:53.06406,lon:8.771189,siteId:"59ba01ecdf55832f8e0e2bd1c3842039",address:bremen,count:8,maxPowerKw:320},
+      {lat:49.97713,lon:6.889915,siteId:"d42cc66ee69c727764290bd538a2c5eb",address:wittlich,count:2,maxPowerKw:300},
+    ].find(s=>s.lat===params.arguments.lat);
+    assert.ok(source);
+    const {lat,lon,siteId,address,count,maxPowerKw}=source;
+    const total=count+(wrongCount?1:0);
     const {metadata,...raw}=sample, original=sample.sites[0]!;
-    const row={...original,siteId,siteIds:[siteId],maxPowerKw,lat:south?48.469173:53.06406,lon:south?7.937354:8.771189,
-      address:{city:address.city,street:south?"Freiburger Straße":"Duckwitzstraße",number:address.houseNumber,postcode:address.postalCode},
+    const row={...original,siteId,siteIds:[siteId],maxPowerKw,lat,lon,
+      address:{city:address===wittlich?"Wittlich":address.city,street:address.street.replace("Str.","Straße").replace("str.","straße"),
+        number:address.houseNumber,postcode:address.postalCode},
       connectors:[{type:"CCS2",powerKw:maxPowerKw,count:total}],status:{...original.status,total,free:total-1,occupied:1}};
     return Promise.resolve(Response.json({jsonrpc:"2.0",id,result:{structuredContent:{...raw,sites:[row]},_meta:metadata}}));
   },()=>now);
@@ -79,7 +89,7 @@ export async function verifyERoundPowerGroups(pool: Pool): Promise<void> {
       unavailableSources:[],coverageStatus:"complete"});
     await writer.writeObservations(projectionId,records);
     await writer.writeParks(projectionId,parks);await writer.writeCampuses(projectionId,campuses);
-    await writer.publish(projectionId,{locationCount:10,chargingPointCount:20,parkCount:2,campusCount:2,quarantineCount:0,conflictCount:0},time);
+    await writer.publish(projectionId,{locationCount:13,chargingPointCount:26,parkCount:3,campusCount:3,quarantineCount:0,conflictCount:0},time);
     for(const [index,minimum,count] of [[0,200,4],[3,300,8]] as const) {
       const reading=await refresh(index,minimum);
       assert.deepEqual([reading.knownAvailable,reading.knownUnavailable,reading.unknown],[count-1,1,0]);
@@ -109,6 +119,23 @@ export async function verifyERoundPowerGroups(pool: Pool): Promise<void> {
       native_identity='DEPWAECONFLICT' WHERE projection_id=$1 AND charging_point_id=$2`,[projectionId,locations[7]!.chargingPoints[0]!.id]);
     assert.equal((await refresh(3,300)).unknown,8);
     assert.equal(requests,3,"a conflicting identity must block the source request");
+    // Both 150 kW outlets are independent of the two 300 kW ones. The AC
+    // discrepancy (22 kW in the register, 11 kW in eRound) is below both.
+    const high=await refresh(10,300);
+    assert.deepEqual([high.knownAvailable,high.knownUnavailable,high.unknown],[1,1,0]);
+    assert.equal(requests,4);
+    assert.equal((await read(10,200)).candidates[0]!.availability.knownAvailable,1);
+    assert.equal((await read(10,150)).candidates[0]!.availability.unknown,4);
+    // A lower published rating still matters if it meets the driver's filter,
+    // even when the register reports that same installation as slower.
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET maximum_power_kw=100,
+      connectors=jsonb_build_array(jsonb_build_object('sourceValue',$3::text,'maximumPowerKW',100))
+      WHERE projection_id=$1 AND location_id=$2`,[projectionId,locations[10]!.id,registerCCS]);
+    assert.equal((await read(10,150)).candidates[0]!.availability.unknown,2);
+    await reset();
+    await setClaim("DEPWAEALP22270X0114101");
+    assert.equal((await refresh(10,300)).unknown,2);
+    assert.equal(requests,4,"a conflicting EVSE ID elsewhere also blocks the top group");
   } finally {
     await reset();
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1",[projectionId]);

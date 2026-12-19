@@ -7,7 +7,7 @@ import { autostromInventoryHash, autostromOperator, autostromSites, eroundCatalo
 import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { registerCCS } from "../providers/viafrei/reviewed-site-addresses.js";
-import { eroundGroupHash, eroundGroupInstallations, eroundGroupOutlets, eroundLowerMaximumKW } from "../providers/viafrei/eround-power-groups.js";
+import { eroundGroupHash, eroundGroupInstallations, eroundGroupOutlets } from "../providers/viafrei/eround-power-groups.js";
 
 const register = bundesnetzagenturDescriptor.id;
 // The compact source index is bound as a parameter. Missing register installations cannot enqueue work.
@@ -109,10 +109,9 @@ const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::
     jsonb_agg(jsonb_build_array(l.source_reference->>'sourceRecordId',p.canonical_evse_identity,p.maximum_power_kw)
       ORDER BY (l.source_reference->>'sourceRecordId') COLLATE "C",p.canonical_evse_identity COLLATE "C" NULLS FIRST)
       FILTER (WHERE p.maximum_power_kw >= $3) AS selected_installations,
-    (bool_and((${groupMember} AND (p.maximum_power_kw<=${eroundLowerMaximumKW} OR ${simpleCCS})) IS TRUE)
-      AND min(p.maximum_power_kw)<=${eroundLowerMaximumKW}
-      AND bool_and((p.maximum_power_kw>${eroundLowerMaximumKW})=(p.maximum_power_kw>=$3))
-      AND count(DISTINCT p.maximum_power_kw) FILTER (WHERE p.maximum_power_kw>${eroundLowerMaximumKW})=1) AS split_hardware,
+    (bool_and((${groupMember} AND (p.maximum_power_kw<$3 OR ${simpleCCS})) IS TRUE)
+      AND min(p.maximum_power_kw)<$3
+      AND count(DISTINCT p.maximum_power_kw) FILTER (WHERE p.maximum_power_kw>=$3)=1) AS split_hardware,
     bool_or(p.maximum_power_kw = $3) AS has_threshold,
     bool_and(p.canonical_evse_identity IS NOT NULL) AS fully_identified,
     jsonb_agg(jsonb_build_array(p.canonical_evse_identity,p.maximum_power_kw)
