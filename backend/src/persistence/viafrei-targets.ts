@@ -140,6 +140,14 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
   FROM viafrei_operators scope JOIN locations loc ON loc.id=scope.id
   JOIN nextstop.normalized_charging_locations l ON l.projection_id=$1 AND l.location_id=loc.location_id
     AND l.operator_name=scope.operator_name AND l.active
+  -- A slower LEW installation can share the civic address but lie outside
+  -- the 100 m directory site. Use the same radius as the worker and keep
+  -- every installation near a qualifying member, including slower pairs.
+  WHERE ${viaFreiOperatorSQL("scope.operator_name")} <> 'vaylens' OR EXISTS (
+    SELECT FROM register_memberships selected JOIN nextstop.normalized_charging_locations target
+      ON target.projection_id=$1 AND target.location_id=selected.location_id
+    WHERE selected.id=scope.id AND selected.operator_name=scope.operator_name
+      AND ${siteAddress("target")}=${siteAddress("l")} AND ST_DWithin(target.coordinate,l.coordinate,100))
   GROUP BY scope.id,scope.operator_name,${siteAddress("l")}
 ), viafrei_anchors AS (
   -- Each source aggregate must cover independently selected register EVSEs at this exact address.
@@ -222,7 +230,10 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
         AND (rival.observation->>'fetchedAt')::timestamptz <= receipt.proof_at
         AND (rival.observation->>'operator'<>'eround' OR rival.observation->>'inventoryHash'=cache.observation->>'inventoryHash'
           OR rival.observation ? 'selectedHardware' OR cache.observation ? 'selectedHardware'))
-    THEN cache.observation END AS value) verified
+    THEN cache.observation END AS value
+    -- Keep the proof in one lateral row. Inlining duplicates all correlated
+    -- checks for each downstream use of a field in the same report.
+    OFFSET 0) verified
   CROSS JOIN LATERAL (SELECT CASE WHEN verified.value IS NOT NULL THEN
       CASE WHEN verified.value ? 'selectedHardware' OR (inv.total=scope.total AND (verified.value->>'minimumReportedPowerKW')::numeric >= $3)
         THEN verified.value ELSE subgroup.value END END AS value) eligible

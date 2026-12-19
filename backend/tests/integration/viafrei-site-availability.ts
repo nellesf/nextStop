@@ -444,6 +444,17 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     const mixed = await read(400,[lew],"campus");
     assert.deepEqual(mixed.powerGroupSiteIds,[mixedAnchor]);
     assert.deepEqual((await read(350,[lew],"campus")).powerGroupSiteIds,[mixedAnchor]);
+    // A lower-powered installation 117 m away shares the normalized street
+    // and number. It is in this campus, outside the worker's 100 m site.
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET address=jsonb_set(address,'{houseNumber}','"66"')
+      WHERE projection_id=$1 AND location_id=$2`,[projectionId,firstId]);
+    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=22 WHERE projection_id=$1 AND location_id=$2",
+      [projectionId,firstId]);
+    assert.deepEqual((await read(400,[lew],"campus")).powerGroupSiteIds,[mixedAnchor]);
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET address=jsonb_set(address,'{houseNumber}','"55"')
+      WHERE projection_id=$1 AND location_id=$2`,[projectionId,firstId]);
+    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=400 WHERE projection_id=$1 AND location_id=$2",
+      [projectionId,firstId]);
     const mixedTarget = {projectionId,anchorLocationId:mixedAnchor,includePowerGroups:true as const};
     await refreshViaFreiSite(pool,mixedTarget,{read(site) {
       assert.equal(site.total,4);

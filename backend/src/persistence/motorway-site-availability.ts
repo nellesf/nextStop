@@ -72,9 +72,16 @@ export const motorwayInventorySQL = `motorway_areas AS MATERIALIZED (
     AND NOT EXISTS (SELECT FROM motorway_neighbourhood pin JOIN nextstop.german_site_inventories other
       ON ${close("pin.coordinate", sitePin("other"))} WHERE pin.id=pair.id AND (other.provider_id<>s.provider_id OR other.location_id NOT IN (s.location_id,t.location_id))
         AND ${matchesParty("other.operator_name")})
-    AND NOT EXISTS (SELECT FROM nextstop.german_site_claims claim
-      WHERE (claim.provider_id<>s.provider_id OR claim.location_id NOT IN (s.location_id,t.location_id))
-        AND (claim.coordinate IS NULL OR ${nearArea("claim.coordinate")}) AND (cardinality(claim.operator_names)=0 OR
+    -- Resolve the small spatial neighbourhood before evaluating aliases.
+    -- Claims without coordinates remain global vetoes.
+    AND NOT EXISTS (SELECT FROM (
+      SELECT provider_id,location_id,operator_names FROM nextstop.german_site_claims WHERE coordinate IS NULL
+      UNION ALL
+      SELECT nearby.* FROM motorway_neighbourhood pins CROSS JOIN LATERAL (
+        SELECT provider_id,location_id,operator_names FROM nextstop.german_site_claims candidate
+        WHERE ${close("pins.coordinate","candidate.coordinate")} OFFSET 0
+      ) nearby WHERE pins.id=pair.id
+    ) claim WHERE (claim.provider_id<>s.provider_id OR claim.location_id NOT IN (s.location_id,t.location_id)) AND (cardinality(claim.operator_names)=0 OR
           EXISTS (SELECT FROM unnest(claim.operator_names) x(name) WHERE ${matchesParty("x.name")})))
     AND NOT EXISTS (SELECT FROM nextstop.register_quarantine_locations($1) q
       WHERE (${party("q.operator_name")} IS NULL OR ${party("q.operator_name")} IN ('','unknown','unbekannt') OR ${matchesParty("q.operator_name")})
@@ -83,7 +90,9 @@ export const motorwayInventorySQL = `motorway_areas AS MATERIALIZED (
     AND NOT EXISTS (SELECT FROM jsonb_array_elements(s.points || t.points) p
       JOIN nextstop.normalized_charging_points other ON other.projection_id=$1 AND other.canonical_evse_identity=p->>'evseKey'
         AND NOT (other.location_id=ANY(pair.member_ids)))
-    AND NOT EXISTS (SELECT FROM jsonb_array_elements(s.points || t.points) p JOIN nextstop.german_site_inventories other
-      ON other.points @> jsonb_build_array(jsonb_build_object('evseKey',p->>'evseKey'))
+    AND NOT EXISTS (SELECT FROM jsonb_array_elements(s.points || t.points) p CROSS JOIN LATERAL (
+      SELECT provider_id, location_id FROM nextstop.german_site_inventories
+      WHERE points @> jsonb_build_array(jsonb_build_object('evseKey',p->>'evseKey')) OFFSET 0
+    ) other
       WHERE other.provider_id<>s.provider_id OR other.location_id NOT IN (s.location_id,t.location_id))
 )`;
