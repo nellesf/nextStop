@@ -86,6 +86,8 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
       await setSerial(1,serial);
       assert.deepEqual(await counts(),[4,0,0,4],serial);
     }
+    // This fixture has no chargecloud neighbourhood receipt. Even a bare
+    // serial with the right format cannot establish the match on its own.
     for (const serial of ["Seriennummer: unbekannt","23BZ4885B","HYC_400_23BZ4885B_1",
       "DE*CKE*E111111","HYC_400_23BZ5178B"]) {
       await setSerial(1,serial);
@@ -138,6 +140,15 @@ export async function verifyCircleKCabinetAvailability(pool: Pool): Promise<void
     await setSerial(0,null);
     await setSerial(1,null);
     const alternate = fixtures[2][1];
+    // Both possible assignments of a disabled 200 kW cable leave the two
+    // confirmed 400 kW CCS positions usable. An unknown report does not.
+    const setAlternate = (state: string) => pool.query(
+      "UPDATE nextstop.availability_observations SET availability_state=$3 WHERE provider_id=$1 AND provider_evse_key=$2",
+      [provider,alternate.replaceAll("*",""),state]);
+    await setAlternate("out_of_service");
+    assert.deepEqual(await counts(),[4,0,0,4]);
+    await setAlternate("unknown");
+    assert.deepEqual(await counts(),[3,0,1,4]);
     await refreshLiveProvider(pool,provider,{ now:()=>updated,inlineLiveRetention:false,downloadGermanFeed:()=>Promise.resolve({
       observations:[{nativeIdentity:alternate,providerEVSEKey:alternate.replaceAll("*",""),state:"occupied",
         observedAt:changeTime,sourceReference:{providerId:provider,sourceRecordId:alternate,qualityTier:"open_data",

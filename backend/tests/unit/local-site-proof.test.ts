@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { GermanGeographicClaim, GermanSiteInventory } from "../../src/domain/live-provider.js";
-import { maximumLocalSiteOutlets, provesLocalSite, uniqueLocalSite, type RegisterOutlet } from "../../src/domain/local-site-proof.js";
+import { maximumLocalSiteOutlets, provenPowerFloor, provesLocalSite, uniqueLocalSite, type RegisterOutlet } from "../../src/domain/local-site-proof.js";
 
 type Claim = GermanGeographicClaim & { readonly providerId: string };
 
@@ -167,4 +167,18 @@ void test("an EVSE claimed in partial evidence still blocks an unrelated name ou
   assert.equal(candidate([augsburg], [{ ...claim, exactIdentity }]), undefined);
   assert.equal(candidate([augsburg], [{ ...claim, issuerEvidence }]), undefined);
   assert.equal(candidate([augsburg], [{ ...claim, exactIdentity: { ...exactIdentity, exactEVSEKeys: ["DEOTHER1"] } }]), augsburg);
+});
+
+void test("local discovery proves a contiguous upper group without disclosing the filter or dropping identity conflicts", () => {
+  const lower = {...augsburg, points: augsburg.points.map(p => p.powerKW===150 ? {...p,powerKW:175} : p)};
+  assert.equal(provenPowerFloor(rows, augsburg), 0);
+  assert.equal(provenPowerFloor(rows, lower), 175);
+  assert.equal(provenPowerFloor(rows, {...lower, points:lower.points.slice(1)}), undefined);
+  assert.equal(provenPowerFloor(rows, {...lower, points:[...lower.points, lower.points[2]!]}), undefined);
+  assert.equal(provenPowerFloor(rows, {...lower, points:lower.points.map(({evseKey,powerKW}) => ({evseKey,powerKW,connector:chademo}))}), undefined);
+  assert.equal(provenPowerFloor(rows.map(r => r.power===150 ? {...r, city:"Other"} : r), lower), undefined);
+  assert.equal(provenPowerFloor(rows.map(r => r.power===150 ? {...r, decision:"exact",
+    native:"DE*EBW*E905485*1", key:"DEEBWE9054851"} : r), lower), undefined);
+  assert.equal(candidate([lower]), lower);
+  assert.equal(candidate([lower, {...lower, locationId:"other"}]), undefined);
 });

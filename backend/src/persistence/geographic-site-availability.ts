@@ -1,5 +1,6 @@
 import { dedicatedGermanOperatorLabels } from "../domain/german-operator-labels.js";
 import { shellCabinetIdSQL } from "./shell-cabinet-availability.js";
+import { circleKBareSerialSQL } from "./circle-k-cabinet-availability.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
 import { ewePartySQL, formerEweIdSQL } from "./ewe-site-availability.js";
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
@@ -65,15 +66,16 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
 ), geographic_inputs AS MATERIALIZED (
   SELECT * FROM pending_site_locations
   UNION ALL
-  -- A high-power selection may omit whole Shell cabinets. Check the original
+  -- A high-power selection may omit whole cabinets. Check the original
   -- coordinates and competing claims of those lower-power installations as well.
   SELECT m.id,l.location_id,l.operator_name,l.name,l.address,l.coordinate FROM locations m
   JOIN nextstop.normalized_charging_locations l ON l.projection_id=$1 AND l.location_id=m.location_id
-  WHERE l.active AND l.operator_name='Shell Deutschland GmbH' AND l.source_reference->>'providerId'='${register}'
+  WHERE l.active AND l.operator_name IN ('Shell Deutschland GmbH','Circle K Deutschland GmbH')
+    AND l.source_reference->>'providerId'='${register}'
     AND EXISTS (SELECT FROM pending_site_locations p WHERE p.id=m.id AND p.operator_name=l.operator_name)
     AND NOT EXISTS (SELECT FROM pending_site_locations p WHERE p.id=m.id AND p.location_id=m.location_id)
     AND EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1 AND p.location_id=m.location_id
-      AND p.provider_id='${register}' AND ${shellCabinetIdSQL("p")})
+      AND p.provider_id='${register}' AND (l.operator_name='Circle K Deutschland GmbH' OR ${shellCabinetIdSQL("p")}))
 ), geographic_anchors AS MATERIALIZED (
   SELECT a.id,a.location_id AS anchor,a.address AS register_address,a.coordinate AS register_coordinate,s.provider_id,s.location_id
   FROM geographic_inputs a JOIN nextstop.german_site_inventories s
@@ -90,6 +92,11 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
       JOIN nextstop.normalized_charging_points p ON p.projection_id=$1 AND p.location_id=member.location_id
       WHERE member.id=a.id AND member.operator_name=a.operator_name
         AND ${sameRegisterAddress("a.address","member.address")} AND ${formerEweIdSQL("p")}))
+    OR (s.provider_id='ionity_ecomovement' AND s.operator_name='Circle K' AND s.points->0 ? 'circleKCabinet'
+      AND EXISTS (SELECT FROM geographic_inputs member
+        JOIN nextstop.normalized_charging_points p ON p.projection_id=$1 AND p.location_id=member.location_id
+        WHERE member.id=a.id AND member.operator_name=a.operator_name
+          AND ${sameRegisterAddress("a.address","member.address")} AND ${circleKBareSerialSQL("p")}))
     OR (s.provider_id='ionity_ecomovement' AND s.operator_name='Shell Deutschland GmbH' AND s.points->0 ? 'shellCabinet'
       AND EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
         AND p.location_id=a.location_id AND ${shellCabinetIdSQL("p")})))

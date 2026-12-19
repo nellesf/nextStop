@@ -142,11 +142,13 @@ export const localRequestsSQL = `site_anchors AS MATERIALIZED (
     count(*) FILTER (WHERE o.state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
     min(o."observedAt") FILTER (WHERE o.state<>'unknown') AS observed_at
   FROM site_anchors a JOIN replies t ON t."anchorLocationId"=a.anchor
-  CROSS JOIN LATERAL jsonb_to_recordset(t.payload->'localSite'->'outlets')
+  CROSS JOIN LATERAL (VALUES (coalesce(t.payload->'localSite',
+    CASE WHEN (t.payload#>>'{powerGroup,excludedMaximumPowerKW}')::int < $3 THEN t.payload->'powerGroup' END))) proof(site)
+  CROSS JOIN LATERAL jsonb_to_recordset(proof.site->'outlets')
     AS o(power int,state text,"observedAt" timestamptz)
-  WHERE o.power >= $3 AND (t.payload->'localSite'->>'fetchedAt')::timestamptz <= $7
+  WHERE o.power >= $3 AND (proof.site->>'fetchedAt')::timestamptz <= $7
     AND (o."observedAt" IS NULL OR (o."observedAt"<=$7 AND ($9 OR o."observedAt">=$5)))
-    AND a.members=ARRAY(SELECT p.id FROM jsonb_to_recordset(t.payload->'localSite'->'register')
+    AND a.members=ARRAY(SELECT p.id FROM jsonb_to_recordset(proof.site->'register')
       AS p(id uuid,power int) WHERE p.power >= $3 ORDER BY p.id)
     AND NOT EXISTS (SELECT FROM selected_evses ev WHERE ev.id=a.id AND ev.operator_name=a.operator_name AND ev.has_observation)
   GROUP BY a.id,a.operator_name,a.members

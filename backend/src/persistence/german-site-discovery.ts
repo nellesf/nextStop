@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import type { SiteStatusTask } from "../application/site-status-task.js";
 import { germanLiveSiteMatchRadiusMeters as radius, type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
-import { maximumLocalSiteOutlets, provesLocalSite, uniqueLocalSite, type RegisterOutlet } from "../domain/local-site-proof.js";
+import { maximumLocalSiteOutlets, provenPowerFloor, uniqueLocalSite, type RegisterOutlet } from "../domain/local-site-proof.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
 import { RelayError } from "../providers/mobilithek/relay-diagnostics.js";
@@ -83,12 +83,15 @@ function allowed(rows: RegisterOutlet[], site: GermanSiteInventory) {
 function response(site: GermanSiteInventory, rows: RegisterOutlet[], readings: readonly NormalizedAvailabilityObservation[], at: Date) {
   const byKey = new Map(readings.map(observation=>[observation.providerEVSEKey,observation]));
   if (byKey.size!==readings.length) return {};
-  return {localSite:{providerId:site.providerId,locationId:site.locationId,contentHash:site.contentHash,
+  const floor = provenPowerFloor(rows,site);
+  if (floor===undefined) return {};
+  const result = {providerId:site.providerId,locationId:site.locationId,contentHash:site.contentHash,
     fetchedAt:at.toISOString(),register:rows.map(r=>({id:r.id,power:r.power})),
     outlets:site.points.map(point=>{
       const reading = byKey.get(point.evseKey);
       return {power:point.powerKW,...(reading?.sourceReference.providerId===site.providerId ? reading : {state:"unknown"})};
-    })}};
+    })};
+  return floor===0 ? {localSite:result} : {powerGroup:{...result,excludedMaximumPowerKW:floor}};
 }
 
 type GermanTask = Exclude<SiteStatusTask,{providerId:"viafrei"|"ich_tanke_strom"}>;
@@ -114,7 +117,7 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
   let changed = false;
   if (prior && rows && prior.register_hash===digest(rows)) {
     const site = prior.inventory;
-    if (!provesLocalSite(rows,site) || !allowed(rows,site) || await conflicts(pool,scope,rows,site)) return {};
+    if (provenPowerFloor(rows,site)===undefined || !allowed(rows,site) || await conflicts(pool,scope,rows,site)) return {};
     try {
       const current = await client.read(site.providerId,site.locationId,signal,site.contentHash);
       return response(site,rows,current,now());

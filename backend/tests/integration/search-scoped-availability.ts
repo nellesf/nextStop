@@ -231,11 +231,22 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
       canonical_evse_identity=null,identity_decision='unresolved' WHERE projection_id=$1 AND location_id=$2`,
       [projectionId,locations[2]!.id]);
 
-    // A register change below the filter invalidates the static binding.
-    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=100 WHERE projection_id=$1 AND location_id=$2",
+    // A register change below the filter forces rediscovery. Only the
+    // complete higher group survives. Its binding may serve the next
+    // lookup, but the result must never serve a lower power selection.
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET maximum_power_kw=100,
+      connectors=jsonb_set(connectors,'{0,maximumPowerKW}','100') WHERE projection_id=$1 AND location_id=$2`,
       [projectionId,lower.location.id]);
-    await check([0,0,2]);
+    await check([0,2,0]);
     assert.deepEqual([lookups,direct,national],[7,6,0]);
+    busy=false;
+    await check([1,1,0]);
+    const lowerRequest=request(150);
+    assert.deepEqual(await read(lowerRequest),[true,2,0,0,2]);
+    await publishSiteStatus(pool,jobs.at(-1)!,{german:client,swiss:{readTargeted:()=>assert.fail()},
+      viaFrei:{read:()=>assert.fail()}},()=>assert.fail(),()=>now);
+    assert.deepEqual(await read(lowerRequest),[false,2,0,0,2]);
+    assert.deepEqual([lookups,direct,national],[7,8,0]);
   } finally {
     await pool.query("DELETE FROM nextstop.verified_site_bindings WHERE anchor_id=ANY($1::uuid[])",[locations.map(l=>l.id)]);
     await pool.query("DELETE FROM nextstop.site_status_receipts WHERE receipt_key=ANY($1)",[jobs.map(j=>j.receiptKey)]);

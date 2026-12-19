@@ -13,6 +13,7 @@ export interface ERoundClaim {
   readonly sourceOnlyInstallationIds: readonly string[];
   readonly differentAddress: boolean;
   readonly meteredPair?: true;
+  readonly selectedHardware?: true;
 }
 export type ERoundProof = (claim: ERoundClaim, signal: AbortSignal) => Promise<{catalogueHash?:string} | null>;
 
@@ -36,7 +37,7 @@ export const eroundOperatorNames: readonly string[] = Object.freeze([...new Set(
 export const eroundInstallationIds: readonly string[] = Object.freeze([...installationSites.keys()].sort());
 export const eroundInventoryHash: string = directory.sourceSHA256;
 
-function spelling(value: string): string {
+export function spelling(value: string): string {
   return value.trim().normalize("NFC").toLowerCase().replaceAll("ß", "ss").replace(/str\.(?=\s|$)/gu, "strasse").replace(/\s+/gu, " ");
 }
 
@@ -54,7 +55,7 @@ function streetWithNumber(value: string): string | undefined {
   return street + " " + parts[2];
 }
 
-function matchesStation(station: Station, points: readonly RegisterSitePoint[]): boolean {
+export function matchesStation(station: Station, points: readonly RegisterSitePoint[]): boolean {
   if (points.length !== station.points.length) return false;
   const keys = new Set<string>();
   const sourcePowers = station.points.map(point => point.kw).sort((a,b) => a - b);

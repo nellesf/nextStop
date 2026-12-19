@@ -431,6 +431,38 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
       assert.equal(sourceCalls,0);
     };
     await assertOnlyFirstEligible();
+    // Two complete CCS pairs at one pin can be checked separately. A direct
+    // reading of the faster pair must not stand in for the whole site.
+    const duplicates = [randomUUID(),randomUUID()];
+    for (const [index,id] of [secondId,thirdId].entries()) {
+      await pool.query(`INSERT INTO nextstop.normalized_charging_points
+        SELECT (jsonb_populate_record(p,jsonb_build_object('charging_point_id',$3::uuid,'canonical_evse_identity',$4::text,
+          'provider_evse_key',$4::text,'native_identity',$4::text))).*
+        FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1 AND p.location_id=$2`,
+        [projectionId,id,duplicates[index],"DELEWEX"+index]);
+    }
+    const mixed = await read(400,[lew],"campus");
+    assert.deepEqual(mixed.powerGroupSiteIds,[mixedAnchor]);
+    assert.deepEqual((await read(350,[lew],"campus")).powerGroupSiteIds,[mixedAnchor]);
+    const mixedTarget = {projectionId,anchorLocationId:mixedAnchor,includePowerGroups:true as const};
+    await refreshViaFreiSite(pool,mixedTarget,{read(site) {
+      assert.equal(site.total,4);
+      assert.equal(site.includePowerGroups,true);
+      const outlets = site.registerPoints!.filter(p=>p.powerKW===400)
+        .map(p=>[p.evseKey!,p.powerKW] as const).sort(([a],[b])=>a<b ? -1 : 1);
+      return Promise.resolve({...report,operator:"vaylens",minimumReportedPowerKW:400,sourceRecordId:source66,
+        selectedHardware:{excludedMaximumPowerKW:300,outlets}});
+    }},clock);
+    assert.equal((await campusResult(400)).knownAvailable,1);
+    assert.equal((await campusResult(400)).knownUnavailable,1);
+    assert.equal((await campusResult(350)).knownAvailable,1);
+    assert.equal((await campusResult(300)).knownAvailable,0);
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=jsonb_set(observation,
+      '{selectedHardware,outlets,0,0}','"different"'::jsonb) WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,mixedAnchor]);
+    assert.equal((await campusResult(400)).knownAvailable,0);
+    await pool.query("DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1",[projectionId]);
+    await pool.query("DELETE FROM nextstop.normalized_charging_points WHERE projection_id=$1 AND charging_point_id=ANY($2)",
+      [projectionId,duplicates]);
     // Equal nominal power alone is insufficient if one register EVSE carries two outlets.
     await pool.query(`UPDATE nextstop.normalized_charging_points SET maximum_power_kw=400,
       connectors=jsonb_build_array(jsonb_build_object('sourceValue',$3::text,'maximumPowerKW',400),

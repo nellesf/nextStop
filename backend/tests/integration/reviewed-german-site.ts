@@ -54,8 +54,8 @@ async function verifySite(pool: Pool, site: ReviewedGermanSite): Promise<void> {
     await writer.publish(projectionId, { locationCount: records.length, chargingPointCount: 4, parkCount: 1,
       campusCount: 1, quarantineCount: 0, conflictCount: 0 }, observedAt);
     const repo = new PostgresCandidateAvailability(pool);
-    const read = (kind: "park" | "campus" = "park", at = now) => repo.read({
-      candidateKind: kind, projectionId, minimumPowerKW: 150, expiresAt: +at + 3_600_000, germanStatusPolicy: "lastReported",
+    const read = (kind: "park" | "campus" = "park", at = now, minimumPowerKW: 100 | 150 = 150) => repo.read({
+      candidateKind: kind, projectionId, minimumPowerKW, expiresAt: +at + 3_600_000, germanStatusPolicy: "lastReported",
     }, [{ id: kind === "park" ? park.id : campus.id, operatorNames: [site.operatorName] }], at);
     assert.deepEqual((await read()).refreshProviders, [site.providerId]);
     // The operator identifies one occupied EVSE. We never need to choose which
@@ -82,14 +82,23 @@ async function verifySite(pool: Pool, site: ReviewedGermanSite): Promise<void> {
         SELECT s.id,s.provider_id,k,k,'available',$1,jsonb_build_object('verifiedSiteInventory',$2::text)
         FROM nextstop.availability_snapshots s CROSS JOIN unnest($3::text[]) k WHERE s.provider_id=$4 AND s.status='active'`,
         [now,site.id,keys,site.providerId]);
-      const counts = async () => {
-        const value = (await read()).candidates[0]!.availability;
+      const counts = async (minimum: 100 | 150 = 150) => {
+        const value = (await read("park",now,minimum)).candidates[0]!.availability;
         return [value.knownAvailable,value.knownUnavailable,value.unknown,value.total];
       };
       await insert(sharedKeys.slice(0,1));
       assert.deepEqual(await counts(),[0,1,3,4]); // The unreported alternate cable might be in use.
       await insert(sharedKeys.slice(1));
       assert.deepEqual(await counts(),[1,1,2,4]); // Two available cables, one available EVSE.
+      // Alsfeld 19 Dec: the 174.8 kW CCS cable is available, the 100.28 kW
+      // CHAdeMO cable on that same outlet has been taken out of service.
+      await pool.query("UPDATE nextstop.availability_observations SET availability_state='out_of_service' WHERE provider_id=$1 AND provider_evse_key=$2",
+        [site.providerId, sharedKeys[1]]);
+      assert.deepEqual(await counts(),[1,1,2,4]);
+      assert.deepEqual(await counts(100),[0,1,3,4]); // Both qualify, but disagree.
+      await pool.query("UPDATE nextstop.availability_observations SET availability_state='reserved' WHERE provider_id=$1 AND provider_evse_key=$2",
+        [site.providerId, sharedKeys[1]]);
+      assert.deepEqual(await counts(),[0,2,2,4]);
       await pool.query("UPDATE nextstop.availability_observations SET availability_state='occupied' WHERE provider_id=$1 AND provider_evse_key=$2",
         [site.providerId, sharedKeys[1]]);
       assert.deepEqual(await counts(),[0,2,2,4]); // An active CHAdeMO session also occupies the CCS outlet.

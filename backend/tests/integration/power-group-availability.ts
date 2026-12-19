@@ -103,11 +103,13 @@ export async function verifyPowerGroupAvailability(pool: Pool): Promise<void> {
     assert.deepEqual(await scope(enbw),[0,0,2]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE location_id=$1",[eco]);
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[eco]);
-    // A lower-powered installation remains part of the proof even if the request excludes it.
-    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=149 WHERE projection_id=$1 AND location_id=$2",
+    // A discrepancy strictly below the requested power cannot veto a
+    // complete higher group. Crossing the boundary still fails closed.
+    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=149,connectors=jsonb_set(connectors,'{0,maximumPowerKW}','149') WHERE projection_id=$1 AND location_id=$2",
       [projectionId,lower.location.id]);
-    assert.deepEqual(await scope(enbw),[0,0,2]); assert.deepEqual(await scope(second),[1,0,0]);
-    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=150 WHERE projection_id=$1 AND location_id=$2",
+    assert.deepEqual(await scope(enbw),[1,1,0]); assert.deepEqual(await scope(second),[1,0,0]);
+    assert.deepEqual(await scope(enbw,"park",150),[0,0,2]);
+    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=150,connectors=jsonb_set(connectors,'{0,maximumPowerKW}','150') WHERE projection_id=$1 AND location_id=$2",
       [projectionId,lower.location.id]);
     // Both word orders occur in German OCPI publications. Keep the whole
     // house number in the proof even if the remaining inventory is identical.

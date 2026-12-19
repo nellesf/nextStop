@@ -1,6 +1,8 @@
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
 import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
+import { verifyLichtendorf } from "./lichtendorf.js";
+import { verifyPowerGroup } from "./power-group.js";
 import { verifyMotorwayServiceAreas } from "./motorway-service-areas.js";
 import { verifyReviewedMotorway } from "./reviewed-motorway.js";
 import { verifyUnpairedMotorwayServiceAreas } from "./unpaired-motorway-service-areas.js";
@@ -14,6 +16,7 @@ import { verifyViaFreiSiteAvailability } from "./viafrei-site-availability.js";
 import { verifyMeteredSiteAvailability } from "./eround-metered-availability.js";
 import { verifyIdentifiedERoundSites } from "./eround-identified-sites.js";
 import { verifyAutostromERoundSites } from "./eround-autostrom.js";
+import { verifyERoundPowerGroups } from "./eround-power-groups.js";
 import { verifyERoundSiteAvailability } from "./eround-site-availability.js";
 import { verifyChargePointOutletIdentity } from "./chargepoint-identity.js";
 import { verifyAllegoOutletIdentity } from "./allego-identity.js";
@@ -136,6 +139,8 @@ void test(
     });
     await context.test("each signed motorway direction has its own search result and complete operator inventory", async () => {
       await verifyMotorwayServiceAreas(pool);
+      await verifyLichtendorf(pool);
+      await verifyPowerGroup(pool);
     });
     await context.test("reviewed carriageways cannot be joined by a lower-power installation", async () => {
       await verifyReviewedMotorway(pool);
@@ -157,6 +162,7 @@ void test(
     });
     await context.test("Ingolstadt eRound status requires a current inventory proof for the complete register site", async () => {
       await verifyERoundSiteAvailability(pool);
+      await verifyERoundPowerGroups(pool);
     });
     await context.test("exact eRound outlets validate Rösrath and Rottweil with bounded catalogue refresh",async () => {
       await verifyIdentifiedERoundSites(pool);

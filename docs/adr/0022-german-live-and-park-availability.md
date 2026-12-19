@@ -71,6 +71,51 @@ following rules replace the monthly German catalogue downloads and their
   Source-flagged stale reports retain their existing indication. The
   park-wide filter, partial display and pre-display deadline remain unchanged.
 
+### Qualified inventories and cable reports (2026-12-19)
+
+The following owner decisions refine the full-site checks below. They
+change which existing EVSEs receive a status. They neither increase the
+number of EVSEs nor override a disputed maximum rating.
+
+- A verified location can supply the complete CCS group meeting the signed
+  minimum. Compare the sorted list of all qualifying ratings, the connector
+  at each maximum, each available identity and the selected register set.
+  Differences confined to slower equipment are acceptable. Ambiguous owners,
+  conflicting keys, incomplete membership or an extra qualifying outlet
+  invalidate the group. Never transfer an anonymous state to a specific ID.
+- A separate, slower CHAdeMO report cannot add an EVSE. Reconcile all such
+  cables when the register combines CCS and CHAdeMO. Without a known wiring
+  assignment a missing, busy or reserved alternate prevents asserting that
+  a possibly shared CCS outlet is free. Preserve confirmed blocked states.
+- For a verified pair of cables, a session or reservation on either blocks
+  the EVSE. Otherwise require both states and both powers. Among cables
+  meeting the minimum, unanimous availability counts as free and unanimous
+  outages as unavailable. An outage on a slower cable alone cannot disqualify
+  a working CCS cable. Ambiguous or missing evidence stays unknown.
+- For a second operator with signed carriageway evidence, recheck both
+  inventory hashes, unique ownership and competing claims. Apply the same
+  group proof to that operator's own members on the selected side. Request
+  status only on that side.
+- ViaFrei may split a vaylens site across two CCS ratings. Require distinct
+  register IDs at the same pin, uniform two-outlet installations, a complete
+  neighbourhood, distinct source station IDs and exact verified membership
+  per rating. Combine only disjoint groups, preserve the individual receipts,
+  propagate the oldest report and any stale flag. Request only the higher
+  group when it alone qualifies. A group total cannot supply individual
+  statuses.
+- For eRound, a mixed installation group may isolate one complete CCS
+  rating. Verify the pinned directory, all installation identities and
+  claimed keys, proximity, address, operator and absence of rival claims.
+  Require the exact qualifying installation list, matching equipment and
+  an isolated report for that hardware group. No installation can straddle
+  the two groups. Never count slower outlets with a higher group.
+- When a public site is discovered on demand, reserve all exact keys even
+  below the selected rating. For otherwise matching single-cable CCS groups,
+  retain an exclusive lower boundary at the highest disputed power. The
+  worker derives the boundary independently of the driver's filter. The API
+  checks the signed minimum, exact membership and counts before using the
+  receipt. A new search always re-reads the live site.
+
 ## Data sources
 
 The Bundesnetzagentur register remains Germany's static source. chargecloud and Tesla Germany publish EVSE status through the German national access point. The worker first tries the materialized MobiData BW feed for the operator and falls back to its anonymous DATEX II publication. The two transports describe the same operator data. Switzerland uses the BFE OCPI Locations and EVSE Status modules under the owner-approved change of 2026-12-18. This extends [ADR 0008](0008-initial-charging-data-sources.md).
@@ -225,6 +270,16 @@ When a publisher omits the travel directions, both source coordinates must coinc
 
 For carriageway membership, an additional operator can corroborate an anonymous motorway installation through its separately named sites on both sides. A named register installation of that operator must already belong to each side. The additional record must agree on operator and postcode and lie within 50 m of both its own named register neighbour and the operator's named site. Each member must belong unambiguously to just one side. A third plausible inventory, unresolved geographic claim or conflicting direction blocks this assignment. This can resolve a misspelled municipality or a generic motorway street. Each operator's status still needs its own independent EVSE or inventory evidence.
 
+On 2026-12-19 the owner also approved directional evidence for overlapping
+neighbourhoods whose anchors are farther apart than 200 m or whose older
+installations are nearer the opposite anchor. Require full inventories with
+distinct globally corroborated keys, both exact source pins, consistent
+directions on all installations, and matching road evidence on both sides.
+A second operator may independently identify the road and sides at both
+pins. In that case the source may corroborate a direction through the exact
+civic address. Reject conflicting signs, competing sites and non-overlapping
+neighbourhoods. The directed route still selects the side.
+
 #### Reviewed carriageways with anonymous register slots
 
 The static projection can also separate a pair from existing site reviews
@@ -265,7 +320,7 @@ and operator, complete source location, postal code and distance within 200 m.
 Every cable identity must occur once across the register and belong to just
 one source location. Inactive and quarantined register records can reveal
 competing identities. A charging or reserved cable occupies its physical
-EVSE. All its cables must report available for a confirmed free reading.
+EVSE. Apply the qualified cable rule above to its complete report.
 Unresolved points retain their register capacity. [Plenitude announcement](https://corporate.eniplenitude.com/en/media/press-release/electric-mobility/01-10-2024-Plenitude-launches-On-the-Road-the-new-identity-of-its-e-mobility-solutions).
 
 ### Circle K, E.ON and JET in Germany
@@ -280,11 +335,14 @@ cabinet with the register installation. A cabinet can have up to two CCS
 outlets sharing one additional CHAdeMO cable. Count each physical position
 once. A labelled Hypercharger cabinet serial can be repeated on the two
 outlets of that cabinet, or appear once on a verified one-outlet cabinet.
-It must occur on only one cabinet in the group.
+It must occur on only one cabinet in the group. Since 2026-12-19 an
+unlabelled serial is also admissible if it matches the exact Hypercharger
+format, occurs on both outlets of one cabinet and no other register location,
+and the full geographic, civic address and cabinet proofs agree. It never
+serves as an EVSE ID.
 If the alternate cable could belong to either outlet, report only the
 free and unavailable counts supported by both assignments. At the reviewed Alsfeld site, one physical
-EVSE has separate CCS and CHAdeMO reports. Count it once. Either cable can
-block the EVSE and both must report available to count it as free. E.ON Drive
+EVSE has separate CCS and CHAdeMO reports. Count it once. Apply the qualified cable rule above. E.ON Drive
 Germany continues to use exact EVSE matches where available.
 
 JET Tankstellen Deutschland and E.ON Drive Infrastructure (EDRI) can also use

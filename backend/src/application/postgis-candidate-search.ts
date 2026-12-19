@@ -33,6 +33,7 @@ import { viaFreiAttributions } from "../providers/viafrei/attributions.js";
 import { germanLiveProviderIds } from "../domain/live-provider.js";
 import { germanReadingKeySQL } from "../persistence/chargepoint-outlet-identity.js";
 import { pointLiveProvidersSQL } from "../persistence/point-live-providers.js";
+import { confirmedAlternateQualifiesSQL, sharedCableStateSQL } from "../persistence/shared-cable-availability.js";
 import { openStreetMapFoodPOIDescriptor } from "../providers/openstreetmap/descriptor.js";
 
 const pageSize = 50;
@@ -495,6 +496,7 @@ WITH parameters AS (
          point.charging_point_id,
          ${germanReadingKeySQL} AS provider_evse_key,
          point.source_reference->>'confirmedAlternateCableKey' AS alternate_cable_key,
+         ${confirmedAlternateQualifiesSQL("$6")} AS alternate_qualifies,
          CASE WHEN cardinality($11::uuid[]) > 0 THEN ${pointLiveProvidersSQL("$15","snap.id=ANY($11::uuid[])")}
            ELSE ARRAY[]::text[] END AS live_provider_ids,
          CASE
@@ -555,10 +557,8 @@ WITH parameters AS (
   SELECT candidate.candidate_id,
          membership.evse_key,
          CASE
-           WHEN bool_or(membership.alternate_cable_key IS NOT NULL AND observation.availability_state IN ('occupied','reserved'))
-             THEN 'occupied'
-           WHEN bool_or(membership.alternate_cable_key IS NOT NULL) AND count(DISTINCT observation.provider_evse_key) <> 2
-             THEN 'unknown'
+           ${sharedCableStateSQL("membership.alternate_cable_key IS NOT NULL","cable.key",
+             "cable.key=membership.provider_evse_key OR membership.alternate_qualifies")}
            WHEN bool_or(observation.availability_state = 'unknown')
              OR count(DISTINCT observation.availability_state) > 1
              THEN 'unknown'

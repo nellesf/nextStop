@@ -10,16 +10,31 @@ const matchesParty = (name: string) => sameSiteOperator(party(name), party("pair
 // The static import verified all EVSE identities, equipment and both names together. A changed
 // source hash withdraws the group until the next import. Exclude new competing locations and
 // malformed raw claims in the active catalogues, including along the register's original pins.
-export const motorwayInventorySQL = `motorway_candidates AS MATERIALIZED (
-  SELECT r.id,side FROM requested r JOIN nextstop.charging_park_projection p
+export const motorwayInventorySQL = `motorway_areas AS MATERIALIZED (
+  SELECT r.id,side,r."operatorNames" AS names FROM requested r JOIN nextstop.charging_park_projection p
     ON $2='park' AND p.projection_id=$1 AND p.park_id=r.id
   CROSS JOIN LATERAL jsonb_array_elements(p.motorway_side->'operatorSites') inventory(side)
-  WHERE $9 AND p.motorway_side IS NOT NULL AND side->>'operator'=ANY(r."operatorNames")
+  WHERE $9 AND p.motorway_side IS NOT NULL
   UNION ALL
-  SELECT r.id,side FROM requested r JOIN nextstop.charging_campus_projection c
+  SELECT r.id,side,r."operatorNames" AS names FROM requested r JOIN nextstop.charging_campus_projection c
     ON $2='campus' AND c.projection_id=$1 AND c.campus_id=r.id
   CROSS JOIN LATERAL jsonb_array_elements(c.motorway_side->'operatorSites') inventory(side)
-  WHERE $9 AND c.motorway_side IS NOT NULL AND side->>'operator'=ANY(r."operatorNames")
+  WHERE $9 AND c.motorway_side IS NOT NULL
+), motorway_candidates AS MATERIALIZED (
+  SELECT id,side,false AS neighbour FROM motorway_areas WHERE side->>'operator'=ANY(names)
+  UNION ALL
+  -- A secondary operator may inherit the carriageway only. Revalidate both
+  -- catalogue hashes and both sides' exclusions. Its equipment requires an
+  -- independent, complete proof of the selected power group below.
+  SELECT id,jsonb_build_object('operator',item->>'operator',
+    'own',jsonb_build_object('live',item->'site','locationIds',
+      jsonb_agg(DISTINCT member)),
+    'opposite',jsonb_build_object('live',item->'oppositeSite','locationIds',
+      jsonb_build_array(item->'namedOppositeId'))),true
+  FROM motorway_areas a CROSS JOIN LATERAL jsonb_array_elements(side->'operatorMemberships') item
+  CROSS JOIN LATERAL (VALUES (item->'locationId'),(item->'namedNeighbourId')) x(member)
+  WHERE item->>'operator'=ANY(a.names)
+  GROUP BY id,item->>'operator',item->'site',item->'oppositeSite',item->'namedOppositeId'
 ), motorway_pairs AS MATERIALIZED (
   SELECT c.*,side->>'operator' AS operator_name,
     ARRAY(SELECT value::uuid FROM jsonb_array_elements_text(side#>'{own,locationIds}')) AS own_ids,
@@ -35,7 +50,7 @@ export const motorwayInventorySQL = `motorway_candidates AS MATERIALIZED (
 ), motorway_matches AS MATERIALIZED (
   SELECT pair.id,pair.operator_name,s.provider_id,s.location_id,s.points,s.latitude,s.longitude,
     ARRAY(SELECT p.charging_point_id FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
-      AND p.location_id=ANY(pair.own_ids)) AS point_ids,false AS former_ewe
+      AND p.location_id=ANY(pair.own_ids)) AS point_ids,false AS former_ewe,pair.neighbour,pair.own_ids
   FROM motorway_pairs pair
   JOIN nextstop.german_site_inventories s ON (s.provider_id,s.location_id,s.content_hash)=
     (pair.side#>>'{own,live,providerId}',pair.side#>>'{own,live,locationId}',pair.side#>>'{own,live,contentHash}')

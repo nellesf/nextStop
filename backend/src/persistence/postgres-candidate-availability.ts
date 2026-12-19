@@ -1,3 +1,4 @@
+import { uncertainCableSQL } from "./qualified-inventory.js";
 import { localRequestsSQL, scopedReadingsSQL, sitePlanSQL, withSiteCatalogues } from "./targeted-sources.js";
 import type { SiteStatusDispatch, SiteStatusTarget } from "../application/site-status-task.js";
 import { dispatchSiteLookups } from "./site-status-demand.js";
@@ -6,6 +7,7 @@ import type { ParkAvailability } from "../domain/candidate-search.js";
 import type { LiveProviderId } from "../domain/live-provider.js";
 import { germanReadingKeySQL } from "./chargepoint-outlet-identity.js";
 import { pointLiveProvidersSQL } from "./point-live-providers.js";
+import { confirmedAlternateQualifiesSQL, sharedCableStateSQL } from "./shared-cable-availability.js";
 import { reviewedSiteMembershipsSQL, reviewedSiteParameter } from "./reviewed-site-availability.js";
 import { siteInventoryMembershipsSQL, legacyCatalogueDemandSQL } from "./site-inventory-availability.js";
 import { eroundDirectoryParameter, viaFreiTargetsSQL, viaFreiOperatorSQL } from "./viafrei-targets.js";
@@ -197,6 +199,7 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
 ), register_memberships AS (
   SELECT locations.id, locations.location_id, point.charging_point_id, location.operator_name, ${germanReadingKeySQL} AS provider_evse_key,
     point.source_reference->>'confirmedAlternateCableKey' AS alternate_cable_key,
+    ${confirmedAlternateQualifiesSQL("$3")} AS alternate_qualifies,
     ${match(pointLiveProvidersSQL("$7","snap.status='active'"))} AS live_provider_ids,
     CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
       WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id
@@ -212,8 +215,7 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
     (array_agg(membership.operator_name ORDER BY membership.charging_point_id, membership.operator_name))[1] AS operator_name,
     min(membership.possible_shared_site) AS possible_shared_site,
     min(observation.availability_state) FILTER (WHERE membership.possible_shared_site IS NOT NULL) AS ccs_state,
-    CASE WHEN bool_or(membership.shared_connectors AND observation.availability_state IN ('occupied','reserved')) THEN 'occupied'
-      WHEN bool_or(membership.shared_connectors AND observation.availability_state IS NULL) THEN 'unknown'
+    CASE ${sharedCableStateSQL("membership.shared_connectors","membership.provider_evse_key","membership.qualifying_cable")}
       WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
       THEN 'unknown' ELSE min(observation.availability_state) END AS state,
     min(observation.observed_at) FILTER (WHERE observation.availability_state <> 'unknown') AS observed_at,
@@ -240,7 +242,8 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
   LEFT JOIN LATERAL (
     -- Keep the receipt even when a contradictory report disqualifies its state.
     -- An operator-wide fallback must never replace such an unresolved conflict.
-    SELECT CASE WHEN ((membership.site_id IS NULL AND NOT membership.catalog_match) OR (
+    SELECT CASE WHEN membership.catalog_match AND reading.availability_state='available' AND ${match(uncertainCableSQL)}
+      THEN 'unknown' WHEN ((membership.site_id IS NULL AND NOT membership.catalog_match) OR (
       (membership.catalog_match OR reading.source_reference ->> 'verifiedSiteInventory' = membership.site_id)
       AND NOT EXISTS (
         SELECT FROM ${snapshots} other_snapshot

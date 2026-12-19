@@ -170,8 +170,10 @@ function mapRecord(
 
   const motorwayAnchor = registerMotorwayAnchor(record.Standortbezeichnung,record.Adresszusatz);
   const individualArea = isMotorwayServiceArea(record.Standortbezeichnung, record.Adresszusatz, record.Straße);
+  const signedRoad = individualArea && /^(?:BAB|A)\s*([1-9]\d{0,2})$/iu.exec(record.Adresszusatz.trim())?.[1];
   const location: NormalizedChargingLocation = {
     ...(motorwayAnchor && { motorwayAnchor }),
+    ...(signedRoad && { motorwaySignRoad: "A" + signedRoad }),
     id: stableId("charging-location", [bundesnetzagenturDescriptor.id, sourceRecordId]),
     name: firstNonEmpty(
       record["Anzeigename (Karte)"],

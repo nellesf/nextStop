@@ -52,6 +52,7 @@ export async function dispatchSiteLookups<T extends Plan>(pool: Pool, queue: Sit
     const receipts = await pool.query<{key:string; pending:boolean; newer:boolean}>(`SELECT receipt_key AS key,
         payload ? 'pending' AS pending,
         coalesce((payload->'localSite'->>'fetchedAt')::timestamptz > $2,false) OR
+        coalesce((payload->'powerGroup'->>'fetchedAt')::timestamptz > $2,false) OR
         coalesce((payload->'observation'->>'fetchedAt')::timestamptz > $2, false) OR EXISTS (
           SELECT FROM jsonb_array_elements(payload->'points') point
           WHERE (point->>'observedAt')::timestamptz > $2

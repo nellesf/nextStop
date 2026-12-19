@@ -571,3 +571,56 @@ void test("an anonymous ViaFrei register site needs an isolated source, complete
   assert.equal(await mock([result([{...montaRow,operator:null}])]).client.read(jetSite),null);
   assert.equal(await mock([result([montaRow]),result([montaRow],edriAttribution)]).client.read(jetSite),null);
 });
+
+void test("Gersthofen LEW separates verified 300 kW EVSEs and counts a folded 150 kW group only once", async () => {
+  const { directory } = JSON.parse(readFileSync(new URL("../fixtures/viafrei/vaylens-augsburg.json",import.meta.url),"utf8")) as {
+    directory:{metadata:Record<string,unknown>;attribution:string;license:string}
+  };
+  const credits = JSON.parse(readFileSync(new URL("../fixtures/viafrei/vaylens-friedberg.json",import.meta.url),"utf8")) as {
+    metadata:Record<string,unknown>;attribution:string;license:string
+  };
+  const operator="LEW Natur GmbH", latitude=48.411827, longitude=10.876928;
+  const pins = [
+    {lat:48.41181,lon:10.876964,id:"f853c1e0-9a96-4aa4-8b08-f48a0d83ba81",kw:150},
+    {lat:48.411808,lon:10.876878,id:"6b8b6f2d-e2e3-4d15-a06d-101375283179",kw:300},
+    {lat:48.411814,lon:10.877035,id:"c24a46bd-7d33-4bbc-a63a-6dd4b96f5c57",kw:150},
+  ] as const;
+  const stations = pins.map(p => ({lat:p.lat,lon:p.lon,operator,siteId:"afir_vaylens_stat:"+p.id,maxPowerKw:p.kw}));
+  const register = {lat:latitude,lon:longitude,operator,maxPowerKw:300,siteId:"bnetza_lsr:48.411827,10.876928:19eb4aaa4869"};
+  const listing = {radiusKm:1,sites:[register,...stations],attribution:directory.attribution,license:directory.license,metadataOverride:directory.metadata};
+  const points = pins.flatMap((p,i) => [1,2].map(n => ({latitude,longitude,installationId:String(1088589+i),evseKey:"DEISEEA"+i+n,
+    powerKW:p.kw,connectors:[{sourceValue:registerCCS,maximumPowerKW:p.kw}]})));
+  const request: ViaFreiSite = {operator:"vaylens",registerOperator:operator,city:"Gersthofen",postalCode:"86368",
+    address:"Ziegeleistr. 2",registerPoints:points,latitude,longitude,total:6};
+  const row = (index:0|1,ids:string[],free:number) => {
+    const pin=pins[index], total=ids.length*2;
+    return {operator,fromRegister:false,siteId:pin.id,siteIds:ids,lat:pin.lat,lon:pin.lon,
+      address:{street:"Ziegeleistraße 2",number:null,postcode:request.postalCode,city:request.city},
+      maxPowerKw:pin.kw,connectors:[{type:"CCS2",powerKw:pin.kw,count:total}],
+      status:{...jet.status,total,free,occupied:total-free,observedAt:index===0 ? "2026-12-08T19:00:00Z" : lastReport}};
+  };
+  const live = (r:unknown) => ({radiusKm:1,sites:[r],attribution:credits.attribution,license:credits.license,metadataOverride:credits.metadata});
+  const low=row(0,[pins[0].id,pins[2].id],2), high=row(1,[pins[1].id],1);
+  const proper = {...request,includePowerGroups:true};
+  const partial=mock([listing,live(high)]);
+  const selected=await partial.client.read(proper);
+  assert.ok(selected);
+  assert.deepEqual([selected.total,selected.knownAvailable,selected.knownUnavailable,selected.stale],[2,1,1,true]);
+  assert.deepEqual(selected.selectedHardware,{excludedMaximumPowerKW:150,outlets:[["DEISEEA11",300],["DEISEEA12",300]]});
+  assert.deepEqual(partial.requests.filter(r=>r.method==="tools/call").map(r=>r.params.arguments.lat),[latitude,high.lat]);
+  const full=await mock([listing,live(low),live(high)]).client.read(request);
+  assert.ok(full);
+  assert.deepEqual([full.total,full.knownAvailable,full.knownUnavailable,full.sourceGroups?.length],[6,3,3,2]);
+  assert.equal(full.observedAt,selected.observedAt);
+  for (const other of [
+    {...low,siteIds:[pins[0].id]}, {...low,siteIds:[pins[0].id,pins[1].id]},
+    {...low,siteIds:[pins[0].id,pins[0].id]}, {...low,address:{...low.address,street:"Ziegeleistraße 3"}},
+    {...low,connectors:[{type:"CCS2",count:4,powerKw:200}]},
+  ]) assert.equal(await mock([listing,live(other)]).client.read(request),null);
+  for (const changed of [
+    {...listing,sites:[...listing.sites,stations[0]]}, {...listing,sites:listing.sites.slice(1)},
+    {...listing,sites:[register,stations[0],stations[1],stations[1]]}, {...listing,metadataOverride:{}},
+  ]) assert.equal(await mock([changed]).client.read(proper),null);
+  assert.equal(await mock([listing]).client.read({...proper,registerPoints:points.map(p=>({...p,evseKey:"DEISEEA01"}))}),null);
+  assert.equal(await mock([listing,live({...high,siteIds:[pins[0].id]})]).client.read(proper),null);
+});

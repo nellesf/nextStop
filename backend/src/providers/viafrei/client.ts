@@ -6,6 +6,8 @@ import { candidateLimit, coordinate, couldBelongToOperator, coversEDRIAddress, i
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { readPowerGroups } from "./power-groups.js";
 import { TemporaryViaFreiFailure, ViaFreiTransport } from "./transport.js";
+import { readVaylensGroups } from "./vaylens-groups.js";
+import { readERoundGroup } from "./eround-power-groups.js";
 
 export type { ViaFreiObservation, ViaFreiPowerGroup, ViaFreiSite } from "./observation.js";
 
@@ -37,7 +39,7 @@ export class ViaFreiClient {
       if (site.operator === "eround") {
         const proofDeadline = timeout(eroundRegisterCheckMilliseconds + eroundCatalogueTransferMilliseconds);
         const target = await eroundDirectoryTarget(site, proofDeadline);
-        if (!target) return null;
+        if (!target) return await readERoundGroup(site, this.transport, proofDeadline, this.now);
         const deadline = timeout(12_000);
         const verifiedSite = { ...site, address:target.address, city:target.city, postalCode:target.postalCode,
           verifiedERound: {siteId:target.siteId, operator:target.publisherOperator, numberless:target.numberless} };
@@ -55,6 +57,9 @@ export class ViaFreiClient {
       const deadline = timeout(12_000);
       if (site.operator === "vaylens") {
         const directory = await this.transport.search(site, candidateLimit, deadline, "LEW");
+        if (new Set(site.registerPoints?.map(p => p.powerKW)).size > 1) {
+          return await readVaylensGroups(site, directory, this.transport, deadline, this.now);
+        }
         const target = namedDirectoryTarget(directory, site);
         if (!target) return null;
         const result = await this.transport.search(target, 1, deadline);

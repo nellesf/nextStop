@@ -94,6 +94,8 @@ export interface NormalizedChargingPoint {
 
 export interface NormalizedChargingLocation {
   readonly motorwayAnchor?: MotorwayAnchor;
+  /** Bare authority road number on a separately named motorway installation. */
+  readonly motorwaySignRoad?: string;
   readonly motorwaySide?: MotorwayServiceArea;
   readonly id: string;
   readonly name: string;

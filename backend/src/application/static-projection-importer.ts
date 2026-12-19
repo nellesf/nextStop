@@ -28,7 +28,7 @@ import { staticInputFingerprint, type ParsedStaticProviderDataset } from "./stat
 const writeBatchSize = 250;
 const reviewedRoadsHash = createHash("sha256").update(JSON.stringify(reviewedMotorwaySites)).digest("hex");
 const projectionPolicyVersion =
-  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v5-${reviewedRoadsHash}`;
+  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v6-${reviewedRoadsHash}`;
 
 export type StaticProviderRecordResult =
   | Readonly<{ kind: "observation"; observation: NormalizedLocationObservation }>

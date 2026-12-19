@@ -240,7 +240,9 @@ proof, exact civic number and municipality for every register installation.
 A match based on coordinates and a different address requires equal cable ratings.
 The [Ingolstadt source record](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/318894)
 is one example. A full catalogue import makes the new equipment and verified
-retail operator associations available to searches. At the reviewed Alsfeld
+retail operator associations available to searches. At Bremen Europaallee also verify the three distinct, unlabelled
+Hypercharger serials, two EVSEs per serial and the complete 50 m proof.
+At the reviewed Alsfeld
 location 316755, verify all five cable identifiers, their four physical
 outlets and the register connector profiles. The ordinary Eco-Movement
 baseline verifies that mapping. At Am Auwaldsee 6, the chargecloud publication
@@ -271,7 +273,12 @@ the iPhone simulator to verify that the westbound search retains only Nord
 and the eastbound search only Süd. For the existing A96 Lechwiesen pair,
 verify the server already selects the matching side with its opposite pin.
 
-The v5 projection fingerprint includes the reviewed carriageway definitions.
+The v6 projection fingerprint retains the reviewed carriageway definitions
+and adds independent road evidence. Verify six 350 kW IONITY points per
+direction at A1 Lichtendorf, with the opposite pin preserved. At Eifel a
+300 kW selection should match two EnBW CCS outlets per side. Check that the
+50 kW selection fails closed on the unresolved cable grouping. Confirm that
+only the selected side's ID was requested.
 After a rebuild, check A9 Köschinger Forst with the 300 kW filter in both
 directions. Expect six IONITY EVSEs on Ost northbound and six on West
 southbound. Verify that only location `321567` or `317042`, respectively,
@@ -370,6 +377,9 @@ The source can rate that same auxiliary cable at 51 kW. Verify both
 identities and the matching 300 kW CCS maximum before accepting the pair.
 Do not assume an installation missing from a publication has been removed.
 This rating check uses the existing stored cable keys at query time.
+For confirmed pairs verify that a slower, out-of-service CHAdeMO cable
+permits a free reading on a qualifying CCS cable. A charging or reserved
+alternate blocks that same EVSE. Missing evidence cannot confirm it free.
 
 ### Targeted site reads through ViaFrei
 
@@ -403,11 +413,20 @@ For LEW, check the vaylens directory and the isolated status at the same native
 site ID. In Augsburg, the 150 kW and neighbouring 22 kW directory stations
 each have their own register pin. Match both ratings and both positions before
 isolating the 150 kW site at Bürgermeister-Ulrich-Straße 160.
+For two published CCS groups at one register pin, check distinct station
+IDs, their complete disjoint outlet lists and the count per rating. At
+Nürnberger Straße 2 and Ziegeleistraße 2 request only the upper group
+for 300 kW. Verify that merged counts retain the oldest source timestamp.
 In Friedberg, Winterbruckenweg 55 has two 150 kW points. At number 66
 the register and the source disagree on power. A campus can span both addresses.
 Evaluate each separately against its own source report. For eRound, require the
 same published operator and complete physical inventory,
 matching point ratings, and all available register and outlet identifiers.
+For mixed AC/DC sites regenerate the separate index with
+`build-eround-directory.py --input FILE --power-groups` using the pinned
+source. Verify the excluded power bound, installation list and isolated
+CCS count at Offenburg and Bremen. Confirm a query that includes slower
+hardware rejects this partial report.
 For a register installation with a repeated EVSE ID, check the two distinct
 meter keys, the official installation number, the exact source pin and both
 publisher EVSE IDs. Check the full equipment, operator and postcode, competing

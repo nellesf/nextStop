@@ -86,9 +86,38 @@ export function provesLocalSite(rows: readonly RegisterOutlet[], site: GermanSit
   return coversAnonymous(rows.filter(row => row.key === null), [...remaining.values()]);
 }
 
+// A discovery worker receives no user filter. Prove a contiguous set of
+// upper ratings and let the API compare the excluded boundary to the signed
+// request. Even a lower group may veto the proof through an identity conflict.
+export function provenPowerFloor(rows: readonly RegisterOutlet[], site: GermanSiteInventory): number | undefined {
+  if (provesLocalSite(rows, site)) return 0;
+  if (!rows.length || rows.length > maximumLocalSiteOutlets || site.points.length > maximumLocalSiteOutlets ||
+      new Set(rows.map(r => r.id)).size !== rows.length || !rows.every(r => agrees(r, site))) return;
+  const source = new Map(site.points.map(p => [p.evseKey, p]));
+  const claimed = new Set<string>();
+  if (source.size !== site.points.length || site.points.some(p => p.circleKCabinet || "plenitudeCable" in p || "shellCabinet" in p)) return;
+  for (const row of rows) {
+    if (row.key === null && row.native === null && row.decision === "unresolved") continue;
+    const point = row.key && source.get(row.key);
+    if (!point || claimed.has(point.evseKey) || !provesLocalSite([row], {...site, points:[point]})) return;
+    claimed.add(point.evseKey);
+  }
+  const byPower = Map.groupBy(rows, r => r.power);
+  const published = Map.groupBy(site.points, p => p.powerKW);
+  const ratings = [...new Set([...byPower.keys(), ...published.keys()])].sort((a,b) => b-a);
+  const ccs = "DC Fahrzeugkupplung Typ Combo 2 (CCS)";
+  for (const power of ratings) {
+    const group = byPower.get(power) ?? [];
+    const points = published.get(power) ?? [];
+    if (!group.every(r => r.connectors.length === 1 && r.connectors[0]?.sourceValue === ccs) ||
+        !provesLocalSite(group, {...site, points})) return power === ratings[0] ? undefined : power;
+  }
+  return;
+}
+
 export function uniqueLocalSite(anchor: RegisterOutlet, rows: readonly RegisterOutlet[],
   sites: readonly GermanSiteInventory[], claims: readonly LocalClaim[]) {
-  const matches = sites.filter(site=>provesLocalSite(rows,site));
+  const matches = sites.filter(site=>provenPowerFloor(rows,site)!==undefined);
   const site = matches[0];
   if (!site || matches.length!==1) return;
   const keys = new Set(site.points.map(p=>p.evseKey));

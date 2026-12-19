@@ -7,6 +7,7 @@ import { autostromInventoryHash, autostromOperator, autostromSites, eroundCatalo
 import { normalizedSiteAddress, normalizedSiteText } from "./german-site-matching.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { registerCCS } from "../providers/viafrei/reviewed-site-addresses.js";
+import { eroundGroupHash, eroundGroupInstallations, eroundGroupOutlets, eroundLowerMaximumKW } from "../providers/viafrei/eround-power-groups.js";
 
 const register = bundesnetzagenturDescriptor.id;
 // The compact source index is bound as a parameter. Missing register installations cannot enqueue work.
@@ -19,11 +20,15 @@ const autostromInventories = Object.fromEntries(autostromSites.map(site => [
 export const eroundDirectoryParameter = JSON.stringify({
   operators: eroundOperatorNames, installations: eroundInstallationIds, outlets:Object.fromEntries(eroundOutletIds.map(id => [id, true])),
   inventoryHash: eroundInventoryHash, catalogueSeed: eroundCatalogueSeedHash, autostromInventories, autostromInventoryHash,
+  groupInstallations: eroundGroupInstallations, groupOutlets: Object.fromEntries(eroundGroupOutlets.map(id=>[id,true])),
+  groupHash: eroundGroupHash,
 });
 const autostrom = `a.operator_name='${autostromOperator}'`;
 const inventoryHash = `(SELECT evidence->>(CASE WHEN ${autostrom} THEN 'autostromInventoryHash' ELSE 'inventoryHash' END) FROM eround_directory)`;
 const sourceDirectory = (parameter: string) => `eround_directory AS MATERIALIZED (SELECT ${parameter}::jsonb AS evidence)`;
 const inDirectory = (field: string, value: string) => `(SELECT evidence->'${field}' FROM eround_directory) ? (${value})`;
+const groupMember = `(${inDirectory("groupInstallations","l.source_reference->>'sourceRecordId'")} OR
+  ${inDirectory("groupOutlets","p.canonical_evse_identity")})`;
 export const viaFreiOperatorSQL = (name: string) => `CASE
   WHEN lower(trim(${name}))='jet tankstellen deutschland gmbh' THEN 'jet'
   WHEN lower(trim(${name}))='e.on drive infrastructure gmbh' THEN 'edri'
@@ -62,7 +67,7 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
     AND p.source_reference->>'sourceRecordId'=l.source_reference->>'sourceRecordId'
     AND CASE WHEN ${autostrom} THEN p.identity_decision='exact' AND p.canonical_evse_identity IS NOT NULL AND ${simpleCCS}
       ELSE ${viaFreiOperatorSQL("a.operator_name")} <> 'eround' OR ${inDirectory("installations","l.source_reference->>'sourceRecordId'")}
-        OR ${inDirectory("outlets","p.canonical_evse_identity")} END
+        OR ${inDirectory("outlets","p.canonical_evse_identity")} OR ${groupMember} END
     AND ((p.identity_decision='unresolved' AND (p.native_identity IS NULL OR
         (${pairMarker} IS NOT NULL AND upper(replace(p.native_identity,'*',''))=${pairMarker}->>'registerEVSEKey'
           AND ${pairMarker}->>'inventoryHash'=(SELECT evidence->>'inventoryHash' FROM eround_directory)
@@ -78,7 +83,10 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
       AND bool_and((${simpleCCS}) AND p.identity_decision='unresolved' AND p.native_identity IS NOT NULL AND p.provider_evse_key IS NULL
         AND p.canonical_evse_identity IS NULL)))
     AND (${viaFreiOperatorSQL("a.operator_name")} <> 'vaylens' OR
-      (count(DISTINCT p.maximum_power_kw)=1 AND bool_and((${simpleCCS}) IS TRUE)))`;
+      (bool_and((${simpleCCS}) IS TRUE) AND (count(DISTINCT p.maximum_power_kw)=1 OR
+        (count(DISTINCT p.maximum_power_kw)=2 AND count(*) IN (4,6)
+         AND count(*)=2*count(DISTINCT l.location_id) AND count(DISTINCT p.canonical_evse_identity)=count(*)
+         AND bool_and(ST_Equals(l.coordinate::geometry,a.coordinate::geometry))))))`;
 const missingNumber = `coalesce(trim(a.address->>'houseNumber'),'') IN ('','0')`;
 const operatorForAnchor = `CASE WHEN inv.metered_pair IS NOT NULL THEN 'eround' ELSE ${viaFreiOperatorSQL('a.operator_name')} END`;
 const geography = (pin: string, at: string, distantRegisterIds?: string) =>
@@ -98,6 +106,13 @@ const cacheIdentity = `CASE WHEN cache.observation ? 'geographicSite' THEN
   ELSE TRUE END`;
 
 const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::int AS qualified_total,
+    jsonb_agg(jsonb_build_array(l.source_reference->>'sourceRecordId',p.canonical_evse_identity,p.maximum_power_kw)
+      ORDER BY (l.source_reference->>'sourceRecordId') COLLATE "C",p.canonical_evse_identity COLLATE "C" NULLS FIRST)
+      FILTER (WHERE p.maximum_power_kw >= $3) AS selected_installations,
+    (bool_and((${groupMember} AND (p.maximum_power_kw<=${eroundLowerMaximumKW} OR ${simpleCCS})) IS TRUE)
+      AND min(p.maximum_power_kw)<=${eroundLowerMaximumKW}
+      AND bool_and((p.maximum_power_kw>${eroundLowerMaximumKW})=(p.maximum_power_kw>=$3))
+      AND count(DISTINCT p.maximum_power_kw) FILTER (WHERE p.maximum_power_kw>${eroundLowerMaximumKW})=1) AS split_hardware,
     bool_or(p.maximum_power_kw = $3) AS has_threshold,
     bool_and(p.canonical_evse_identity IS NOT NULL) AS fully_identified,
     jsonb_agg(jsonb_build_array(p.canonical_evse_identity,p.maximum_power_kw)
@@ -169,10 +184,20 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
       AND g->>'observedAt'=cache.observation->>'observedAt'
     HAVING count(*)=1
   ) subgroup ON inv.total>scope.total
-  CROSS JOIN LATERAL (SELECT CASE WHEN (cache.observation->>'total')::integer=inv.total
+  CROSS JOIN LATERAL (SELECT CASE WHEN (CASE WHEN cache.observation ? 'selectedHardware' THEN
+      inv.total>scope.total
+      AND (cache.observation->>'total')::integer=scope.total
+      AND (cache.observation->'selectedHardware'->>'excludedMaximumPowerKW')::numeric < $3
+      AND (cache.observation->>'minimumReportedPowerKW')::numeric >= $3
+      AND ((cache.observation->>'operator'='vaylens' AND cache.observation->'selectedHardware'->'outlets'=inv.qualified_outlets)
+        OR (cache.observation->>'operator'='eround' AND inv.split_hardware
+          AND cache.observation->'selectedHardware'->'installations'=inv.selected_installations))
+    ELSE (cache.observation->>'total')::integer=inv.total END)
     AND cache.observation->>'operator'=${operatorForAnchor}
     AND (${meteredPairCacheSQL})
-    AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=${inventoryHash})
+    AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=CASE
+      WHEN cache.observation ? 'selectedHardware' THEN (SELECT evidence->>'groupHash' FROM eround_directory)
+      ELSE ${inventoryHash} END)
     AND (NOT (${autostrom}) OR (cache.observation->>'sourceRecordId'=inv.autostrom_id AND cache.observation->>'catalogueHash' IS NOT NULL))
     AND (cache.observation->>'catalogueHash' IS NULL OR EXISTS (SELECT FROM nextstop.eround_catalogue c
       WHERE (c.seed_hash=(SELECT evidence->>'catalogueSeed' FROM eround_directory) OR
@@ -191,12 +216,15 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     AND NOT EXISTS (SELECT FROM nextstop.viafrei_site_cache rival
       WHERE rival.projection_id=cache.projection_id AND rival.anchor_id<>cache.anchor_id
         AND rival.observation->>'operator'=cache.observation->>'operator'
-        AND rival.observation->>'sourceRecordId'=cache.observation->>'sourceRecordId'
+        AND (rival.observation->>'sourceRecordId'=cache.observation->>'sourceRecordId' OR
+          (cache.observation->>'operator'='vaylens' AND string_to_array(rival.observation->>'sourceRecordId','+')
+             && string_to_array(cache.observation->>'sourceRecordId','+')))
         AND (rival.observation->>'fetchedAt')::timestamptz <= receipt.proof_at
-        AND (rival.observation->>'operator'<>'eround' OR rival.observation->>'inventoryHash'=cache.observation->>'inventoryHash'))
+        AND (rival.observation->>'operator'<>'eround' OR rival.observation->>'inventoryHash'=cache.observation->>'inventoryHash'
+          OR rival.observation ? 'selectedHardware' OR cache.observation ? 'selectedHardware'))
     THEN cache.observation END AS value) verified
   CROSS JOIN LATERAL (SELECT CASE WHEN verified.value IS NOT NULL THEN
-      CASE WHEN inv.total=scope.total AND (verified.value->>'minimumReportedPowerKW')::numeric >= $3
+      CASE WHEN verified.value ? 'selectedHardware' OR (inv.total=scope.total AND (verified.value->>'minimumReportedPowerKW')::numeric >= $3)
         THEN verified.value ELSE subgroup.value END END AS value) eligible
   CROSS JOIN LATERAL (SELECT CASE WHEN received.fetched_at <= $7 THEN eligible.value END AS value,
     (received.fetched_at > $7 AND cache.lease_token IS NULL AND NOT cache.last_attempt_failed
@@ -212,8 +240,9 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
       AND NOT (verified.value ? 'powerGroupsConflictAt') THEN
       (verified.value->>'powerGroupsCheckedAt')::timestamptz + interval '5 minutes' END AS group_retry_at) recovery
   WHERE ${anchorValid('$7')} AND inv.qualified_total=scope.total AND inv.location_ids=scope.member_ids
-    AND (inv.total=scope.total OR (inv.single_outlet_groups AND (inv.has_threshold OR
-      (inv.fully_identified AND ${inDirectory("operators","a.operator_name")}))))
+    AND (inv.total=scope.total OR (inv.split_hardware AND ${operatorForAnchor}='eround')
+      OR (inv.single_outlet_groups AND (inv.has_threshold OR
+      (inv.fully_identified AND (${operatorForAnchor}='vaylens' OR ${inDirectory("operators","a.operator_name")})))))
 )`;
 
 export const viaFreiWorkerSiteSQL = `WITH ${sourceDirectory("$3")} SELECT ${operatorForAnchor} AS operator,inv.metered_pair AS "meteredPair",a.operator_name AS "registerOperator",

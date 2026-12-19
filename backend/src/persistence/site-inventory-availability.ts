@@ -1,3 +1,4 @@
+import { qualifiedInventorySQL } from "./qualified-inventory.js";
 import { motorwayInventorySQL } from "./motorway-site-availability.js";
 import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters, unconfirmedCatalogueRetrySeconds } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
@@ -173,12 +174,30 @@ pending_site_locations AS MATERIALIZED (
       ON l.projection_id=$1 AND l.location_id=member.location_id
     WHERE member.id=scope.id AND l.active AND l.operator_name=scope.operator_name
       AND (${addressMatches("l","s")} OR ${matchesAnchoredName("l")}) AND NOT ${withinSite("l","s")})
-), ${motorwayInventorySQL}, verified_inventories AS MATERIALIZED (
-  SELECT * FROM motorway_matches
+), ${motorwayInventorySQL}, group_scopes AS MATERIALIZED (
+  SELECT id,operator_name,provider_id,location_id,own_ids FROM motorway_matches WHERE neighbour
+  UNION ALL
+  SELECT scope.id,scope.operator_name,s.provider_id,s.location_id,
+    ARRAY(SELECT l.location_id FROM nextstop.normalized_charging_locations l
+      WHERE l.projection_id=$1 AND l.active AND l.operator_name=scope.operator_name
+        AND (${addressMatches("l","s")} OR (scope.geographic AND ${matchesGeographicRegisterSQL}))
+        AND ${withinSite("l","s")})
+  FROM unique_sites scope JOIN nextstop.german_site_inventories s USING (provider_id,location_id)
+  WHERE NOT EXISTS (SELECT FROM locations member JOIN nextstop.normalized_charging_locations l
+    ON l.projection_id=$1 AND l.location_id=member.location_id AND l.active
+    WHERE member.id=scope.id AND l.operator_name=scope.operator_name AND ${availabilityOperatorMatch("l","s")} IS NOT TRUE)
+    AND NOT EXISTS (SELECT FROM motorway_pairs paired WHERE paired.id=scope.id AND paired.operator_name=scope.operator_name)
+    AND NOT EXISTS (SELECT FROM matched_inventories m WHERE m.id=scope.id AND m.operator_name=scope.operator_name)
+), ${qualifiedInventorySQL}, inventory_proposals AS (
+  SELECT id,operator_name,provider_id,location_id,points,latitude,longitude,point_ids,former_ewe FROM qualified_inventories
   UNION ALL
   SELECT s.* FROM matched_inventories s WHERE NOT EXISTS (
     SELECT FROM motorway_pairs paired WHERE paired.id=s.id AND paired.operator_name=s.operator_name)
-  AND NOT EXISTS (
+), verified_inventories AS MATERIALIZED (
+  SELECT id,operator_name,provider_id,location_id,points,latitude,longitude,point_ids,former_ewe
+  FROM motorway_matches WHERE NOT neighbour
+  UNION ALL
+  SELECT s.* FROM inventory_proposals s WHERE NOT EXISTS (
     SELECT FROM jsonb_to_recordset(s.points) AS point("evseKey" text, "circleKCabinet" jsonb)
     CROSS JOIN LATERAL (VALUES (point."evseKey"),(point."circleKCabinet"#>>'{alternate,evseKey}')) e("evseKey")
     WHERE e."evseKey" IS NOT NULL AND (EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
@@ -211,14 +230,16 @@ pending_site_locations AS MATERIALIZED (
   SELECT s.id,NULL::uuid,s.operator_name,reading.key,ARRAY[s.provider_id],
     'canonical:' || e."evseKey",NULL::text,e."circleKCabinet"->'alternate' IS NOT NULL,
     CASE WHEN e."circleKCabinet"->'alternate' IS NOT NULL AND reading.key=e."evseKey"
-      THEN concat('cabinet:',s.provider_id,':',s.location_id,':',e."circleKCabinet"->>'id') END,true
+      THEN concat('cabinet:',s.provider_id,':',s.location_id,':',e."circleKCabinet"->>'id') END,
+    reading.key=e."evseKey" OR e."circleKCabinet"#>'{alternate,powerKW}' >= to_jsonb($3::integer),true
   FROM verified_inventories s CROSS JOIN LATERAL jsonb_to_recordset(s.points) AS e("evseKey" text,"powerKW" integer,"circleKCabinet" jsonb)
   CROSS JOIN LATERAL (VALUES (e."evseKey"), (e."circleKCabinet"#>>'{alternate,evseKey}')) reading(key)
   WHERE e."powerKW" >= $3 AND reading.key IS NOT NULL
   UNION ALL
-  SELECT p.id,p.charging_point_id,p.operator_name,cable.key,ARRAY['ionity_ecomovement'],p.evse_key,
-    NULL::text,jsonb_array_length(p.keys)>1,NULL::text,true
-  FROM plenitude_matches p CROSS JOIN LATERAL jsonb_array_elements_text(p.keys) cable(key)
+  SELECT p.id,p.charging_point_id,p.operator_name,cable->>'evseKey',ARRAY['ionity_ecomovement'],p.evse_key,
+    NULL::text,jsonb_array_length(p.keys)>1,NULL::text,cable->'powerKW' >= to_jsonb($3::integer),true
+  FROM plenitude_matches p CROSS JOIN LATERAL jsonb_array_elements(p.points) cable
+  WHERE p.keys ? (cable->>'evseKey')
 )`;
 
 export const legacyCatalogueDemandSQL = `due_catalogs AS (

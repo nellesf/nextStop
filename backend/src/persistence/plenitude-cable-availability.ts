@@ -20,7 +20,7 @@ export const plenitudeCablesSQL = `plenitude_points AS MATERIALIZED (
     AND p.identity_decision='unresolved' AND p.canonical_evse_identity IS NULL
     AND trim(regexp_replace(l.operator_name,'[[:space:]]+',' ','g'))='Plenitude On The Road S.r.l.'
 ), plenitude_matches AS MATERIALIZED (
-  SELECT p.id,p.charging_point_id,p.operator_name,p.evse_key,p.keys
+  SELECT p.id,p.charging_point_id,p.operator_name,p.evse_key,p.keys,s.points
   FROM plenitude_points p JOIN nextstop.german_site_inventories s
     ON s.points @> jsonb_build_array(jsonb_build_object('evseKey',p.keys->>0))
   JOIN nextstop.availability_snapshots active ON active.provider_id=s.provider_id AND active.status='active'

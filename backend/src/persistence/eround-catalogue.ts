@@ -137,6 +137,18 @@ export async function proveERoundClaim(pool: Pool, projection: string, site: Via
     partner ? claim.source.operator : null]);
   registerDeadline.throwIfAborted();
   if (checked.rows[0]?.eligible !== true) return null;
+  if (claim.selectedHardware) {
+    // A register installation can confirm anonymous EVSEs. A native ID
+    // published for one of them must not already belong to another station,
+    // including unresolved claims outside the 200 m neighbourhood.
+    const conflict = await pool.query(`SELECT 1 FROM nextstop.normalized_charging_points p
+      WHERE p.projection_id=$1 AND p.provider_id=$2
+        AND upper(replace(p.native_identity,'*',''))=ANY($3::text[])
+        AND NOT (p.source_reference->>'sourceRecordId'=ANY($4::text[])) LIMIT 1`,
+      [projection,bundesnetzagenturDescriptor.id,keys,[...new Set(points.map(p=>p.installationId))]]);
+    registerDeadline.throwIfAborted();
+    return conflict.rowCount ? null : {};
+  }
   if (claim.meteredPair) {
     // The static projection binds both slots to one installation. Check other register
     // locations even where a conflicting native identifier was retained as unresolved.

@@ -8,6 +8,7 @@ export const reviewedSiteParameter = JSON.stringify(reviewedGermanSites.map(site
   id: site.id, relay_location: site.locationId, provider: site.providerId, operator: site.operatorName,
   power: site.powerKW, keys: site.evseKeys, source_keys: site.sourceKeys,
   shared_primary: site.sharedOutlet?.primary.replaceAll("*", ""), shared_secondary: site.sharedOutlet?.secondary.replaceAll("*", ""),
+  secondary_watts: site.sharedOutlet?.secondaryWatts,
   address: { postalCode: site.registryPostalCode, city: site.registryCity,
     street: site.registryStreet, houseNumber: site.registryHouseNumber },
   stations: site.registerLocations.map(station => ({
@@ -26,7 +27,7 @@ export const reviewedSiteMembershipsSQL = `
 site_definitions AS (
   SELECT * FROM jsonb_to_recordset($8::jsonb) AS site(
     id text, relay_location text, provider text, operator text, power integer, keys text[], source_keys text[],
-    shared_primary text, shared_secondary text, address jsonb, stations jsonb)
+    shared_primary text, shared_secondary text, secondary_watts integer, address jsonb, stations jsonb)
 ), site_stations AS (
   SELECT locations.id AS candidate_id, site.id AS site_id, station.id AS location_id
   FROM site_definitions site
@@ -49,7 +50,7 @@ site_definitions AS (
     AND point.identity_decision = 'unresolved' AND point.maximum_power_kw = site.power
     AND point.connectors = station.connectors)
 ), matching_sites AS (
-  SELECT station.candidate_id, site.id, site.operator, site.keys, site.provider, site.shared_primary, site.shared_secondary
+  SELECT station.candidate_id, site.id, site.operator, site.keys, site.provider, site.shared_primary, site.shared_secondary, site.secondary_watts
   FROM site_stations station JOIN site_definitions site ON site.id = station.site_id
   WHERE NOT EXISTS (
     SELECT FROM nextstop.normalized_charging_points other
@@ -61,7 +62,7 @@ site_definitions AS (
           (site.stations->0->>'longitude')::float8,(site.stations->0->>'latitude')::float8),4326)::geography,100)
         AND other.source_reference->>'providerId'='${bundesnetzagenturDescriptor.id}'
         AND NOT site.stations @> jsonb_build_array(jsonb_build_object('id',other.location_id))))
-  GROUP BY station.candidate_id, site.id, site.operator, site.keys, site.provider, site.stations, site.shared_primary, site.shared_secondary
+  GROUP BY station.candidate_id, site.id, site.operator, site.keys, site.provider, site.stations, site.shared_primary, site.shared_secondary, site.secondary_watts
   HAVING count(*) = jsonb_array_length(site.stations)
 ), complete_operators AS (
   SELECT s.candidate_id, s.operator FROM matching_sites s
@@ -73,14 +74,16 @@ site_definitions AS (
   SELECT s.* FROM matching_sites s JOIN complete_operators USING (candidate_id, operator)
 ), reviewed_memberships AS (
   SELECT m.id, m.charging_point_id, m.operator_name, cable.key AS provider_evse_key, m.live_provider_ids,
-    m.evse_key, NULL::text AS site_id, m.alternate_cable_key IS NOT NULL AS shared_connectors, NULL::text AS possible_shared_site
+    m.evse_key, NULL::text AS site_id, m.alternate_cable_key IS NOT NULL AS shared_connectors, NULL::text AS possible_shared_site,
+    cable.primary_key OR m.alternate_qualifies AS qualifying_cable
   FROM register_memberships m
   CROSS JOIN LATERAL (VALUES (m.provider_evse_key, true), (m.alternate_cable_key, false)) cable(key, primary_key)
   WHERE (cable.primary_key OR cable.key IS NOT NULL)
     AND NOT EXISTS (SELECT FROM complete_sites s WHERE s.candidate_id = m.id AND s.operator = m.operator_name)
   UNION ALL
   SELECT s.candidate_id, NULL::uuid, s.operator, reading, ARRAY[s.provider], 'reviewed:' || s.id || ':' || key, s.id,
-    key IS NOT DISTINCT FROM s.shared_primary AS shared_connectors, NULL::text AS possible_shared_site
+    key IS NOT DISTINCT FROM s.shared_primary AS shared_connectors, NULL::text AS possible_shared_site,
+    reading IS DISTINCT FROM s.shared_secondary OR s.secondary_watts >= $3 * 1000 AS qualifying_cable
   FROM complete_sites s CROSS JOIN LATERAL unnest(s.keys) AS key
   CROSS JOIN LATERAL unnest(CASE WHEN key=s.shared_primary THEN ARRAY[key,s.shared_secondary] ELSE ARRAY[key] END) AS reading
 )`;

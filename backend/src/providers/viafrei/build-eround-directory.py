@@ -47,7 +47,7 @@ def key(raw):
     return raw.replace('*', '').upper()
 
 
-def evidence(sites, autostrom_plus=False):
+def evidence(sites, autostrom_plus=False, power_groups=False):
     site_ids = collections.Counter(s['idG'] for s in sites)
     station_ids, point_ids, native_keys = collections.Counter(), collections.Counter(), collections.Counter()
     for site in sites:
@@ -104,12 +104,17 @@ def evidence(sites, autostrom_plus=False):
                     if autostrom_plus:
                         require(re.fullmatch('DEAUPE[A-Z0-9]+', evse))
                     require(re.fullmatch('DE[A-Z0-9]{3}E[A-Z0-9]{1,48}', evse) and native_keys[evse] == point_ids[point['idG']] == 1)
-                    require(point['currentType']['value'] == 'dc' and point['numberOfConnectors'] == 1)
+                    require(point['numberOfConnectors'] == 1)
                     connector, = point['connector']
                     watts = connector['maxPowerAtSocket']
-                    require(connector['connectorType']['value'] == 'iec62196T2COMBO' and 0 < watts <= 10_000_000 and watts % 1000 == 0)
+                    require(0 < watts <= 10_000_000 and watts % 1000 == 0)
+                    ccs = point['currentType']['value'] == 'dc' and connector['connectorType']['value'] == 'iec62196T2COMBO'
+                    require(ccs or (power_groups and watts <= 50_000))
                     points.append({'evse': evse, 'kw': int(watts / 1000)})
                 equipment.append({'id': install, 'latitude': lat, 'longitude': lon, 'points': sorted(points, key=lambda p: p['evse'])})
+                if power_groups:
+                    equipment[-1]['indexed'] = bool(install and station_ids[install] == 1)
+                    equipment[-1]['sourceSite'] = site_id
             require(sum(len(station['points']) for station in equipment) <= 256)
             postal, city, street, house = site_address
             # ViaFrei anchors the site on its first published station. Preserve that order.
@@ -139,7 +144,7 @@ def neighbouring_pins(sites, candidates):
         owner = legal(site['operator'])
         near = set()
         for source_id, other, lat, lon in claims:
-            if source_id == site['id'] or not (other in ('', 'unknown', 'unbekannt', owner) or
+            if source_id == site['id'] or source_id in site.get('lowerSites', ()) or not (other in ('', 'unknown', 'unbekannt', owner) or
                     other.startswith(owner + ' ') or owner.startswith(other + ' ')):
                 continue
             if any(abs(st['latitude'] - lat) < 0.003 and abs(st['longitude'] - lon) < 0.006 for st in site['stations']):
@@ -149,12 +154,47 @@ def neighbouring_pins(sites, candidates):
     return result
 
 
+def separated_groups(sites, baseline):
+    """Keep the one homogeneous high-power site, including every lower-rated claim at that address."""
+    owners = {s['operator'] for s in baseline}
+    existing = {s['id'] for s in baseline}
+    indexed, identified = evidence(sites, power_groups=True)
+    addresses = collections.defaultdict(list)
+    for site in indexed + identified:
+        if site['operator'] in owners:
+            addresses[tuple(site[k] for k in ('operator', 'postalCode', 'city', 'street', 'houseNumber'))].append(site)
+    candidates = []
+    for records in addresses.values():
+        high, low = [], []
+        for site in records:
+            maximum = max(p['kw'] for s in site['stations'] for p in s['points'])
+            (high if maximum > 50 else low).append(site)
+        if len(high) != 1:
+            continue
+        main, = high
+        stations = main['stations'] + [s for site in low for s in site['stations']]
+        ratings = {p['kw'] for s in stations for p in s['points'] if p['kw'] > 50}
+        # Never partition one installation or turn a second plausible fast site into a neighbour exception.
+        if (len(ratings) != 1 or min(ratings) < 100 or
+                any(len({p['kw'] > 50 for p in s['points']}) != 1 for s in stations) or
+                not any(s['points'][0]['kw'] <= 50 for s in stations)):
+            continue
+        if not low and main['id'] in existing:
+            continue
+        candidates.append({**main, 'stations': stations, 'lowerSites': sorted(r['id'] for r in low)})
+    neighbours = neighbouring_pins(sites, candidates)
+    return sorted((s for s in candidates if s['id'] not in neighbours), key=lambda s: s['id'])
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--input', type=Path, help='local gzipped or uncompressed copy of the complete public static offer')
     cli.add_argument('--autostrom-plus', action='store_true', help='extract only individually identified DE*AUP outlets operated through Westfalen Weser')
+    cli.add_argument('--power-groups', action='store_true', help='extract verified mixed sites with a separate fast CCS inventory')
     cli.add_argument('--output', type=Path)
     args = cli.parse_args()
+    if args.power_groups and not args.output:
+        args.output = Path(__file__).with_name('eround-power-groups.generated.json')
     if not args.output:
         args.output = Path(__file__).with_name('eround-autostrom.generated.json' if args.autostrom_plus else 'eround-directory.generated.json')
     if args.input:
@@ -184,6 +224,14 @@ def main():
                 'sourceSHA256': hashlib.sha256(data).hexdigest(), 'tableIds': table_ids}
     # One row per site keeps reviews and subsequent source updates small.
     compact = lambda x: json.dumps(x, separators=(',', ':'), ensure_ascii=False)
+    if args.power_groups:
+        require(not args.autostrom_plus)
+        baseline = json.loads(Path(__file__).with_name('eround-directory.generated.json').read_text(encoding='utf-8'))
+        require(baseline['tableIds'] == table_ids and baseline['source'] == URL)
+        groups = separated_groups(sites, baseline['sites'] + baseline['identifiedSites'])
+        require(groups)
+        args.output.write_text(compact(metadata)[:-1] + ',"sites":[\n' + ',\n'.join(map(compact, groups)) + '\n]}\n', encoding='utf-8')
+        return
     contents = compact(metadata)[:-1] + ',"sites":[\n' + ',\n'.join(map(compact, directory)) + '\n],"identifiedSites":[\n'
     contents += ',\n'.join(map(compact, identified)) + '\n],"neighbours":'
     contents += compact(neighbouring_pins(sites, directory + identified)) + '}\n'

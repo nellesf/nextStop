@@ -40,6 +40,20 @@ export interface ViaFreiPowerGroup {
 }
 
 export interface ViaFreiObservation {
+  /** One isolated hardware class. Never extrapolate this reading to the rest of the site. */
+  readonly selectedHardware?: {
+    readonly excludedMaximumPowerKW: number;
+    readonly outlets?: readonly IdentifiedOutlet[];
+    readonly installations?: readonly (readonly [string,string|null,number])[];
+  };
+  /** Keep original timestamps, hashes and native IDs when multiple disjoint groups are added. */
+  readonly sourceGroups?: readonly {
+    readonly ids: readonly string[];
+    readonly powerKW: number;
+    readonly observedAt: string;
+    readonly fetchedAt: string;
+    readonly contentHash: string;
+  }[];
   readonly meteredPair?: ERoundMeteredPair;
   readonly geographicSite?: GeographicCoordinate;
   /** Digest of the independent catalogue used to identify an anonymous source site. */
@@ -210,7 +224,7 @@ function validDirectoryId(operator: ViaFreiOperator, id: string): boolean {
   return operator === "jet" && /^[\w.:-]{1,128}$/u.test(id);
 }
 
-function matchesRegisterPin(row: SiteRow): boolean {
+export function matchesRegisterPin(row: SiteRow): boolean {
   const match = typeof row.siteId === "string" && /^bnetza_lsr:(-?\d{1,2}\.\d{6}),(-?\d{1,3}\.\d{6}):[a-f0-9]{12}$/u.exec(row.siteId);
   if (!match) return false;
   const pin = coordinate(row);
@@ -248,7 +262,7 @@ const vaylensDirectoryCredits = [
     "(https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenkarte/start.htm; Lizenz: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)",
 ] as const;
 
-function hasVaylensAndRegister(result: SiteRow): boolean {
+export function hasVaylensAndRegister(result: SiteRow): boolean {
   if (!result.metadata || (result.shareAlike !== undefined && result.shareAlike !== false) ||
       typeof result.attribution !== "string" || result.attribution.length > 2048) return false;
   const credits = result.attribution.split(" · ");
@@ -260,6 +274,16 @@ function hasVaylensAndRegister(result: SiteRow): boolean {
     licenses.afir_vaylens_stat === "CC0 1.0" && licenses.bnetza_lsr === "CC BY 4.0" &&
     [meta.sources,meta.registerSources].every(value => Array.isArray(value) && value.length === 2 &&
       value.includes("afir_vaylens_stat") && value.includes("bnetza_lsr"));
+}
+
+// Unlike an ordinary single candidate, a group can represent several named
+// stations. Every ID from the directory has to appear exactly once.
+export function matchesVaylensMembers(row: SiteRow, site: ViaFreiSite, ids: readonly string[]): boolean {
+  const key = streetKey(site.address);
+  const reported = list(row.siteIds);
+  return site.operator === "vaylens" && row.operator === site.registerOperator && key !== undefined &&
+    key === candidateStreetKey(row, site) && reported.length === ids.length &&
+    new Set(reported).size === reported.length && ids.every(id => reported.includes(id));
 }
 
 // The filtered directory contains static source IDs. Only the neutral isolated result can supply availability.

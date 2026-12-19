@@ -61,8 +61,8 @@ export async function verifyPlenitudeCables(pool: Pool, api: Pool = pool): Promi
     try { await replaceGermanSiteInventories(client,eco,catalogue.result(),undefined,now); }
     finally { client.release(); }
   }
-  async function counts(available: number, unavailable: number, unknown: number, reason: string) {
-    const result = await repository.read({projectionId, candidateKind:"park",minimumPowerKW:300,
+  async function counts(available: number, unavailable: number, unknown: number, reason: string, minimumPowerKW:50|300=300) {
+    const result = await repository.read({projectionId, candidateKind:"park",minimumPowerKW,
       expiresAt:+now+3_600_000,germanStatusPolicy:"lastReported"},[{id:parkId,operatorNames:[site.operatorName]}],now);
     const value = result.candidates[0]!.availability;
     assert.deepEqual([value.knownAvailable,value.knownUnavailable,value.unknown,value.total],[available,unavailable,unknown,6],reason);
@@ -120,6 +120,16 @@ export async function verifyPlenitudeCables(pool: Pool, api: Pool = pool): Promi
 
     await replace(ratings(50));
     await counts(4,0,2,"51 kW in the register and 50 kW in the feed preserve the shared point");
+    const change = (ccs: string, chademo: string) => pool.query(`UPDATE nextstop.availability_observations
+      SET availability_state=CASE WHEN provider_evse_key='DEPLNEH0016373' THEN $2 ELSE $3 END
+      WHERE snapshot_id=$1 AND provider_evse_key IN ('DEPLNEH0016372','DEPLNEH0016373')`,[snapshotId,ccs,chademo]);
+    await change("out_of_service","available");
+    await counts(3,1,2,"a working 50 kW cable does not make the broken 300 kW CCS available");
+    await counts(3,0,3,"mixed states with both cables at or above the minimum remain unknown",50);
+    await change("available","out_of_service");
+    await counts(4,0,2,"the broken 50 kW cable cannot occupy the 300 kW outlet");
+    await change("available","reserved");
+    await counts(3,1,2,"a reservation for the weaker cable still blocks the position");
     await pool.query("UPDATE nextstop.availability_observations SET availability_state='unknown' WHERE snapshot_id=$1 AND provider_evse_key='DEPLNEH0016372'",[snapshotId]);
     await counts(3,0,3,"an unknown secondary state still prevents a confirmed free reading");
     await pool.query("UPDATE nextstop.availability_observations SET availability_state='occupied' WHERE snapshot_id=$1 AND provider_evse_key='DEPLNEH0016372'",[snapshotId]);
