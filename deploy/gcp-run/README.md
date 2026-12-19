@@ -175,8 +175,10 @@ worker may read and write verified public site bindings at runtime. The backup
 role can read them for transfer. The site worker
 must accept the new task schema before switching API traffic. Check two
 polls with the same signed context, then a different context for the same
-site within one minute. Require one provider read per search and no new
-national publication. Restore the verified bindings with their data and
+site within one minute. Require one successful provider read per search
+and no new national publication. Check that polling does not trigger an
+extra read. On a transfer timeout, allow a single retry of the affected
+step under the same task key. Restore the verified bindings with their data and
 confirm that the site reply table is empty during full pre-merge acceptance.
 Roll back API traffic before draining and rolling back site tasks.
 

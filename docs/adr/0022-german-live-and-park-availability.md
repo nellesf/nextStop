@@ -85,8 +85,9 @@ Swiss retries apply to an individual EVSE. Bulk imports remain separate.
 The task envelope allows up to 80 seconds for admission. The worker has
 its own 40-second execution limit from dispatch to bound all steps, including
 metadata, validation and retries. An expired first delivery during the polling
-window records a terminal unknown without calling the provider. The app allows ten additional seconds for
-transport. These are failure safeguards. A complete answer ends polling
+window records a terminal unknown without calling the provider. The app
+allows ten additional seconds for transport. These are failure safeguards.
+A complete answer ends polling
 immediately, including when a source cannot resolve a status.
 
 ### Operator ratings for identified EVSEs (2026-12-19)
@@ -568,7 +569,8 @@ The optional minimum defaults to off for new and existing profiles and remains i
    candidate and operator. A single selected operator can use the park reading
    for that selection. For a mixed park use the verified breakdown returned
    with the total. If some status is known but its breakdown is missing or
-   invalid, request the selected operators separately within the same budget.
+   invalid, request the selected operators separately. Each new batch has
+   its own polling window.
    Reconcile the rows before filtering. A final all-unknown total needs no
    further lookup. Never attribute a mixed park's total to an individual operator.
 5. For display only (owner decision, 2026-12-18), when an operator has at least
@@ -620,7 +622,7 @@ The owner approved four search optimizations on 2026-12-18.
   provider still needs its lease. Production keeps its single dispatch.
 - Return separate pending and retry hints for each selected park. A pending
   source elsewhere in the batch cannot delay an already resolved park. Honor
-  endpoint-wide throttling and the shared deadline. Older responses retain
+  endpoint-wide throttling and each batch's deadline. Older responses retain
   their batch-level fallback.
 - Read the park totals and operator counts together. Reuse an exact, complete
   breakdown for the displayed snapshot. Keep the park as the unit of eligibility.
