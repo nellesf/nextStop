@@ -667,6 +667,46 @@ void test("an anonymous ViaFrei register site needs an isolated source, complete
   assert.equal(await mock([result([montaRow]),result([montaRow],edriAttribution)]).client.read(jetSite),null);
 });
 
+void test("a smaller JET aggregate needs a unique site and the same CCS count at the actual equipment rating", async () => {
+  const point = {latitude:site.latitude, longitude:site.longitude, installationId:"1234567", powerKW:400,
+    evseKey:null, connectors:[{sourceValue:registerCCS,maximumPowerKW:400}]};
+  const points = Array.from({length:site.total}, () => point);
+  const request: ViaFreiSite = {...site, registerOperator:"JET Tankstellen Deutschland GmbH", registerHouseNumber:"2",
+    registerPoints:points, verifyGeographicSite:() => Promise.resolve(true)};
+  const smaller = {...jet, maxPowerKw:400, connectors:[{type:"CCS2",powerKw:400,count:6}],
+    status:{...jet.status,total:6,free:3,occupied:1,outOfOrder:1}};
+  const other = {...smaller, siteId:"site-99", siteIds:["site-99"], operator:"Other owner"};
+  const listing = result([smaller,other]);
+  const success = mock([listing,result([smaller])]);
+  const reading = await success.client.read(request);
+  assert.ok(reading);
+  assert.deepEqual(reading.partialRegister,{total:8,address:site.address,postalCode:site.postalCode});
+  assert.deepEqual([reading.total,reading.knownAvailable,reading.knownUnavailable,reading.unknown],[6,3,2,1]);
+  assert.deepEqual(success.requests.filter(r=>r.method==="tools/call").map(r=>[r.params.arguments.limit,r.params.arguments.min_power_kw]),
+    [[10,undefined],[1,400]]);
+  const changed = {...smaller,connectors:[{type:"CCS2",powerKw:400,count:5}],status:{...smaller.status,total:5}};
+  for (const isolated of [changed, {...smaller,siteId:"site-21",siteIds:["site-21"]},
+    {...smaller,connectors:[{type:"CHAdeMO",powerKw:400,count:6}]},
+    {...smaller,connectors:[{type:"CCS2",powerKw:300,count:6}]},
+    {...smaller,connectors:[{type:"CCS2",powerKw:400,count:7}]},
+    {...smaller,siteIds:[smaller.siteId,"site-22"]}, {...smaller,operator:"Third party"},
+    {...smaller,address:{...smaller.address,number:"4"}}]) {
+    assert.equal(await mock([listing,result([isolated])]).client.read(request),null);
+  }
+  for (const refused of [
+    {...request,verifyGeographicSite:()=>Promise.resolve(false)},
+    {...request,registerPoints:[...points.slice(1),{...point,evseKey:"DEJETEX"}]},
+    {...request,registerPoints:[...points.slice(1),{...point,powerKW:150}]},
+    {...request,registerPoints:[...points.slice(1),{...point,connectors:[{sourceValue:"DC CHAdeMO",maximumPowerKW:400}]}]},
+  ]) assert.equal(await mock([listing]).client.read(refused),null);
+  for (const rival of [{...other,operator:smaller.operator,address:{...other.address,street:"Different 6"}},
+    {...other,siteId:smaller.siteId,siteIds:smaller.siteIds,lat:site.latitude+0.006}]) {
+    assert.equal(await mock([result([smaller,rival])]).client.read(request),null);
+  }
+  // A single unfiltered result only promises a maximum. It cannot establish every EVSE's rating.
+  assert.equal(await mock([result([smaller])]).client.read(request),null);
+});
+
 void test("Gersthofen LEW separates verified 300 kW EVSEs and counts a folded 150 kW group only once", async () => {
   const { directory } = JSON.parse(readFileSync(new URL("../fixtures/viafrei/vaylens-augsburg.json",import.meta.url),"utf8")) as {
     directory:{metadata:Record<string,unknown>;attribution:string;license:string}

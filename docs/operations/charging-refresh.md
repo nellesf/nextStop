@@ -556,9 +556,10 @@ or differently attributed response withdraws the group.
 
 A completed check with no verified site clears its previous count and has the
 same five-minute cooldown. Conflicting counts at the same source time are
-suppressed until a newer observation resolves them. The app marks retained
-reported counts as stale when the source flags them or the latest fetch
-failed. Cleanup runs during requested site reads and removes up to 64 rows
+suppressed until a newer observation resolves them. Inspect `staleReportAt`
+for retained counts flagged by the source or following a failed fetch.
+iPhone and CarPlay results omit the age notice and timestamp.
+Cleanup runs during requested site reads and removes up to 64 rows
 per read for pruned or missing projections after seven days of inactivity.
 
 ### Upgrading from IONITY-only to nationwide Eco-Movement coverage

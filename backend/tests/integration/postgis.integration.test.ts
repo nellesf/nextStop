@@ -1,4 +1,5 @@
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
+import { verifyPartialSiteAvailability } from "./partial-site-availability.js";
 import { verifyQualifiedSiteAccessories } from "./qualified-site-accessories.js";
 import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
@@ -186,6 +187,7 @@ void test(
       await verifyPowerGroupAvailability(pool);
       await verifySearchScopedAvailability(pool);
       await verifyQualifiedSiteAccessories(pool);
+      await verifyPartialSiteAvailability(pool);
       await verifyConfirmedSiteCapacity(pool);
     });
     await context.test("Plenitude requires globally unique cable IDs and the verified physical connector pairing", async () => {

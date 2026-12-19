@@ -6,21 +6,17 @@ import XCTest
 
 @MainActor
 final class ChargingAvailabilityTests: XCTestCase {
-  func testOlderSourceReportShowsTimestampWithLastReportedCount() throws {
+  func testOlderSourceReportShowsOnlyTheReportedCount() throws {
     let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
     let reading = try ParkAvailability(knownAvailableCount: 7, knownUnavailableCount: 1,
       unknownCount: 0, totalCount: 8, lastLiveObservationAt: timestamp,
       validUntil: timestamp.addingTimeInterval(60_000), staleReportAt: timestamp)
     let locale = Locale(identifier: "de_DE")
     let text = LocalizedFormat.availability(reading, showAllUnknown: false, locale: locale) { key in
-      switch key {
-      case "ride.result.availability.complete.format": return "%lld frei gemeldet"
-      case "ride.result.availability.stale.format": return "%@ · Ältere Meldung vom %@"
-      default: XCTFail("Unexpected key \(key)"); return ""
-      }
+      XCTAssertEqual(key, "ride.result.availability.complete.format")
+      return "%lld frei gemeldet"
     }
-    let stamp = timestamp.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: locale))
-    XCTAssertEqual(text, "7 frei gemeldet · Ältere Meldung vom \(stamp)")
+    XCTAssertEqual(text, "7 frei gemeldet")
   }
 
   func testAvailablePointFilterShowsUnknownCountWithoutClaimingConfirmedAvailability() throws {
@@ -95,23 +91,19 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(original.totalCount, 8)
   }
 
-  func testFinalPartialStatusKeepsStaleTimestamp() throws {
+  func testFinalPartialStatusOmitsAgeAndUnknownPoints() throws {
     let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
     let reading = try ParkAvailability(
       knownAvailableCount: 3, knownUnavailableCount: 1, unknownCount: 4, totalCount: 8,
       lastLiveObservationAt: timestamp, staleReportAt: timestamp)
     let locale = Locale(identifier: "de_DE")
-    let stamp = timestamp.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: locale))
     let text = LocalizedFormat.availability(
       reading, showAllUnknown: true, locale: locale
     ) { key in
-      switch key {
-      case "ride.result.availability.complete.format": "%lld frei gemeldet"
-      case "ride.result.availability.stale.format": "%@ · Ältere Meldung vom %@"
-      default: "unexpected"
-      }
+      XCTAssertEqual(key, "ride.result.availability.complete.format")
+      return "%lld frei gemeldet"
     }
-    XCTAssertEqual(text, "3 frei gemeldet · Ältere Meldung vom \(stamp)")
+    XCTAssertEqual(text, "3 frei gemeldet")
   }
 
   func testDisplayedReadingStaysFixedAcrossExpiryAndNewSearchForSamePark() throws {

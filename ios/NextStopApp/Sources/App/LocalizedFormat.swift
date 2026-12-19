@@ -42,17 +42,12 @@ enum LocalizedFormat {
   ) -> String? {
     guard availability.totalCount > 0 else { return nil }
     let available = Int64(availability.knownAvailableCount)
-    let summary: String
     if availability.unknownCount == availability.totalCount {
       if !showAllUnknown { return nil }
-      summary = String(format: localize("ride.result.availability.partial.format"), locale: locale,
+      return String(format: localize("ride.result.availability.partial.format"), locale: locale,
         available, Int64(availability.unknownCount))
-    } else {
-      summary = String(format: localize("ride.result.availability.complete.format"), locale: locale, available)
     }
-    guard let staleReport = availability.staleReportAt else { return summary }
-    let timestamp = staleReport.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: locale))
-    return String(format: localize("ride.result.availability.stale.format"), locale: locale, summary, timestamp)
+    return String(format: localize("ride.result.availability.complete.format"), locale: locale, available)
   }
 
   static func kilowatts(_ value: Int) -> String {

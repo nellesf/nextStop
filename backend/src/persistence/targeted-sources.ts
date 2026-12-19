@@ -145,7 +145,10 @@ export const localRequestsSQL = `site_anchors AS MATERIALIZED (
   CROSS JOIN LATERAL (VALUES (coalesce(t.payload->'localSite',
     CASE WHEN (t.payload#>>'{powerGroup,excludedMaximumPowerKW}')::int < $3 THEN t.payload->'powerGroup' END))) proof(site)
   CROSS JOIN LATERAL jsonb_to_recordset(proof.site->'outlets')
-    AS o(power int,state text,"observedAt" timestamptz)
+    AS slot(power int,state text,"observedAt" timestamptz,"alternatePowerKW" int,"ccsState" text)
+  -- A busy secondary cable blocks its EVSE even when only CCS meets the signed minimum.
+  CROSS JOIN LATERAL (VALUES (slot.power,slot."observedAt",CASE WHEN slot."alternatePowerKW" < $3
+    THEN slot."ccsState" ELSE slot.state END)) AS o(power,"observedAt",state)
   WHERE o.power >= $3 AND (proof.site->>'fetchedAt')::timestamptz <= $7
     AND (o."observedAt" IS NULL OR (o."observedAt"<=$7 AND ($9 OR o."observedAt">=$5)))
     AND a.members=ARRAY(SELECT p.id FROM jsonb_to_recordset(proof.site->'register')

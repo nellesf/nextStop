@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import type { SiteStatusTask } from "../application/site-status-task.js";
 import { germanLiveSiteMatchRadiusMeters as radius, type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 import { maximumLocalSiteOutlets, provenPowerFloor, uniqueLocalSite, type RegisterOutlet } from "../domain/local-site-proof.js";
+import { partialOutlets, siteReadingKeys } from "../domain/partial-inventory.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
 import { RelayError } from "../providers/mobilithek/relay-diagnostics.js";
@@ -36,8 +37,10 @@ async function register(pool: Pool, task: Anchor) {
 }
 
 async function conflicts(pool: Pool, task: Anchor, rows: RegisterOutlet[], site: GermanSiteInventory) {
-  const keys = site.points.map(point=>point.evseKey);
+  const keys = [...siteReadingKeys(site)];
   const same = (name:string)=>sameSiteOperator(normalizedSiteOperator(name),normalizedSiteOperator("$7::text"));
+  const competing = (name:string)=>`(${same(name)} OR
+    ${sameSiteOperator(normalizedSiteOperator(name),normalizedSiteOperator("$13::text"))})`;
   const nearby = (pin:string)=>`(ST_DWithin(${pin},a.coordinate,$8) OR
       ST_DWithin(${pin},ST_SetSRID(ST_MakePoint($9,$10),4326)::geography,$8))`;
   const result = await pool.query(`
@@ -48,18 +51,18 @@ async function conflicts(pool: Pool, task: Anchor, rows: RegisterOutlet[], site:
         AND p.canonical_evse_identity=ANY($3) AND NOT p.charging_point_id=ANY($4::uuid[]))
       AND NOT EXISTS (SELECT FROM nextstop.projection_conflicts c WHERE c.projection_id=$1
         AND c.canonical_evse_identity=ANY($3))
-      -- A cached cross-postcode binding cannot override a new competing
+      -- A partial or cross-postcode binding cannot override a new competing
       -- location in the retained catalogue, even if its keys are different.
-      AND (a.address->>'postalCode'=$11 OR (
+      AND ((a.address->>'postalCode'=$11 AND NOT $12::boolean) OR (
         NOT EXISTS (SELECT FROM nextstop.german_site_inventories other
           WHERE (other.provider_id,other.location_id)<>($5,$6)
             AND ${nearby("ST_SetSRID(ST_MakePoint(other.longitude,other.latitude),4326)::geography")}
-            AND ${same("other.operator_name")})
+            AND ${competing("other.operator_name")})
         AND NOT EXISTS (SELECT FROM nextstop.german_site_claims claim
           WHERE (claim.provider_id,claim.location_id)<>($5,$6)
             AND (claim.coordinate IS NULL OR ${nearby("claim.coordinate")})
             AND (cardinality(claim.operator_names)=0 OR EXISTS (
-              SELECT FROM unnest(claim.operator_names) raw(name) WHERE ${same("raw.name")})))))
+              SELECT FROM unnest(claim.operator_names) raw(name) WHERE ${competing("raw.name")})))))
       AND NOT EXISTS (SELECT FROM unnest($3::text[]) k CROSS JOIN LATERAL (
         SELECT provider_id,location_id FROM nextstop.german_site_inventories
           WHERE points @> jsonb_build_array(jsonb_build_object('evseKey',k))
@@ -67,7 +70,9 @@ async function conflicts(pool: Pool, task: Anchor, rows: RegisterOutlet[], site:
               jsonb_build_object('alternate',jsonb_build_object('evseKey',k))))
         UNION ALL
         SELECT inventory->>'providerId',inventory->>'locationId' FROM nextstop.verified_site_bindings
-          WHERE anchor_id<>$2 AND inventory->'points' @> jsonb_build_array(jsonb_build_object('evseKey',k))
+          WHERE anchor_id<>$2 AND (inventory->'points' @> jsonb_build_array(jsonb_build_object('evseKey',k))
+            OR inventory->'points' @> jsonb_build_array(jsonb_build_object('circleKCabinet',
+              jsonb_build_object('alternate',jsonb_build_object('evseKey',k)))))
         UNION ALL
         SELECT provider_id,location_id FROM nextstop.german_site_claims
           WHERE issuer_evidence @> jsonb_build_object('exactEVSEKeys',jsonb_build_array(k))
@@ -76,14 +81,14 @@ async function conflicts(pool: Pool, task: Anchor, rows: RegisterOutlet[], site:
       ) other WHERE (other.provider_id,other.location_id)<>($5,$6))
       AND NOT EXISTS (SELECT FROM nextstop.register_quarantine_locations($1) q
         WHERE (q.operator_name IS NULL OR ${normalizedSiteOperator("q.operator_name")} IN ('','unknown','unbekannt')
-          OR ${same("q.operator_name")})
+          OR ${competing("q.operator_name")})
         AND (q.latitude IS NULL OR q.longitude IS NULL OR
           ${nearby("ST_SetSRID(ST_MakePoint(q.longitude,q.latitude),4326)::geography")}))
       AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_locations other
         WHERE other.projection_id=$1 AND other.active AND other.operator_name<>a.operator_name
-        AND ${nearby("other.coordinate")} AND ${same("other.operator_name")})`,
+        AND ${nearby("other.coordinate")} AND ${competing("other.operator_name")})`,
   [task.projectionId,task.anchorLocationId,keys,rows.map(r=>r.id),site.providerId,site.locationId,
-    rows[0]!.operator,radius,site.longitude,site.latitude,site.postalCode]);
+    rows[0]!.operator,radius,site.longitude,site.latitude,site.postalCode,site.points.length<rows.length,site.operatorName]);
   return result.rowCount!==1;
 }
 
@@ -97,12 +102,17 @@ function response(site: GermanSiteInventory, rows: RegisterOutlet[], readings: r
   if (byKey.size!==readings.length) return {};
   const floor = provenPowerFloor(rows,site);
   if (floor===undefined) return {};
-  const result = {providerId:site.providerId,locationId:site.locationId,contentHash:site.contentHash,
-    fetchedAt:at.toISOString(),register:rows.map(r=>({id:r.id,power:r.power})),
-    outlets:site.points.map(point=>{
-      const reading = byKey.get(point.evseKey);
-      return {power:point.powerKW,...(reading?.sourceReference.providerId===site.providerId ? reading : {state:"unknown"})};
-    })};
+  const proof = {providerId:site.providerId,locationId:site.locationId,contentHash:site.contentHash,
+    fetchedAt:at.toISOString(),register:rows.map(r=>({id:r.id,power:r.power}))};
+  if (floor===0 && site.points.length<rows.length) {
+    const keys = siteReadingKeys(site);
+    if (readings.some(o => o.sourceReference.providerId!==site.providerId || !keys.has(o.providerEVSEKey))) return {};
+    return {localSite:{...proof,outlets:partialOutlets(rows,site,byKey),partialReadings:readings}};
+  }
+  const result = {...proof,outlets:site.points.map(point=>{
+    const reading = byKey.get(point.evseKey);
+    return {power:point.powerKW,...(reading?.sourceReference.providerId===site.providerId ? reading : {state:"unknown"})};
+  })};
   return floor===0 ? {localSite:result} : {powerGroup:{...result,excludedMaximumPowerKW:floor}};
 }
 

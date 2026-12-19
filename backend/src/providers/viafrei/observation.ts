@@ -56,6 +56,9 @@ export interface ViaFreiObservation {
   }[];
   readonly meteredPair?: ERoundMeteredPair;
   readonly geographicSite?: GeographicCoordinate;
+  /** A smaller isolated CCS report covers only part of this homogeneous register inventory.
+   * Keep total and unknown scoped to the publisher. The signed query supplies the remainder. */
+  readonly partialRegister?: { readonly total: number; readonly address: string; readonly postalCode: string };
   /** A different source postcode requires the tighter radius on every poll. */
   readonly geographicPostcode?: string;
   /** A lower-rated accessory is immaterial only above its own rating. */

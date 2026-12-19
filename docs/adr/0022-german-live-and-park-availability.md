@@ -27,13 +27,14 @@ following rules replace the monthly German catalogue downloads and their
   worker to search the five approved MobiData sources in one request. Use
   a public register pin. A 400 m radius includes competitors up to 200 m
   beyond a proposed site. Reject a partial page or more than 100 locations.
-  Accept one complete operator inventory with matching civic address,
+  Accept one complete operator publication with matching civic address,
   postcode, municipality, operator and at most 200 m separation from each
   register installation. Check the full equipment, including outlets below
   the power filter, and reserve each identified EVSE before matching the
   remaining outlets as a set. Require the same connector standards and a
   common connector reaching the same maximum. The isolated-site and
   lower-rated accessory exceptions below also apply to local discovery.
+  A smaller published inventory requires the additional proof below.
   Reject conflicting identities,
   competing sites, incomplete evidence or unproven cable arrangements.
 - Read observations from the same bounded response on success. Schema 33
@@ -46,8 +47,8 @@ following rules replace the monthly German catalogue downloads and their
   Throttling and transport failures leave the status unknown. A correction
   replaces only the proposal against which it was verified.
 - Anonymous register slots receive no synthetic EVSE identifiers. Count only
-  a power group whose selected members exactly equal the qualified register
-  set. No fallback may add counts to another observation or revise capacity
+  a power group whose membership, including any unknown remainder,
+  exactly equals the qualified register set. No fallback may add counts to another observation or revise capacity
   on the fly. Capacity corrections require independent evidence and a new
   static projection as described below.
 - Resolve confirmed operators on the selected parks after static filtering.
@@ -70,8 +71,43 @@ following rules replace the monthly German catalogue downloads and their
   outage. Respect publisher throttling. Failure, ambiguity and missing
   readings yield unknown. German status-change timestamps still describe
   the event, not the fetch. The publisher may lag behind the physical site.
-  Source-flagged stale reports retain their existing indication. The
+  Source-flagged stale reports retain their internal metadata. The
   park-wide filter and partial display remain unchanged.
+
+### Smaller published inventories (owner decision, 2026-12-19)
+
+For German site lookups, a complete source response can describe fewer
+physical EVSEs than the register. Use the reported subset only as evidence
+of availability. Keep the full register count per power rating and leave
+unreported positions unknown. For example, seven free and two unavailable
+out of ten appear as nine reported EVSEs with seven free. Eight count toward
+the free minimum. This rule never changes the search projection.
+
+- For local discovery require a unique operator and location, the same civic
+  address, town and unrepaired postcode, and all register pins within 200 m.
+  Check competing claims, duplicate keys, quarantine and conflicting ownership
+  on discovery and reuse. Reserve every official EVSE identity first. Each
+  reported outlet must fit a distinct register position with the same power,
+  plug standards and a shared connector at the maximum. Reuse only the
+  structural binding and fetch new observations on the next search.
+- For independently reported cables, retain the provider's physical grouping
+  rules. At a verified Spirii site, compare distinct cabinets, allow a missing
+  CCS position on a CCS-only cabinet and require every reported mixed cabinet
+  to be complete. Its extra CHAdeMO cable may have a lower rating than the
+  registered maximum. Check both possible wirings and count only the free
+  and unavailable totals supported by both. A session on the secondary cable
+  blocks the shared position even above that cable's rating.
+- A ViaFrei aggregate may cover fewer EVSEs only for anonymous, homogeneous
+  single-CCS JET or EDRI sites. Require one isolated publisher location,
+  matching postcode, pins within 50 m, the existing address or missing-number
+  proof and the 200 m competitor checks. The unfiltered and power-isolated
+  responses must independently confirm the same site, CCS rating and smaller
+  positive count. Keep the original aggregate and compare it with the whole
+  signed register selection. Other aggregate sources retain their existing
+  proof requirements.
+
+Incomplete transmissions, ambiguous sites and conflicting IDs still cannot
+certify a subset. Never combine this evidence with an overlapping observation.
 
 ### Independent transfer timeouts (2026-12-19)
 
@@ -404,7 +440,8 @@ On 2026-12-09 the owner requested coverage for these three brands. Circle K
 and E.ON Drive Germany use the existing Eco-Movement publication. Eco-Movement
 can identify Circle K as the owner and Spirii as the platform. For an automatic
 Circle K inventory match, require both names, Circle K EVSE IDs and complete
-matching equipment. If Spirii publishes a separate identifier for each cable,
+matching equipment, subject to the smaller-inventory rule above.
+If Spirii publishes a separate identifier for each cable,
 group them by the source's cabinet ID and compare the complete profile of each
 cabinet with the register installation. A cabinet can have up to two CCS
 outlets sharing one additional CHAdeMO cable. Count each physical position
@@ -627,12 +664,12 @@ place checks are separate. At the deadline for a batch,
 retain valid counts, treat the unresolved remainder as unknown and stop
 requesting status. Preserve confirmed unavailable counts when applying the
 minimum. Check observation validity during search, including Swiss expiry.
-After display, keep the same counts and source warnings in the list and its
+After display, keep the same counts in the list and its
 details. Elapsed time, returning to the list and resuming the app trigger
 neither a new read nor a change to this snapshot. The driver can refresh the
 search manually to get a new snapshot.
 
-The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. The app marks retained site counts when the source flags an old report or the latest fetch fails.
+The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. On 2026-12-19 the owner decided to omit the age notice and timestamp from iPhone and CarPlay results. Preserve `staleReportAt` internally, including the source flag or a failed fetch, and keep the existing expiry rules.
 
 On Staging a separate private Cloud Run service and queue handle at most two
 site lookups concurrently (owner decision, 2026-12-18). A large catalogue

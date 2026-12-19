@@ -41,6 +41,36 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(presenter.results(outcome, criteria: criteria), display)
   }
 
+  func testCircleKPartialReportShowsNinePointsButFiltersAllTen() throws {
+    let result = try makeResult(
+      id: "10000000-0000-4000-8000-000000000001", name: "Circle K",
+      drivingMeters: 80_000, knownAvailable: 0, unknown: 10,
+      operators: [try OperatorChargingPointSummary(name: "Circle K", chargingPointCount: 10)])
+    let outcome = try makeOutcome(
+      result, readings: [(result, "Circle K", 7, 2)], staleReportAt: searchTime)
+    let reading = RideAvailabilitySnapshot(outcome).availability(for: result, operatorName: "Circle K")
+    XCTAssertEqual(reading.staleReportAt, searchTime)
+    XCTAssertEqual(reading.totalCount, 10)
+    XCTAssertEqual(reading.unknownCount, 1)
+
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.minimumChargingPoints = .ten
+    criteria.minimumAvailableChargingPoints = .eight
+    let policy = ChargingParkSearchPolicy()
+    XCTAssertNotNil(policy.restrictToOperators(
+      result, operatorNames: ["Circle K"], criteria: criteria,
+      availability: [result.id: reading], now: searchTime))
+    let presentation = CarPlayPresenter(localizer: germanLocalizer()).results(outcome, criteria: criteria)
+    let point = try XCTUnwrap(presentation.points.first)
+    XCTAssertEqual(point.title, "9 Ladepunkte")
+    XCTAssertEqual(point.operators.first?.detail, "7 frei gemeldet · 9 Ladepunkte")
+
+    criteria.minimumAvailableChargingPoints = .ten
+    XCTAssertNil(policy.restrictToOperators(
+      result, operatorNames: ["Circle K"], criteria: criteria,
+      availability: [result.id: reading], now: searchTime))
+  }
+
   func testPartiallyReportedUnavailablePointsAreStillCountedAndSingularIsLocalized() throws {
     let result = try makeResult(
       id: "10000000-0000-4000-8000-000000000001", name: "Plenitude",
@@ -469,7 +499,8 @@ final class CarPlayPresentationTests: XCTestCase {
 
   private func makeOutcome(
     _ result: RouteSearchResult,
-    readings: [(park: RouteSearchResult, name: String, available: Int, unavailable: Int)]
+    readings: [(park: RouteSearchResult, name: String, available: Int, unavailable: Int)],
+    staleReportAt: Date? = nil
   ) throws -> RideCandidateSearchOutcome {
     var values: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
     for reading in readings {
@@ -481,7 +512,7 @@ final class CarPlayPresentationTests: XCTestCase {
           knownAvailableCount: reading.available, knownUnavailableCount: reading.unavailable,
           unknownCount: selection.expectedChargingPoints - reported,
           totalCount: selection.expectedChargingPoints,
-          lastLiveObservationAt: reported > 0 ? searchTime : nil),
+          lastLiveObservationAt: reported > 0 ? searchTime : nil, staleReportAt: staleReportAt),
         expiresAt: searchTime.addingTimeInterval(300),
         refreshPending: reported < selection.expectedChargingPoints)
     }

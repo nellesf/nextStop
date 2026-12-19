@@ -104,13 +104,15 @@ const crossPostcode = "cache.observation ? 'geographicPostcode'";
 const pinRadius = `CASE WHEN ${crossPostcode} THEN ${germanCrossPostcodeMatchRadiusMeters} ELSE ${germanGeographicMatchRadiusMeters} END`;
 const cacheIdentity = `CASE WHEN cache.observation ? 'geographicSite' THEN
     (CASE WHEN ${crossPostcode} THEN cache.observation->>'geographicPostcode' ~ '^[0-9]{5}$'
-      AND cache.observation->>'geographicPostcode' <> a.address->>'postalCode' ELSE ${missingNumber} END)
+      AND cache.observation->>'geographicPostcode' <> a.address->>'postalCode'
+      ELSE ${missingNumber} OR cache.observation ? 'partialRegister' END)
     AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'receipt.proof_at',"(cache.observation->'distantRegisterPinIds')",pinRadius)}
   WHEN ${crossPostcode} THEN FALSE
   WHEN ${missingNumber} THEN ${operatorForAnchor}='eround' AND cache.observation->>'inventoryHash'=${inventoryHash}
   ELSE TRUE END`;
 
 const selectionInventory = `, count(*) FILTER (WHERE p.maximum_power_kw >= $3)::int AS qualified_total,
+    (count(DISTINCT p.maximum_power_kw)=1 AND bool_and((p.canonical_evse_identity IS NULL AND ${simpleCCS}) IS TRUE)) AS anonymous_ccs,
     jsonb_agg(jsonb_build_array(l.source_reference->>'sourceRecordId',p.canonical_evse_identity,p.maximum_power_kw)
       ORDER BY (l.source_reference->>'sourceRecordId') COLLATE "C",p.canonical_evse_identity COLLATE "C" NULLS FIRST)
       FILTER (WHERE p.maximum_power_kw >= $3) AS selected_installations,
@@ -196,7 +198,20 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
       AND g->>'observedAt'=cache.observation->>'observedAt'
     HAVING count(*)=1
   ) subgroup ON inv.total>scope.total
-  CROSS JOIN LATERAL (SELECT CASE WHEN (CASE WHEN cache.observation ? 'selectedHardware' THEN
+  CROSS JOIN LATERAL (SELECT CASE WHEN (CASE WHEN cache.observation ? 'partialRegister' THEN
+      -- Keep the response total separate. Only its explicit free and unavailable
+      -- counts contribute. The remainder stays unknown against the full selection.
+      inv.total=scope.total AND inv.anonymous_ccs
+      AND cache.observation->>'operator' IN ('jet','edri') AND cache.observation ? 'geographicSite'
+      AND NOT (cache.observation ?| array['geographicPostcode','selectedHardware','accessoryPowerKW'])
+      AND cache.observation->'partialRegister'->'total'=to_jsonb(inv.total)
+      AND cache.observation->'partialRegister'->>'address'=concat_ws(' ',a.address->>'street',a.address->>'houseNumber')
+      AND cache.observation->'partialRegister'->>'postalCode'=a.address->>'postalCode'
+      AND (cache.observation->>'minimumReportedPowerKW')::numeric=inv.min_power
+      AND (cache.observation->>'total')::integer BETWEEN 1 AND inv.total-1
+      AND (cache.observation->>'total')::integer=(cache.observation->>'knownAvailable')::integer
+        +(cache.observation->>'knownUnavailable')::integer+(cache.observation->>'unknown')::integer
+    WHEN cache.observation ? 'selectedHardware' THEN
       inv.total>scope.total
       AND (cache.observation->>'total')::integer=scope.total
       AND (cache.observation->'selectedHardware'->>'excludedMaximumPowerKW')::numeric < $3

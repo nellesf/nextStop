@@ -114,6 +114,11 @@ export async function verifyQualifiedSiteAccessories(pool: Pool): Promise<void> 
     await check(fastned,"Nersingen counts four CCS EVSEs despite two additional 50 kW cables",[3,1,0]);
     await check(fastned,"a repeated search reuses verified equipment and reads fresh statuses",[2,2,0],"reuse");
     await check(fastned,"an unconfirmed 50 kW plug is relevant at the inclusive 50 kW threshold",[0,0,4],"reuse",50);
+    await forget();
+    const smaller = { ...fastned, points: [fastned.points[0]!,fastned.points[2]!] };
+    await check(smaller,"two ordinary CCS points contribute without assigning either to a specific slot",[1,1,2]);
+    await check(smaller,"the next search refreshes only the two actual source points",[0,2,2],"reuse");
+    await forget();
     await check(enbw,"Seligweiler crosses the postcode boundary at 0.11 m",[3,1,0]);
     await check(enbw,"the same binding cannot certify the inconsistent 50 kW inventory",[0,0,6],"reuse",50);
     await pool.query("INSERT INTO nextstop.german_geographic_catalogues VALUES ('enbw',$1) ON CONFLICT DO NOTHING",[now]);

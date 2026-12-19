@@ -206,3 +206,41 @@ void test("local discovery proves a contiguous upper group without disclosing th
   assert.equal(candidate([lower]), lower);
   assert.equal(candidate([lower, {...lower, locationId:"other"}]), undefined);
 });
+
+void test("a smaller isolated publication reserves every identified outlet and fits distinct slots by rating", () => {
+  const part = { ...augsburg, points: [augsburg.points[0]!, augsburg.points[2]!] };
+  assert.equal(candidate([part]), part);
+  assert.equal(provesLocalSite(rows,part), false, "still not a complete physical inventory");
+  assert.equal(provenPowerFloor(rows,part), 0);
+  assert.equal(provenPowerFloor(rows.toReversed(), {...part,points:part.points.toReversed()}), 0);
+  const extra = { ...augsburg.points[1]!, evseKey: "DEEBWE9054843" };
+  for (const bad of [
+    { ...part, points: part.points.slice(1) },
+    { ...part, points: [augsburg.points[0]!, augsburg.points[1]!, extra] },
+    { ...part, points: [part.points[0]!, part.points[0]!] },
+    { ...part, points: [part.points[0]!, { evseKey: part.points[1]!.evseKey, powerKW: 150, connector: chademo }] },
+    { ...part, points: [part.points[0]!, { ...part.points[1]!, powerKW: 200 }] },
+    { ...part, operatorName: "Other" }, { ...part, address: "Südtiroler Straße 2" },
+    { ...part, postalCode: "86166", ...pin }, { ...part, points: [] },
+  ]) assert.equal(candidate([bad]), undefined);
+  assert.equal(candidate([part], [{ ...pin, locationId:"555", providerId:"enbw", operatorNames:["ENBW"] }]), undefined);
+});
+
+void test("a partial mixed cabinet needs an intact alternate, compatible register and unclaimed cable IDs", () => {
+  const connector = ccs;
+  const reg = [0,1,2].map(i => outlet("port"+i,300,{operator:"Circle K Deutschland GmbH",location:i<2?"1":"2",
+    connectors:i===0?[cable(ccs,300),cable(chademo,300)]:[cable(ccs,300)]}));
+  const alternate = { evseKey:"DECKEE1213", powerKW:100 };
+  const circleKCabinet = { id:"123", connector, alternate };
+  const site: GermanSiteInventory = {...augsburg,operatorName:"Circle K",providerId:"ionity_ecomovement",nativeSiteId:"Spirii-1",
+    points:[1,2].map(n=>({evseKey:"DECKEE121"+n,powerKW:300,circleKCabinet}))};
+  const match = (value: GermanSiteInventory, claims: Claim[]=[]) => uniqueLocalSite(reg[0]!,reg,[value],claims);
+  assert.equal(match(site),site);
+  assert.equal(match({...site,points:site.points.slice(0,1)}),undefined);
+  assert.equal(match({...site,nativeSiteId:"Other-123"}),undefined);
+  assert.equal(match({...site,points:site.points.map(p=>({...p,evseKey:alternate.evseKey}))}),undefined);
+  const claim = { ...pin, providerId:"chargecloud",locationId:"555",operatorNames:["Other"],
+    exactIdentity:{exactEVSEKeys:[alternate.evseKey],exactObservedAt:timestamp,exactSourceHash:"b".repeat(64)} };
+  assert.equal(match(site,[claim]),undefined);
+  assert.equal(provenPowerFloor(reg.map(r=>({...r, connectors:[cable(ccs,300)]})),site),undefined);
+});

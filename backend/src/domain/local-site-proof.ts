@@ -1,5 +1,6 @@
 import type { GeographicCoordinate } from "./geodesy.js";
 import { ccsAccessoryFloor } from "./ccs-accessory.js";
+import { fitsDistinct, partialCabinetsMatch, siteReadingKeys } from "./partial-inventory.js";
 import { dedicatedGermanOperatorLabels } from "./german-operator-labels.js";
 import {
   germanCrossPostcodeMatchRadiusMeters, germanLiveSiteMatchRadiusMeters as radius,
@@ -67,34 +68,11 @@ function sameEquipment(row: RegisterOutlet, point: GermanSiteInventory["points"]
     row.connectors.some(b=>a.sourceValue===b.sourceValue && b.maximumPowerKW===row.power));
 }
 
-// A row can share its maximum on either cable while a later row only fits
-// one of them. Reassign earlier choices along augmenting paths. Each attempt
-// visits each outlet at most once, bounded by the site limit.
-function coversAnonymous(rows: readonly RegisterOutlet[], points: GermanSiteInventory["points"]) {
-  const choices = rows.map(row => points.flatMap((point, index) => sameEquipment(row, point) ? [index] : []));
-  const assigned = new Map<number, number>();
-  function place(row: number, visited: Set<number>): boolean {
-    for (const point of choices[row]!) {
-      if (visited.has(point)) continue;
-      visited.add(point);
-      const owner = assigned.get(point);
-      if (owner === undefined || place(owner, visited)) {
-        assigned.set(point, row);
-        return true;
-      }
-    }
-    return false;
-  }
-  return choices.every((_, row) => place(row, new Set()));
-}
-
-// Anonymous outlets prove only a complete power group, never a particular
-// assignment. Match identified points first. No cable or issuer substitutions.
-export function provesLocalSite(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
-  if (!rows.length || rows.length > maximumLocalSiteOutlets || rows.length !== site.points.length ||
-    new Set(rows.map(row => row.id)).size !== rows.length || !sameSite(rows, site)) return false;
+// Reserve all official identities first, then prove a distinct compatible
+// slot for every published EVSE. The assignment itself is never persisted.
+function fitsRegister(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
   const remaining = new Map(site.points.map(p=>[p.evseKey,p]));
-  if (remaining.size!==rows.length) return false;
+  if (remaining.size!==site.points.length) return false;
   for (const row of rows) {
     if (row.key===null && row.native===null && row.decision==="unresolved") continue;
     if (!row.key || !row.native || row.decision!=="exact" || !/^[a-z0-9*]+$/iu.test(row.native) ||
@@ -103,7 +81,20 @@ export function provesLocalSite(rows: readonly RegisterOutlet[], site: GermanSit
     if (!point || !sameEquipment(row,point)) return false;
     remaining.delete(row.key);
   }
-  return coversAnonymous(rows.filter(row => row.key === null), [...remaining.values()]);
+  const anonymous = rows.filter(row => row.key === null);
+  return fitsDistinct([...remaining.values()], anonymous, (point,row) => sameEquipment(row,point));
+}
+
+export function provesLocalSite(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
+  return !!rows.length && rows.length <= maximumLocalSiteOutlets && rows.length === site.points.length &&
+    new Set(rows.map(row => row.id)).size === rows.length && !!sameSite(rows, site) && fitsRegister(rows, site);
+}
+
+function provesPartialSite(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
+  if (!site.points.length || site.points.length >= rows.length || site.repairedPostcode ||
+      rows.some(r => r.postal !== site.postalCode) || site.points.some(p => !p.evseKey)) return false;
+  if (site.points.some(p => p.circleKCabinet)) return partialCabinetsMatch(rows, site);
+  return fitsRegister(rows, site);
 }
 
 // A discovery worker receives no user filter. Prove a contiguous set of
@@ -113,6 +104,7 @@ export function provenPowerFloor(rows: readonly RegisterOutlet[], site: GermanSi
   if (provesLocalSite(rows, site)) return 0;
   if (!rows.length || rows.length > maximumLocalSiteOutlets || site.points.length > maximumLocalSiteOutlets ||
       new Set(rows.map(r => r.id)).size !== rows.length || !sameSite(rows, site)) return;
+  if (provesPartialSite(rows, site)) return 0;
   const source = new Map(site.points.map(p => [p.evseKey, p]));
   const claimed = new Set<string>();
   if (source.size !== site.points.length || site.points.some(p => p.circleKCabinet || "plenitudeCable" in p || "shellCabinet" in p)) return;
@@ -156,11 +148,11 @@ export function uniqueLocalSite(anchor: RegisterOutlet, rows: readonly RegisterO
   const matches = sites.filter(site=>provenPowerFloor(rows,site)!==undefined);
   const site = matches[0];
   if (!site || matches.length!==1) return;
-  const keys = new Set(site.points.map(p=>p.evseKey));
+  const keys = siteReadingKeys(site);
   const relevant = (pin: GeographicCoordinate)=>near(anchor,pin,radius) || near(site,pin,radius);
   const competitor = (name:string)=>potentiallySameOperator(name,anchor.operator) || potentiallySameOperator(name,site.operatorName);
   if (sites.some(other=>other!==site && ((relevant(other) && competitor(other.operatorName)) ||
-    other.points.some(point=>keys.has(point.evseKey))))) return;
+    [...siteReadingKeys(other)].some(key=>keys.has(key))))) return;
   for (const claim of claims) {
     if (claim.providerId === site.providerId && claim.locationId === site.locationId) continue;
     if (claim.exactIdentity?.exactEVSEKeys.some(key => keys.has(key)) ||

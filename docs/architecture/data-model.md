@@ -101,8 +101,9 @@ an MVP filter.
 - `sourceReference`
 - `freshness`: `fresh | stale | expired | unknown`
 
-An expired value is treated as unknown for presentation, while the last observation
-may remain visible only with an explicit stale label.
+At search time, expired values count as unknown. A source may flag a report
+as stale while it is still usable. iPhone and CarPlay retain that metadata
+in the search snapshot and omit the age and timestamp from result rows.
 
 ### `ParkAvailability`
 
@@ -110,12 +111,14 @@ may remain visible only with an explicit stale label.
 - `knownUnavailableCount`
 - `unknownCount`
 - `totalCount`
-- `complete`: all deduplicated EVSEs have fresh usable live state
+- `complete`: no deduplicated EVSE has unknown status
 - `lastLiveObservationAt?`
+- `validUntil?`, `staleReportAt?`
 
-The optional park minimum uses `knownAvailableCount + unknownCount`. Display
-confirmed availability and unknown coverage separately; apply the minimum only
-after power qualification, deduplication and Apple operator confirmation.
+The optional park minimum uses `knownAvailableCount + unknownCount` after
+power qualification, deduplication and Apple operator confirmation. Each
+operator row counts reported points and shows the number reported free.
+An operator with no reports retains the full qualifying count as unknown.
 
 ### `PowerCapability`
 

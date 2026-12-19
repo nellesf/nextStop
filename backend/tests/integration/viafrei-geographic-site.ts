@@ -21,8 +21,10 @@ const operator = "E.ON Drive Infrastructure GmbH";
 const eco = "ionity_ecomovement";
 const point = "ST_SetSRID(ST_MakePoint(13.277195,52.501791),4326)::geography";
 const fixtures = publicSites.observations;
-function provider(city: keyof typeof fixtures, now: Date): ViaFreiClient {
-  const rows = fixtures[city];
+function provider(city: keyof typeof fixtures, now: Date, smallerBerlinReport = false): ViaFreiClient {
+  const rows = fixtures[city].map(row => smallerBerlinReport && row.siteId === "1929" && row.status
+    ? {...row, connectors:[{type:"CCS2",powerKw:300,count:1}],status:{...row.status,total:1,free:0,occupied:1}}
+    : row);
   return new ViaFreiClient(
     (_url, options) => {
       assert.ok(typeof options?.body === "string");
@@ -99,7 +101,7 @@ export async function verifyViaFreiGeographicSite(pool: Pool): Promise<void> {
     );
     projectionId = published.projectionId;
     const api = new PostgresCandidateAvailability(pool);
-    async function getCity(city: keyof typeof fixtures, installation: string) {
+    async function getCity(city: keyof typeof fixtures, installation: string, smallerBerlinReport = false) {
       const { rows } = await pool.query<{ id: string }>(
         `SELECT c.campus_id AS id FROM nextstop.charging_campus_projection c
       JOIN nextstop.normalized_charging_locations l ON l.projection_id=c.projection_id AND l.location_id=ANY(c.member_location_ids)
@@ -123,11 +125,18 @@ export async function verifyViaFreiGeographicSite(pool: Pool): Promise<void> {
         await refreshViaFreiSite(
           pool,
           { projectionId: published.projectionId, anchorLocationId: anchor },
-          provider(city, now),
+          provider(city, now, smallerBerlinReport),
           () => now,
         );
       return read;
     }
+    const subset = await getCity("Berlin", "1134814", true);
+    const partial = (await subset()).candidates[0]!.availability;
+    assert.deepEqual([partial.total,partial.knownAvailable,partial.knownUnavailable,partial.unknown], [2,0,1,1],
+      "one occupied publisher EVSE leaves the other registered outlet unknown");
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=observation-'partialRegister' WHERE projection_id=$1`,[projectionId]);
+    assert.equal((await subset()).candidates[0]!.availability.unknown,2,"a smaller count alone is not a subset proof");
+    await pool.query("DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1", [projectionId]);
     const berlin = await getCity("Berlin", "1134814");
     const counts = async () => {
       const v = (await berlin()).candidates[0]!.availability;

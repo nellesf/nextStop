@@ -1,4 +1,4 @@
-import { needsGeographicProof, readGeographicSite } from "./geographic-site.js";
+import { needsGeographicProof, readGeographicSite, smallerReport } from "./geographic-site.js";
 import { geodesicDistanceMeters } from "../../domain/geodesy.js";
 import { germanCrossPostcodeMatchRadiusMeters } from "../../domain/live-provider.js";
 import { eroundDirectoryTarget, eroundInventoryHash } from "./eround-directory.js";
@@ -87,6 +87,11 @@ export class ViaFreiClient {
         if (verified || !saturated || site.operator !== "jet") return verified;
       }
       if (rows.length !== 1) {
+        // Use the existing isolation request to verify the smaller CCS group.
+        // Keep the separate directory requirement for a saturated JET result.
+        if (row && site.verifyGeographicSite && !(saturated && site.operator === "jet") && smallerReport(row, site)) {
+          return await readGeographicSite(site, rows, this.transport, deadline, this.now, row.siteId);
+        }
         let target = row ? { ...coordinate(row), siteId: row.siteId } : null;
         if (saturated && site.operator === "jet") {
           if (!row && rows.some(other => couldBelongToOperator(other, site))) throw new Error("ViaFrei neighbourhood is incomplete.");
