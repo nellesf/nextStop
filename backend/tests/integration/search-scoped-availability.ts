@@ -98,8 +98,10 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
     };
     const first=request(), next=request(), failure=request(), lowerPower=request(150);
     assert.deepEqual(await read(first),[true,2,0,0,2]);
-    // Admission after 39 s must still permit a 10 s timeout and a 9 s retry.
-    await complete("first", true, 39_000);
+    // Reproduce a delayed dispatch on the A8. Even after 74 s in the queue
+    // there must be time for a 10 s timeout and a 9 s retry.
+    assert.equal(jobs.at(-1)!.deadline, +now + 80_000);
+    await complete("first", true, 74_000);
     assert.deepEqual(await read(first),[false,2,1,1,0]);
     assert.deepEqual(await read(next),[true,2,0,0,2]);
     await complete("changed");
@@ -129,6 +131,13 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
     await complete("first",false);
     assert.deepEqual(await read(partial),[false,2,0,1,1]);
     assert.deepEqual([jobs.length,calls,national],[5,5,0]);
+    // A worker that arrives outside the admission window must finalize
+    // this selection without making a provider request or reopening it.
+    const late = request();
+    assert.deepEqual(await read(late),[true,2,0,0,2]);
+    await complete("first", false, 81_000);
+    assert.deepEqual(await read(late),[false,2,0,0,2]);
+    assert.deepEqual([jobs.length,calls,national],[6,5,0]);
 
     // A site absent from the directory must be resolvable on the very
     // first search. Its verified address may persist. Its status must not.

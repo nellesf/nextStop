@@ -31,7 +31,7 @@ worker response. A second search within the same minute must produce a
 different task name for the same site, including after failure. Verify that
 neither national snapshots nor old ViaFrei counts answer the request.
 The worker claims an opaque reply key before contacting the source. It
-completes failed reads as unknown. Replies expire after 100 seconds and
+completes failed reads as unknown. Replies expire after 140 seconds and
 subsequent worker calls delete expired rows in bounded batches. The API
 has read-only access. Backups and handoffs exclude the reply data.
 
@@ -61,7 +61,7 @@ search or a successful HTTP response alone cannot establish this result.
   batch. Each targeted transfer gets ten seconds after admission and one retry
   on timeout. A queued retry must release the relay first. Check that the
   worker has up to 40 seconds after dispatch even after a long queue wait.
-  The app stops waiting after 90 seconds per batch (40 for admission, 40 for
+  The app stops waiting after 130 seconds per batch (80 for admission, 40 for
   execution and 10 for transport), or earlier as soon as the answer is final.
   At expiry, verify occupied points still count zero and only unresolved points
   count as unknown. Check the first five results and per-operator rows. The

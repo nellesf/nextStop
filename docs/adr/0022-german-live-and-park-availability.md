@@ -61,7 +61,7 @@ following rules replace the monthly German catalogue downloads and their
   Repeated polls and task deliveries share that key within the search.
   Never expose a route or nonce to an upstream source. The read-only API
   and private worker exchange normalized observations using short-lived
-  unlogged rows in schema 32. They expire for reads after 100 seconds, are
+  unlogged rows in schema 32. They expire for reads after 140 seconds, are
   excluded from backup data and are pruned on subsequent work. This keeps
   the earliest replies available through the final poll for a batch.
 - A new search requests fresh status even after an unknown result or an
@@ -82,9 +82,10 @@ same task key. Respect cancellation, publisher backoff and evidence checks.
 ViaFrei shares its one retry per site with the existing socket-loss recovery.
 Swiss retries apply to an individual EVSE. Bulk imports remain separate.
 
-The task envelope allows up to 40 seconds for admission. The worker has
+The task envelope allows up to 80 seconds for admission. The worker has
 its own 40-second execution limit from dispatch to bound all steps, including
-metadata, validation and retries. The app allows ten additional seconds for
+metadata, validation and retries. An expired first delivery during the polling
+window records a terminal unknown without calling the provider. The app allows ten additional seconds for
 transport. These are failure safeguards. A complete answer ends polling
 immediately, including when a source cannot resolve a status.
 
@@ -585,7 +586,7 @@ qualify, wait for that update even when the confirmed free count already meets
 the minimum. Follow each park's retry hint and any endpoint-wide backoff.
 An unknown status with no pending update needs no further wait.
 
-Each newly submitted batch has its own 90-second polling window. Repeated
+Each newly submitted batch has its own 130-second polling window. Repeated
 polls for that batch use the same signed context and share the window.
 New pages, replacement parks, separate operator lookups and a signed search
 restart do not inherit an exhausted window. Route calculations and Apple

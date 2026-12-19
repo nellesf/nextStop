@@ -34,7 +34,19 @@ async function readSite(pool: Pool, task: SiteStatusTask, sources: Sources, sign
 export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, sources: Sources,
   report: (error: unknown) => void, now: () => Date = () => new Date()) {
   const started = now();
-  if (task.deadline <= +started || task.deadline > +started + siteStatusLimits.taskSeconds * 1_000 + siteStatusLimits.clockSkewMilliseconds) return;
+  const admissionLeft = task.deadline - +started;
+  if (admissionLeft > siteStatusLimits.queueSeconds * 1_000 + siteStatusLimits.clockSkewMilliseconds) return;
+  // Return a terminal miss for a late first delivery while clients can still
+  // be waiting. Acknowledging it silently would leave every poll pending.
+  // Never overwrite an earlier claim or revive a long-expired redelivery.
+  if (admissionLeft <= 0) {
+    if (-admissionLeft < siteStatusLimits.taskSeconds * 1_000 + siteStatusLimits.pollAllowanceMilliseconds) {
+      await pool.query(`INSERT INTO nextstop.site_status_receipts(receipt_key,expires_at,payload)
+        VALUES ($1,$2,'{}') ON CONFLICT DO NOTHING`,
+      [task.receiptKey,new Date(+started + siteStatusLimits.receiptLifetimeMilliseconds)]);
+    }
+    return;
+  }
   // The envelope expires for admission. Once dispatched, Cloud Tasks starts
   // its own clock. Waiting in the queue must not shorten a provider attempt.
   const finishBy = +started + siteStatusLimits.taskSeconds * 1_000;

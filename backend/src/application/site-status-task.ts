@@ -2,13 +2,14 @@ import { maximumSwissRefreshEVSEs, type ViaFreiRefresh } from "./live-refresh-re
 import { germanLiveProviderIds, type GermanLiveProviderId } from "../domain/live-provider.js";
 
 export const siteStatusLimits = {
-  // The maximum time to start a queued task and the watchdog for an
-  // admitted worker use the same duration, with independent clocks.
+  // Dispatch may lag by more than a minute even for an isolated site.
+  queueSeconds: 80,
   taskSeconds: 40,
+  pollAllowanceMilliseconds: 10_000,
   publicationReserveMilliseconds: 1_000,
   clockSkewMilliseconds: 5_000,
   // Preserve early results through both windows and the client's last poll.
-  receiptLifetimeMilliseconds: 100_000,
+  receiptLifetimeMilliseconds: 140_000,
   cleanupBatch: 64,
   // Up to 64 register UUIDs plus the private envelope.
   bodyBytes: 2_752,

@@ -59,7 +59,7 @@ paths:
         EVSEs are already free. Each park respects its own retry interval and
         any endpoint-wide backoff. Older servers may return only batch-level
         refresh hints and the park total. Each new batch including separate
-        operator lookups has its own polling window of up to 90 seconds.
+        operator lookups has its own polling window of up to 130 seconds.
         At the deadline the app retains valid counts and treats unresolved EVSEs
         as unknown. Displayed counts remain fixed until a new search, including
         when the driver returns to the list or a source reading expires.

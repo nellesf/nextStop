@@ -30,7 +30,7 @@ export async function dispatchSiteLookups<T extends Plan>(pool: Pool, queue: Sit
   context: AvailabilityContext, now: Date, plan: T[], aggregate: (tasks: SiteStatusTask[]) => Promise<T[]>) {
   const tasks = new Map<string,SiteStatusTask>();
   const byOperator = new Map<string,Set<string>>();
-  const deadline = Math.min(+now + siteStatusLimits.taskSeconds * 1_000, context.expiresAt);
+  const deadline = Math.min(+now + siteStatusLimits.queueSeconds * 1_000, context.expiresAt);
   for (const row of plan) {
     const keys = new Set<string>();
     const add = (target: SiteStatusTarget) => {
