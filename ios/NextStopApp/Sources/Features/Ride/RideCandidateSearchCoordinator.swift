@@ -101,19 +101,18 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
 
   func search(preparedRide: PreparedRideSearch) async throws -> RideCandidateSearchOutcome {
     resultChecker.beginSearch()
-    let budget = SearchAvailabilityBudget(now: now)
     return try await DirectionsRequestGate.withSearchRecovery {
       do {
-        return try await searchOnce(preparedRide: preparedRide, budget: budget)
+        return try await searchOnce(preparedRide: preparedRide)
       } catch RideCandidateSearchError.candidateSnapshotExpired {
         try Task.checkCancellation()
-        return try await searchOnce(preparedRide: preparedRide, budget: budget)
+        return try await searchOnce(preparedRide: preparedRide)
       }
     }
   }
 
   private func searchOnce(
-    preparedRide: PreparedRideSearch, budget: SearchAvailabilityBudget
+    preparedRide: PreparedRideSearch
   ) async throws -> RideCandidateSearchOutcome {
     var request = preparedRide.request
     var enrichedCandidates: [EnrichedChargingParkCandidate] = []
@@ -125,7 +124,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     var availabilityContext: String?
     var receivedFirstPage = false
     var checkedOperators: [RouteSearchResult: Set<String>] = [:]
-    let live = SearchAvailabilityLookup(fetcher: availabilityFetcher, now: now, sleep: sleep, budget: budget)
+    let live = SearchAvailabilityLookup(fetcher: availabilityFetcher, now: now, sleep: sleep)
 
     while true {
       let page: CandidateSearchPage
@@ -618,13 +617,18 @@ struct RideAvailabilityReading: Equatable, Sendable {
   let refreshPending: Bool
 }
 
-/// Debit only live I/O and waits, across all pages, replacements and a possible
-/// snapshot restart. MapKit routing and place confirmation use their own limits.
+/// One window for the selections submitted together, including all status polls.
+/// The backend owns the provider timeout and retry. A later batch (e.g. a
+/// replacement park) starts a separate window when it is first requested.
 @MainActor
-private final class SearchAvailabilityBudget {
+private final class AvailabilityPollWindow {
   enum Exhausted: Error { case timeout }
+  private static let queueLifetime: TimeInterval = 40
+  private static let workerLifetime: TimeInterval = 40
+  private static let transportAllowance: TimeInterval = 10
+  static let finalResponseAllowance = transportAllowance / 2
   private let now: @MainActor () -> Date
-  private(set) var remaining: TimeInterval = 40
+  private(set) var remaining = queueLifetime + workerLifetime + transportAllowance
 
   init(now: @escaping @MainActor () -> Date) { self.now = now }
 
@@ -647,15 +651,17 @@ private final class SearchAvailabilityBudget {
 @MainActor
 private final class SearchAvailabilityLookup {
   // Keep the first reread responsive, then back off within the server's refresh interval.
-  private static let pendingDelays: [TimeInterval] = [2, 4, 8, 15, 30]
+  private static let pendingDelays: [TimeInterval] = [2, 4, 8]
   private let fetcher: (any ChargingAvailabilityFetching)?
   private let now: @MainActor () -> Date
   private let sleep: @MainActor (TimeInterval) async throws -> Void
   private var contextDeadline: Date?
+  private var endpointRetryAt: Date?
   private lazy var pollTime = now()
   private(set) lazy var evaluatedAt = now()
-  private var unavailable = false
-  private let budget: SearchAvailabilityBudget
+  // Subsequent ranking passes must not resubmit a failed selection or discard
+  // its confirmed partial counts. Other selections can still finish normally.
+  private var failed = Set<ChargingAvailabilitySelection>()
   private(set) var timedOut = false
   private(set) var readings: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
   private var breakdowns: [ChargingAvailabilitySelection: [ChargingAvailabilitySelection: RideAvailabilityReading]] = [:]
@@ -674,13 +680,11 @@ private final class SearchAvailabilityLookup {
 
   init(
     fetcher: (any ChargingAvailabilityFetching)?, now: @escaping @MainActor () -> Date,
-    sleep: @escaping @MainActor (TimeInterval) async throws -> Void,
-    budget: SearchAvailabilityBudget
+    sleep: @escaping @MainActor (TimeInterval) async throws -> Void
   ) {
     self.fetcher = fetcher
     self.now = now
     self.sleep = sleep
-    self.budget = budget
   }
 
   @discardableResult
@@ -702,8 +706,10 @@ private final class SearchAvailabilityLookup {
   func resolve(_ results: [RouteSearchResult], context: String, minimum: Int?)
     async throws
   {
-    guard let fetcher, !unavailable, !timedOut else { return }
-    let missing = ChargingAvailabilitySelection.from(results).filter { readings[$0] == nil }
+    guard let fetcher else { return }
+    let missing = ChargingAvailabilitySelection.from(results).filter {
+      readings[$0] == nil && !failed.contains($0)
+    }
     guard !missing.isEmpty else { return }
     let operators = Dictionary(grouping: results.flatMap(ChargingAvailabilitySelection.operatorSelections), by: \.id)
     for offset in stride(from: 0, to: missing.count, by: 50) {
@@ -712,41 +718,20 @@ private final class SearchAvailabilityLookup {
         try await resolveBatch(batch, operators: operators, fetcher: fetcher, context: context, minimum: minimum)
         try await resolveMissingBreakdowns(
           batch, operators: operators, fetcher: fetcher, context: context, minimum: minimum)
-      } catch is SearchAvailabilityBudget.Exhausted {
-        try Task.checkCancellation()
-        // Keep all confirmed counts. Only the unresolved remainder qualifies
-        // as unknown, including for any replacement parks still outstanding.
-        timedOut = true
-        return
       } catch ChargingAvailabilityError.contextUnavailable {
         throw RideCandidateSearchError.candidateSnapshotExpired
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        try Task.checkCancellation()
-        // A failed reread cannot turn an outstanding decision into a qualifying park.
-        if let minimum, batch.contains(where: {
-          guard let reading = readings[$0], reading.refreshPending else { return false }
-          return reading.value.knownAvailableCount < minimum
-            && reading.value.knownAvailableCount + reading.value.unknownCount >= minimum
-        }) {
-          throw RideCandidateSearchError.candidateServiceUnavailable
-        }
-        // Without any pending decision, an unavailable source still contributes unknowns.
-        unavailable = true
-        return
       }
     }
   }
 
   /// Older servers and size-limited responses may omit the split of a park total.
-  /// Resolve it within the original search budget, before the park is filtered.
+  /// Resolve it before the park is filtered, without reopening failed selections.
   private func resolveMissingBreakdowns(
     _ batch: [ChargingAvailabilitySelection], operators: [UUID: [ChargingAvailabilitySelection]],
     fetcher: any ChargingAvailabilityFetching, context: String, minimum: Int?
   ) async throws {
     let parks = batch.filter { selection in
-      guard selection.operatorNames.count > 1, breakdowns[selection] == nil,
+      guard !failed.contains(selection), selection.operatorNames.count > 1, breakdowns[selection] == nil,
         let value = readings[selection]?.value else { return false }
       return value.unknownCount < value.totalCount
         && value.knownAvailableCount + value.unknownCount >= (minimum ?? 0)
@@ -816,12 +801,21 @@ private final class SearchAvailabilityLookup {
     _ selections: [ChargingAvailabilitySelection], operators: [UUID: [ChargingAvailabilitySelection]],
     fetcher: any ChargingAvailabilityFetching, context: String, minimum: Int?
   ) async throws {
+    let window = AvailabilityPollWindow(now: now)
     var schedule = Dictionary(uniqueKeysWithValues: selections.map { ($0, ScheduledCheck(nextRead: pollTime)) })
     var deadline = contextDeadline
       ?? now().addingTimeInterval(ChargingAvailabilityBatch.maximumContextLifetime)
     while let next = schedule.values.map(\.nextRead).min() {
       pollTime = max(now(), pollTime)
-      if next > pollTime { try await wait(next.timeIntervalSince(pollTime)) }
+      if next > pollTime, window.remaining > 0 {
+        guard next < deadline else { throw ChargingAvailabilityError.contextUnavailable }
+        try await wait(next.timeIntervalSince(pollTime), window: window)
+      }
+      guard window.remaining > 0 else {
+        timedOut = true
+        failed.formUnion(schedule.keys)
+        return
+      }
       let due = selections.filter { selection in
         guard let entry = schedule[selection] else { return false }
         return entry.nextRead <= pollTime
@@ -831,13 +825,37 @@ private final class SearchAvailabilityLookup {
       let legacyPass = due.compactMap { schedule[$0] }.filter(\.sharedPending).map(\.pass).max() ?? 0
       let batches = ChargingAvailabilitySelection.retryBatches(due, pass: legacyPass < 2 ? 0 : legacyPass)
       for batch in batches {
-        let response = try await read(
-          fetcher, context: context, batch: batch, deadline: deadline,
-          retrying: batch.contains { (schedule[$0]?.pass ?? 0) > 0 })
-        deadline = min(deadline, response.contextExpiresAt)
-        contextDeadline = deadline
-        guard pollTime < deadline else { throw ChargingAvailabilityError.contextUnavailable }
-        let remaining = try record(response, for: batch, operators: operators, minimum: minimum)
+        let response: ChargingAvailabilityBatch
+        let remaining: Set<ChargingAvailabilitySelection>
+        do {
+          response = try await read(
+            fetcher, context: context, batch: batch, deadline: deadline, window: window,
+            retrying: batch.contains { (schedule[$0]?.pass ?? 0) > 0 })
+          deadline = min(deadline, response.contextExpiresAt)
+          contextDeadline = deadline
+          guard pollTime < deadline else { throw ChargingAvailabilityError.contextUnavailable }
+          remaining = try record(response, for: batch, operators: operators, minimum: minimum)
+        } catch ChargingAvailabilityError.contextUnavailable {
+          throw ChargingAvailabilityError.contextUnavailable
+        } catch is CancellationError {
+          throw CancellationError()
+        } catch ChargingAvailabilityError.temporarilyUnavailable
+          where minimum != nil && batch.contains(where: { readings[$0]?.refreshPending == true })
+        {
+          // A server-directed backoff beyond the signed context cannot be
+          // circumvented by restarting the search or accepting a pending park.
+          throw RideCandidateSearchError.candidateServiceUnavailable
+        } catch {
+          try Task.checkCancellation()
+          if error is AvailabilityPollWindow.Exhausted || (error as? URLError)?.code == .timedOut {
+            timedOut = true
+          }
+          // A failed poll can cover a subset of the original request. Keep
+          // its last confirmed counts, and let the other polls run as planned.
+          failed.formUnion(batch)
+          for selection in batch { schedule[selection] = nil }
+          continue
+        }
         for selection in batch {
           guard remaining.contains(selection), let entry = schedule[selection] else {
             schedule[selection] = nil
@@ -846,7 +864,16 @@ private final class SearchAvailabilityLookup {
           // Reserve time for a final read without shortening the server's delay.
           let backoff = Self.pendingDelays[min(entry.pass, Self.pendingDelays.count - 1)]
           let serverDelay = response.refresh(for: selection.id).retryAfterSeconds ?? 0
-          let delay = max(serverDelay, min(backoff, max(2, budget.remaining - 3)))
+          let latest = window.remaining - AvailabilityPollWindow.finalResponseAllowance
+          // Once the last useful poll has returned, never launch another
+          // request just because a fraction of a second remains.
+          guard latest >= Self.pendingDelays[0] else {
+            timedOut = true
+            failed.insert(selection)
+            schedule[selection] = nil
+            continue
+          }
+          let delay = max(serverDelay, min(backoff, latest))
           schedule[selection] = ScheduledCheck(
             nextRead: pollTime.addingTimeInterval(delay), pass: entry.pass + 1,
             sharedPending: response.candidateRefresh[selection.id] == nil)
@@ -857,43 +884,52 @@ private final class SearchAvailabilityLookup {
 
   private func read(
     _ fetcher: any ChargingAvailabilityFetching, context: String,
-    batch: [ChargingAvailabilitySelection], deadline: Date, retrying: Bool
+    batch: [ChargingAvailabilitySelection], deadline: Date, window: AvailabilityPollWindow, retrying: Bool
   ) async throws -> ChargingAvailabilityBatch {
     var failures = 0
     while true {
       try Task.checkCancellation()
       pollTime = max(now(), pollTime)
+      if let retryAt = endpointRetryAt, retryAt > pollTime {
+        let delay = retryAt.timeIntervalSince(pollTime)
+        guard retryAt < deadline else {
+          throw ChargingAvailabilityError.temporarilyUnavailable(retryAfter: delay)
+        }
+        try await wait(delay, window: window)
+      }
       guard pollTime < deadline else { throw ChargingAvailabilityError.contextUnavailable }
       do {
-        let response = try await budget.measure {
-          try await fetch(fetcher, context: context, batch: batch, remaining: budget.remaining)
+        let response = try await window.measure {
+          try await fetch(fetcher, context: context, batch: batch, remaining: window.remaining)
         }
         try Task.checkCancellation()
-        guard budget.remaining > 0 else { throw SearchAvailabilityBudget.Exhausted.timeout }
+        guard window.remaining > 0 else { throw AvailabilityPollWindow.Exhausted.timeout }
         pollTime = max(now(), pollTime)
         return response
       } catch {
         try Task.checkCancellation()
-        guard budget.remaining > 0 else { throw SearchAvailabilityBudget.Exhausted.timeout }
+        guard window.remaining > 0 else { throw AvailabilityPollWindow.Exhausted.timeout }
         let offline = (error as? URLError)?.code == .notConnectedToInternet
+        if case ChargingAvailabilityError.temporarilyUnavailable(let delay) = error {
+          endpointRetryAt = max(now(), pollTime).addingTimeInterval(delay)
+        }
         guard let retryAfter = ChargingAvailabilityError.retryDelay(after: error),
-          failures < (retrying ? 2 : 1), retrying || !offline
+          failures < 1, retrying || !offline
         else { throw error }
         let delay = max(ChargingAvailabilityError.backoff(afterFailures: failures), retryAfter)
         // Do not restart the whole search to bypass an endpoint's Retry-After.
         guard max(now(), pollTime).addingTimeInterval(delay) < deadline else { throw error }
-        try await wait(delay)
+        try await wait(delay, window: window)
         failures += 1
       }
     }
   }
 
-  private func wait(_ delay: TimeInterval) async throws {
-    let bounded = min(delay, budget.remaining)
+  private func wait(_ delay: TimeInterval, window: AvailabilityPollWindow) async throws {
+    let bounded = min(delay, window.remaining)
     let nextRead = max(now(), pollTime).addingTimeInterval(bounded)
-    try await budget.measure(minimum: bounded) { try await sleep(bounded) }
+    try await window.measure(minimum: bounded) { try await sleep(bounded) }
     try Task.checkCancellation()
-    guard budget.remaining > 0 else { throw SearchAvailabilityBudget.Exhausted.timeout }
     pollTime = max(now(), nextRead)
   }
 
@@ -985,7 +1021,7 @@ private final class SearchAvailabilityLookup {
     let deadline = Task {
       try await Task.sleep(for: .seconds(min(remaining, ChargingAvailabilityBatch.requestTimeout)))
       if remaining <= ChargingAvailabilityBatch.requestTimeout {
-        continuation.finish(throwing: SearchAvailabilityBudget.Exhausted.timeout)
+        continuation.finish(throwing: AvailabilityPollWindow.Exhausted.timeout)
         return
       }
       continuation.finish(throwing: URLError(.timedOut))
