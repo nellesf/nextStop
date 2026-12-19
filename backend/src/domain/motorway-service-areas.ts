@@ -21,6 +21,15 @@ export interface MotorwayAnchor {
   readonly name: string;
   readonly road?: string;
 }
+export interface ReviewedMotorwaySite {
+  readonly road: string;
+  readonly name: string;
+  readonly operatorName: string;
+  readonly houseNumber: string;
+  readonly postalCode: string;
+  readonly city: string;
+  readonly stations: readonly (GeographicCoordinate & { readonly sourceRecordId: string })[];
+}
 interface ServiceAreaPin extends GeographicCoordinate {
   readonly name: string;
   readonly locationIds: readonly string[];
@@ -229,6 +238,17 @@ interface Side {
   anchors: readonly Location[];
   members: readonly Location[];
 }
+
+// A named installation can be farther from the new cabinet pin than 50 m.
+// Both its name and the distances to the two pins must agree on its side.
+function nearerToOwnSide(own: Side, opposite: Side): boolean {
+  return own.members.every(
+    (member) =>
+      geodesicDistanceMeters(member.coordinate, own.first.coordinate) <
+      geodesicDistanceMeters(member.coordinate, opposite.first.coordinate),
+  );
+}
+
 function registeredSide(
   anchors: readonly Location[],
   aliases: readonly Location[],
@@ -261,16 +281,44 @@ function registeredSide(
   return { name: first.motorwayAnchor.name, first, anchors, members };
 }
 
+// Reviewed authority installations can lack individual EVSE IDs. Their fixed record IDs,
+// names and pins identify the two carriageways independently of any current publication.
+// The separate availability check still needs the operator's complete verified inventory.
+function reviewedSide(
+  site: ReviewedMotorwaySite,
+  byRecord: ReadonlyMap<string, Location | null>,
+): Side | undefined {
+  const members: Location[] = [];
+  for (const station of site.stations) {
+    const location = byRecord.get(station.sourceRecordId);
+    if (
+      !location || location.operatorName !== site.operatorName ||
+      location.address.street !== site.name || location.address.houseNumber !== site.houseNumber ||
+      location.address.postalCode !== site.postalCode || location.address.city !== site.city ||
+      location.coordinate.latitude !== station.latitude || location.coordinate.longitude !== station.longitude ||
+      (location.motorwayAnchor?.road && location.motorwayAnchor.road !== site.road) ||
+      (location.motorwayAnchor && !namesCarriageway(location.motorwayAnchor.name, site.name))
+    ) return undefined;
+    members.push(location);
+  }
+  const first = members[0];
+  if (!first || !members.every((l) => near(first.coordinate, l.coordinate, pinRadius))) return undefined;
+  return { name: site.name, first, anchors: members, members };
+}
+
 /** Separate signed register sides even when status feeds are unavailable. Whole-site observations additionally require both complete source inventories. */
 export function assignMotorwayServiceAreas(
   locations: readonly Location[],
   sites: readonly MotorwayOperatorInventory[],
   register: string,
   claims?: readonly MotorwayClaim[],
+  reviewed: readonly ReviewedMotorwaySite[] = [],
 ): readonly Location[] {
   const groups = new Map<string, Map<string, Location[]>>();
   const streetAliases = new Map<string, Location[]>();
   const keyCounts = new Map<string, number>();
+  const reviewedRecords = new Set(reviewed.flatMap((site) => site.stations.map((s) => s.sourceRecordId)));
+  const byRecord = new Map<string, Location | null>();
   // The register often includes the motorway in only one cabinet row. Reuse it only for
   // the exact location name, civic address and pin from another authority record.
   const roadByPin = new Map<string, Set<string>>();
@@ -297,6 +345,8 @@ export function assignMotorwayServiceAreas(
     JSON.stringify([location.operatorName, location.address.postalCode, location.address.city, words(name)]);
   for (const location of locations) {
     if (!location.active || location.sourceReference.providerId !== register) continue;
+    const record = location.sourceReference.sourceRecordId;
+    if (reviewedRecords.has(record)) byRecord.set(record, byRecord.has(record) ? null : location);
     const roads = location.motorwayAnchor && roadByPin.get(namedPinKey(location));
     if (location.motorwayAnchor && roads?.size === 1) {
       const match = directionalName.exec(words(location.motorwayAnchor.name));
@@ -333,6 +383,16 @@ export function assignMotorwayServiceAreas(
     namedSides.set(key, [...(namedSides.get(key) ?? []), area]);
   }
 
+  const pin = (side: Side, site?: GermanSiteInventory): ServiceAreaPin => ({
+    name: side.name,
+    ...side.first.coordinate,
+    locationIds: side.members.map((member) => member.id).sort(),
+    ...(site
+      ? {
+          live: { providerId: site.providerId, locationId: site.locationId, contentHash: site.contentHash },
+        }
+      : {}),
+  });
   for (const group of groups.values()) {
     if (group.size !== 2) continue;
     const [direction, twin] = [...group.keys()];
@@ -358,15 +418,6 @@ export function assignMotorwayServiceAreas(
       )
     )
       continue;
-    // A named legacy installation may be farther from the new cabinet pin than 50 m.
-    // The existing named-site rule allows 200 m. Both independent names and the
-    // distances to the two anchored pins must agree on the installation's side.
-    const nearerToOwnSide = (own: Side, opposite: Side) =>
-      own.members.every(
-        (member) =>
-          geodesicDistanceMeters(member.coordinate, own.first.coordinate) <
-          geodesicDistanceMeters(member.coordinate, opposite.first.coordinate),
-      );
     if (!nearerToOwnSide(firstSide, secondSide) || !nearerToOwnSide(secondSide, firstSide)) continue;
     const displacement = firstSide.first.coordinate[rule.axis] - secondSide.first.coordinate[rule.axis];
     if (displacement * rule.sign <= 0) continue;
@@ -405,16 +456,6 @@ export function assignMotorwayServiceAreas(
       source.nativeSiteId !== oppositeSource.nativeSiteId &&
       corroboratesBothDirections(source, firstSide, oppositeSource, secondSide, claims, sites, nearEitherSide) &&
       !source.points.some((p) => oppositeSource.points.some((q) => q.evseKey === p.evseKey));
-    const pin = (side: Side, site?: GermanSiteInventory): ServiceAreaPin => ({
-      name: side.name,
-      ...side.first.coordinate,
-      locationIds: side.members.map((member) => member.id).sort(),
-      ...(site
-        ? {
-            live: { providerId: site.providerId, locationId: site.locationId, contentHash: site.contentHash },
-          }
-        : {}),
-    });
     const own = pin(firstSide, completePair ? source : undefined);
     const opposite = pin(secondSide, completePair ? oppositeSource : undefined);
     const road = firstSide.members.find((member) => member.motorwayAnchor?.road)?.motorwayAnchor?.road;
@@ -422,18 +463,49 @@ export function assignMotorwayServiceAreas(
     recordSide(firstSide, { road, own, opposite, operator: firstSide.first.operatorName });
     recordSide(secondSide, { road, own: opposite, opposite: own, operator: secondSide.first.operatorName });
   }
+  // Only an explicitly reviewed pair can establish the road across a wider median.
+  // Never infer that exception from geographic proximity, names or live responses alone.
+  for (const site of reviewed) {
+    const name = directionalName.exec(words(site.name));
+    const rule = name && carriagewayDirection.get(name[2]!);
+    if (!name || !rule || rule.sign !== 1) continue;
+    const peers = reviewed.filter((other) =>
+      other.operatorName === site.operatorName && other.road === site.road &&
+      directionalName.exec(words(other.name))?.[1] === name[1]);
+    const twin = peers.find((other) => words(other.name) === name[1] + " " + rule.opposite);
+    if (peers.length !== 2 || !twin) continue;
+    const first = reviewedSide(site, byRecord), second = reviewedSide(twin, byRecord);
+    if (!first || !second || [...first.members, ...second.members].some((l) => result.has(l.id))) continue;
+    if (!nearerToOwnSide(first, second) || !nearerToOwnSide(second, first)) continue;
+    const own = pin(first), opposite = pin(second);
+    if (own[rule.axis] <= opposite[rule.axis] || near(own, opposite, pinRadius)) continue;
+    const { road, operatorName: operator } = site;
+    recordSide(first, { road, own, opposite, operator });
+    recordSide(second, { road, own: opposite, opposite: own, operator });
+  }
   // The other operator on an established carriageway can have a separate, lower-power
   // installation. Its explicit authority site name and nearer pin identify the side;
   // its EVSEs and live evidence stay under its own operator.
   for (const location of locations) {
     if (!location.active || location.sourceReference.providerId !== register || result.has(location.id))
       continue;
-    const matches = [location.motorwayAnchor?.name ?? location.name, location.address.street ?? ""].flatMap(
+    const street = location.address.street ?? "";
+    const matches = [location.motorwayAnchor?.name ?? location.name, street].flatMap(
       (label) => namedSides.get(localityKey(label, location)) ?? [],
     );
+    // The register can append a cabinet number or the motorway to the named side.
+    const suffix = location.address.houseNumber === "0" && /[ ,]+(?:\d+|an der (a\d+))$/iu.exec(street);
+    if (suffix) {
+      const base = street.slice(0, suffix.index);
+      for (const side of namedSides.get(localityKey(base, location)) ?? []) {
+        if (namesCarriageway(street, side.own.name)) matches.push(side);
+      }
+    }
     const area = matches[0];
     if (
       !area ||
+      (location.motorwayAnchor?.road && location.motorwayAnchor.road !== area.road) ||
+      (suffix && suffix[1] && words(suffix[1]) !== words(area.road)) ||
       !matches.every((other) => sameCarriageway(area, other)) ||
       !near(location.coordinate, area.own, siteRadius)
     )

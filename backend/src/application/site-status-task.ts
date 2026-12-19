@@ -8,14 +8,13 @@ export const siteStatusLimits = {
   cleanupBatch: 64,
   // Up to 64 register UUIDs plus the private envelope.
   bodyBytes: 2_752,
-  // One monthly import interval and an allowance for failed daily retries.
-  catalogueDays: 40,
 } as const;
 
 // An opaque, per-target reply address. Never pass the search context, route,
 // filters, device identity or even a shared search identifier to a worker.
 export type SiteStatusTarget =
-  | { providerId: GermanLiveProviderId; locationId: string; inventoryHash?: string }
+  | { providerId: GermanLiveProviderId; locationId: string; inventoryHash?: string; anchorLocationId?: string; projectionId?: string }
+  | { providerId: "german_nearby"; projectionId: string; anchorLocationId: string }
   | { providerId: "ich_tanke_strom"; projectionId: string; locationIds: readonly string[] }
   | ViaFreiRefresh;
 export type SiteStatusTask = SiteStatusTarget & { receiptKey: string; deadline: number };
@@ -32,6 +31,10 @@ function task(properties: Record<string, unknown>, ...required: string[]) {
 export const siteTaskSchemas = [
   task({ providerId: { type: "string", enum: germanLiveProviderIds },
     locationId: { type:"string", pattern: "^[1-9][0-9]{0,18}$" }, inventoryHash: hash }, "locationId"),
+  task({ providerId: { type: "string", enum: germanLiveProviderIds },
+    locationId: { type:"string", pattern: "^[1-9][0-9]{0,18}$" }, inventoryHash: hash,
+    anchorLocationId: uuid, projectionId: uuid }, "locationId", "inventoryHash", "anchorLocationId", "projectionId"),
+  task({ providerId: { const: "german_nearby" }, projectionId: uuid, anchorLocationId: uuid }, "projectionId", "anchorLocationId"),
   task({ providerId: { const: "ich_tanke_strom" }, projectionId: uuid,
     locationIds: {type:"array",minItems:1,maxItems:maximumSwissRefreshEVSEs,uniqueItems:true,items:uuid} }, "projectionId", "locationIds"),
   task({ providerId: { const: "viafrei" }, projectionId: uuid, anchorLocationId: uuid, includePowerGroups: { const:true } },

@@ -11,14 +11,43 @@ For Cloud Run staging this supersedes the shared snapshot, delta, status
 cooldown and previous-report fallback rules below and in ADR 0019. Keep
 the VM and production transports compatible during rollout.
 
-- During the existing monthly charging import, update each German location
-  catalogue and its static identity and neighbourhood evidence atomically.
-  Discard embedded statuses. Incomplete equipment may only provide a unique
-  lookup key for a register EVSE with its own exact identifier. For anonymous
-  groups require a complete local proof and revalidate the entire upstream
-  inventory on every targeted read. A changed inventory cannot supply a
-  previous group's counts. Require a successful catalogue within 40 days
-  for monthly neighbourhood proofs. A failed import keeps its original date.
+On 2026-12-19 the owner chose local verification during search. The
+following rules replace the monthly German catalogue downloads and their
+40-day lifetime in the original site-read policy.
+
+- Import the German register, its conflict and quarantine information, the
+  Swiss list and food data on their existing schedules. Do not fetch a
+  national operator catalogue as part of this import. Retain the last
+  complete structural receipts, including their original dates. Require
+  admission within 48 hours of publication for inventory proofs. Existing
+  explicit reviews, carriageway pairs, additional cable claims, issuer
+  changes and geographic exceptions retain their separate evidence rules.
+  A bounded result never certifies a nationwide absence of conflicts.
+- For an unassigned operator without a dedicated ViaFrei lookup, use the
+  worker to search the five approved MobiData sources in one request. Use
+  a public register pin. A 400 m radius includes competitors up to 200 m
+  beyond a proposed site. Reject a partial page or more than 100 locations.
+  Accept one complete operator inventory with matching civic address,
+  postcode, municipality, operator and at most 200 m separation from each
+  register installation. Check the full equipment, including outlets below
+  the power filter, and reserve each identified EVSE before matching the
+  remaining outlets as a set. Require the same connector standards and a
+  common connector reaching the same maximum. Reject conflicting identities,
+  competing sites, incomplete evidence or unproven cable arrangements.
+- Read observations from the same bounded response on success. Schema 33
+  stores the verified structural inventory, its public anchor, register
+  fingerprint and verification time. Only the worker updates this binding.
+  It never stores availability there. Check retained claims, conflicts and
+  quarantine across the pinned register on reuse. A subsequent search
+  requests a fresh location response and verifies the structural hash.
+  Recheck a changed or removed location in the same search when possible.
+  Throttling and transport failures leave the status unknown. A correction
+  replaces only the proposal against which it was verified.
+- Anonymous register slots receive no synthetic EVSE identifiers. Count only
+  a power group whose selected members exactly equal the qualified register
+  set. No fallback may add counts to another observation or revise capacity
+  on the fly. Capacity corrections require independent evidence and a new
+  static projection as described below.
 - Resolve confirmed operators on the selected parks after static filtering.
   Query MobiData by public location ID for all outlets there. Keep only the
   qualified identities when counting. ViaFrei uses verified public sites
@@ -138,7 +167,7 @@ carries one status regardless of the number of its cables.
 Separate identifiers reported per cable still require evidence that they share
 one physical outlet.
 
-The worker obtains the catalogue from bounded national OCPI downloads. It
+The legacy snapshot worker obtains the catalogue from bounded national OCPI downloads. It
 publishes each provider's site evidence atomically with its status snapshot.
 Search checks that evidence locally, using the existing signed availability
 context. Swiss per-EVSE matching and the park-wide minimum retain their existing
@@ -147,8 +176,8 @@ semantics.
 ### Individual motorway service areas in Germany
 
 On 2026-12-18 the owner approved checking the direction of travel for each
-motorway rest area even if no corresponding site exists. The prior 200 m
-pairing and clustering limits stay unchanged. Occupancy and operator identity
+motorway rest area even if no corresponding site exists. The 200 m limits for
+automatic pairing and clustering stay unchanged. Occupancy and operator identity
 are independent of this routing decision.
 
 At import, retain evidence on the register location when its site designation,
@@ -168,7 +197,7 @@ distance and eligibility rules.
 ### Opposite motorway service areas in Germany
 
 The owner approved independent availability counts and travel-direction filtering for
-paired service areas on 2026-12-09. Each side must have its own complementary official
+paired service areas on 2026-12-09. For automatic pairing, each side must have its own complementary official
 site name, motorway number, distinct location and at least two nationally unique register
 EVSE IDs. The authority may repeat the motorway number on just one installation at the
 same named pin and civic address. Anonymous records must name that side in the register,
@@ -184,7 +213,7 @@ once towards its right. Ambiguous intersections and off-motorway routes yield no
 candidate. Eligible restaurants must also lie on the selected side of that route. Apple place confirmation and navigation exclude items closer to the opposite
 side or equally distant from both pins.
 
-Counting anonymous outlets additionally requires both complete operator inventories,
+Counting anonymous outlets through an automatic pair additionally requires both complete operator inventories,
 distinct source site IDs and EVSEs, the corresponding directional addresses, matching
 connector ratings on every outlet and every available register identity. Both published
 content hashes and neighbourhood receipts must still be current. A third plausible claim,
@@ -195,6 +224,29 @@ On 2026-12-10 the owner accepted two additional proofs at already established op
 When a publisher omits the travel directions, both source coordinates must coincide with the respective register anchors. Each side must have at least two nationally unique register EVSE IDs belonging to that source site. The complete equipment, distinct source sites and the existing conflict checks on both sides still apply. A contradictory direction in either source disqualifies this proof.
 
 For carriageway membership, an additional operator can corroborate an anonymous motorway installation through its separately named sites on both sides. A named register installation of that operator must already belong to each side. The additional record must agree on operator and postcode and lie within 50 m of both its own named register neighbour and the operator's named site. Each member must belong unambiguously to just one side. A third plausible inventory, unresolved geographic claim or conflicting direction blocks this assignment. This can resolve a misspelled municipality or a generic motorway street. Each operator's status still needs its own independent EVSE or inventory evidence.
+
+#### Reviewed carriageways with anonymous register slots
+
+The static projection can also separate a pair from existing site reviews
+that explicitly identify the motorway. Require exactly two complementary
+side names for the same road, operator and site name. Verify every reviewed
+installation against a unique active register record with the same operator,
+street, house number, municipality, postal code and coordinates. Each side's
+installations must be within 50 m of their anchor and closer to their own
+anchor. The two anchors must be more than 50 m apart and their relative
+positions must agree with the directions.
+
+At A9 Köschinger Forst the two reviewed IONITY anchors are 221 m apart.
+This explicit proof allows separation beyond the automatic 200 m pairing
+limit. Apply it before clustering so a lower-power installation cannot join
+the two sides. A named register street with house number zero may end in a
+station number or a matching motorway designation. The existing locality,
+distance and nearer-side checks still apply to additional operators.
+
+This decision uses the register and the pinned reviews even during a feed
+outage. It provides no occupancy evidence. Request only the selected side's
+location and apply the existing complete reviewed inventory checks to its
+response.
 
 ### Plenitude connector identities in Germany
 
@@ -343,17 +395,55 @@ as unknown under the existing availability rule.
 Use the same effective EVSEs for the minimum power, minimum park size,
 per-operator display and availability denominator. Bind the inventory to a
 static projection so a search, its later pages and its availability requests
-all use the same site capacity. Reassess physical capacity on every successful
-charging static import using the current operator catalogues. Between imports,
-the app checks the status of those EVSEs on demand during searches.
+all use the same site capacity. Every static import reassesses capacity from
+the evidence held locally. The import needs no national live status download.
+Between imports the app checks each selected site's status on demand.
+
+The 2026-12-19 review binds an independent operator confirmation to a
+specific publisher, site ID, native ID, location, content hash and complete
+set of reported IDs and ratings. The original catalogue must have a successful
+neighbourhood check, with the source publication at most 48 hours old when
+received. Compare the full set of register slots for the same operator
+within 200 m. Require all installation IDs, record hashes, names, addresses,
+coordinates, identities, connector types, ratings and multiplicities to
+agree with the review. The date of a later register edition alone does not
+invalidate unchanged evidence. A changed or missing row, new competitor or
+conflicting ID blocks the correction. Replacing anonymous register slots and
+adding distinct new EVSEs in the same step requires this complete review.
+The anonymous slots never receive invented identities.
+
+For automatic corrections from direct operator publications, carry a prior
+correction forward only when its proof belongs to the active projection and
+the entire set of participating register locations, register row hashes and
+operator inventory hash remains identical. Otherwise require fresh evidence.
 
 At Winterbruckenweg 66 in Friedberg the register dated 2026-11-12 contains
 six IONITY installations from 2021 and six from 2024 at identical coordinates.
 The [operator's network map](https://www.ionity.eu/de/netzwerk) listed six
-350 kW connectors at that position on 2026-12-09. The
+350 kW connectors at that position on 2026-12-09. The revised operator map and
 [licensed site inventory](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/328831)
-identifies six separate EVSEs with one CCS connector each. The effective count
-for this operator is six. Other operators at the campus retain their own inventories.
+now identify six 350 kW and ten 400 kW positions. Keep the six matching
+identities, suppress the six anonymous older records and add the ten new
+positions. The 350 kW threshold admits 16 and the 400 kW threshold admits 10.
+Other operators at the campus retain their own inventories.
+
+At Robert-Bosch-Straße 10, Jettingen-Scheppach,
+[Shell site 10024964](https://find.shell.com/de/fuel/10024964-jettingen-scheppach-robert)
+confirms six 300 kW CCS positions. Its site number appears in all three
+register names. The [source inventory](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/322538)
+identifies six EVSEs at this site. Only this verified combination supersedes
+the nine anonymous register slots.
+
+At Fauststraße 3, Ingolstadt, [Aral's installation description](https://www.aral.de/content/dam/aral/business-sites/de/global/retail/presse/pressemeldungen/2021/2021-05-05-pm-aral-pulse-ladesaeulen-rewe-ingolstadt.pdf)
+confirms a 50 kW DC unit and two 22 kW AC positions. The
+[source inventory](https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/328482)
+has five cable IDs. The [cabinet listing](https://www.goingelectric.de/stromtankstellen/Deutschland/Ingolstadt/REWE-Fauststrasse-Fauststrasse-3/55481/)
+and [CITO hardware specification](https://www.compleo-charging.com/fileadmin/Documentcenter/CITO500/_D111XXXXXX__Cito_BM_500_SAM_rev05_en.pdf#page=14)
+support treating the DC outlets ending in 0101 and 0102 as alternatives.
+Require both to report free before confirming this one DC position free.
+Count the separate AC pair ending in 0204 and 0205. The DC unit's auxiliary
+AC socket ending in 0103 lacks confirmation as a usable position and stays
+outside the count. No position qualifies at 300 kW.
 
 ## Search and presentation
 

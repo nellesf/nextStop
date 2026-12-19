@@ -15,7 +15,8 @@ function replyKey(context: AvailabilityContext, target: SiteStatusTarget) {
   // A new initial search gets a random nonce, retained on subsequent pages.
   // Never send the nonce itself to a queue, database or external provider.
   const source = target.providerId === "viafrei" ? [target.anchorLocationId, !!target.includePowerGroups]
-    : target.providerId === "ich_tanke_strom" ? target.locationIds : [target.locationId, "inventoryHash" in target ? target.inventoryHash : null];
+    : target.providerId === "german_nearby" ? [target.anchorLocationId]
+    : target.providerId === "ich_tanke_strom" ? target.locationIds : [target.locationId, target.inventoryHash ?? null, target.anchorLocationId];
   return createHash("sha256").update(JSON.stringify([context.nonce,context.projectionId,context.expiresAt,
     target.providerId,...source])).digest("hex");
 }
@@ -50,6 +51,7 @@ export async function dispatchSiteLookups<T extends Plan>(pool: Pool, queue: Sit
     // those replies, without another upstream request or hiding older points.
     const receipts = await pool.query<{key:string; pending:boolean; newer:boolean}>(`SELECT receipt_key AS key,
         payload ? 'pending' AS pending,
+        coalesce((payload->'localSite'->>'fetchedAt')::timestamptz > $2,false) OR
         coalesce((payload->'observation'->>'fetchedAt')::timestamptz > $2, false) OR EXISTS (
           SELECT FROM jsonb_array_elements(payload->'points') point
           WHERE (point->>'observedAt')::timestamptz > $2

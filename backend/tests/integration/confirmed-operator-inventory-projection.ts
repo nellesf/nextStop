@@ -152,4 +152,32 @@ osmType: "node", osmId: 12345, chain: "mcdonalds", name: "McDonald's", sourceObs
   assert.equal(noProof?.operatorChargingPoints.find(o => o.name === "IONITY GmbH")?.chargingPoints, 12);
   assert.equal((await demand.search(pinnedPage)).candidates.find(x => x.id === campus.id)?.chargingPoints, 14);
   assert.equal((await readOperator(campusPage.reportedAvailabilityContext, campus.id, ["IONITY GmbH"])).total, 6);
+
+  // Keep the published direct-operator expansion across a register issue
+  // only when the complete original evidence and its exact rows survive.
+  await pool.query(`INSERT INTO nextstop.german_geographic_catalogues VALUES ('enbw',$1)
+    ON CONFLICT (provider_id) DO UPDATE SET fetched_at=excluded.fetched_at`, [time]);
+  try {
+    time.setTime(Date.parse("2027-01-01T02:00:00Z"));
+    const observedAt = "2026-12-29T00:00:00Z";
+    const repeat = (changed: boolean) => importStaticProjection(pool, [{
+      ...dataset, observedAt, datasetHash: digest("later register " + String(changed)),
+      records: dataset.records.map(record => {
+        const { location } = record.observation;
+        const edited = changed && location.sourceReference.sourceRecordId === "proof-of-additional-capacity";
+        const sourceReference = { ...location.sourceReference, observedAt, fetchedAt: now().toISOString(),
+          ...(edited && { contentHash: digest("changed installation") }) };
+        return { kind: "observation" as const, observation: {
+          rawPayload: { ...record.observation.rawPayload, edited },
+          location: { ...location, sourceReference, chargingPoints: location.chargingPoints.map(p => ({ ...p, sourceReference })) },
+        } };
+      }),
+    }], [], now);
+    await repeat(false);
+    assert.equal((await demand.search(request(2, 350, "extra"))).candidates[0]?.chargingPoints, 2);
+    await repeat(true);
+    assert.equal((await demand.search(request(2, 350, "extra"))).candidates.length, 0);
+  } finally {
+    await pool.query("DELETE FROM nextstop.german_geographic_catalogues WHERE provider_id='enbw'");
+  }
 }

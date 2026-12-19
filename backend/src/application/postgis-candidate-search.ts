@@ -494,6 +494,7 @@ WITH parameters AS (
          point.location_id,
          point.charging_point_id,
          ${germanReadingKeySQL} AS provider_evse_key,
+         point.source_reference->>'confirmedAlternateCableKey' AS alternate_cable_key,
          CASE WHEN cardinality($11::uuid[]) > 0 THEN ${pointLiveProvidersSQL("$15","snap.id=ANY($11::uuid[])")}
            ELSE ARRAY[]::text[] END AS live_provider_ids,
          CASE
@@ -554,6 +555,10 @@ WITH parameters AS (
   SELECT candidate.candidate_id,
          membership.evse_key,
          CASE
+           WHEN bool_or(membership.alternate_cable_key IS NOT NULL AND observation.availability_state IN ('occupied','reserved'))
+             THEN 'occupied'
+           WHEN bool_or(membership.alternate_cable_key IS NOT NULL) AND count(DISTINCT observation.provider_evse_key) <> 2
+             THEN 'unknown'
            WHEN bool_or(observation.availability_state = 'unknown')
              OR count(DISTINCT observation.availability_state) > 1
              THEN 'unknown'
@@ -566,10 +571,11 @@ WITH parameters AS (
          min(observation.observed_at) FILTER (WHERE observation.provider_id = 'ich_tanke_strom') AS swiss_observed_at
   FROM selected_candidates AS candidate
   JOIN eligible_point_memberships AS membership USING (candidate_id)
+  CROSS JOIN LATERAL (VALUES (membership.provider_evse_key), (membership.alternate_cable_key)) cable(key)
   JOIN nextstop.availability_observations AS observation
     ON observation.snapshot_id = ANY($11::uuid[])
    AND observation.provider_id = ANY(membership.live_provider_ids)
-   AND observation.provider_evse_key = membership.provider_evse_key
+   AND observation.provider_evse_key = cable.key
    AND ($14::timestamptz IS NULL OR (observation.observed_at <= $15::timestamptz
      AND (observation.observed_at >= $14 OR ($16::boolean AND observation.provider_id <> 'ich_tanke_strom'))))
   WHERE cardinality($11::uuid[]) > 0

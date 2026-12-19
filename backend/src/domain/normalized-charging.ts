@@ -46,6 +46,8 @@ export interface SourceReference {
   /** Distinct, nationally unique operator cable IDs, in the order of the connectors on this register EVSE. */
   readonly plenitudeCableKeys?: readonly string[];
   readonly confirmedOperatorInventory?: ConfirmedOperatorInventory;
+  /** A reviewed second cable sharing this physical position and its operator publication. */
+  readonly confirmedAlternateCableKey?: string;
   readonly providerId: string;
   readonly sourceRecordId: string;
   readonly qualityTier: QualityTier;

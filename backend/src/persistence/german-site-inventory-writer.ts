@@ -4,7 +4,7 @@ import { list, record, sourceInstant } from "../providers/mobilithek/observation
 import type { GermanGeographicClaim, GermanLiveProviderId, GermanSiteInventory } from "../domain/live-provider.js";
 
 /** Publish a complete static source and its neighbourhood receipt together.
- * The monthly job owns the maintenance lock. No live snapshot is required or modified. */
+ * Requires exclusive catalogue maintenance. Never publish a local search result here. */
 export async function publishGermanSiteCatalogue(pool: Pool, providerId: GermanLiveProviderId,
   catalogue: ReturnType<GermanSiteCatalogue["reconciliation"]>, fetchedAt: Date): Promise<void> {
   const { siteInventories, geographicClaims } = catalogue;

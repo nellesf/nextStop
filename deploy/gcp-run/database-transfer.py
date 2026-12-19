@@ -12,7 +12,7 @@ import stat
 import subprocess
 
 PROJECT = "nextstop-tech-testing"
-SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)
+SUPPORTED_MIGRATIONS = (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)
 BASE_TABLES = frozenset({
     "availability_observations", "availability_snapshots", "charging_campus_park_memberships",
     "charging_campus_power_projection", "charging_campus_projection", "charging_park_food_poi_matches",
@@ -52,6 +52,9 @@ def expected_tables(purpose, migrations):
         tables.add("eround_catalogue")
     # 0032 adds a schema-only table. Worker responses are scoped to one
     # active search and must not survive either kind of transfer.
+    # 0033 stores durable public site evidence, without live readings.
+    if migrations >= 33:
+        tables.add("verified_site_bindings")
     if purpose == "backup":
         tables.remove("user_error_reports")
     return tables
@@ -136,6 +139,9 @@ def validate_listing(listing, purpose, migrations):
     if migrations >= 32 and not re.search(
             r"^\d+; \d+ \d+ TABLE nextstop site_status_receipts [a-z_]+$", listing, re.MULTILINE):
         raise ValueError("Missing site status receipt table definition.")
+    if migrations >= 33 and not re.search(
+            r"^\d+; \d+ \d+ TABLE nextstop verified_site_bindings [a-z_]+$", listing, re.MULTILINE):
+        raise ValueError("Missing verified site bindings table definition.")
     return checked_listing(listing, expected_tables(purpose, migrations))
 
 

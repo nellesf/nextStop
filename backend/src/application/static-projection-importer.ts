@@ -8,6 +8,7 @@ import {
 } from "../domain/passenger-car-charging-projection.js";
 import { passengerCarAccessPolicyVersion } from "../domain/passenger-car-access.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
+import { reviewedMotorwaySites } from "../providers/mobilithek/reviewed-sites.js";
 import { distinguishMeteredPairs, meteredPairInventoryFingerprint } from "../providers/viafrei/eround-metered-pairs.js";
 import { applyConfirmedOperatorInventories } from "../persistence/apply-confirmed-operator-inventories.js";
 import { readStaticMotorwayInput, staticSiteInventoryFingerprint } from "../persistence/static-site-inventory-input.js";
@@ -25,8 +26,9 @@ import {
 import { staticInputFingerprint, type ParsedStaticProviderDataset } from "./static-input-fingerprint.js";
 
 const writeBatchSize = 250;
+const reviewedRoadsHash = createHash("sha256").update(JSON.stringify(reviewedMotorwaySites)).digest("hex");
 const projectionPolicyVersion =
-  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v4`;
+  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v5-${reviewedRoadsHash}`;
 
 export type StaticProviderRecordResult =
   | Readonly<{ kind: "observation"; observation: NormalizedLocationObservation }>
@@ -151,7 +153,7 @@ export async function importStaticProjection(
       }
     }
     const { parks, campuses, conflicts } = buildPassengerCarChargingProjection(
-      assignMotorwayServiceAreas(effectiveLocations, sites, bundesnetzagenturDescriptor.id, claims),
+      assignMotorwayServiceAreas(effectiveLocations, sites, bundesnetzagenturDescriptor.id, claims, reviewedMotorwaySites),
     );
     for (let offset = 0; offset < parks.length; offset += writeBatchSize) {
       await writer.writeParks(projectionId, parks.slice(offset, offset + writeBatchSize));

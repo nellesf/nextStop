@@ -59,7 +59,9 @@ function verifiedAllegoPoint(asOf: string, snapshotScope: string): string {
  * static projection, including other parks and points below the requested power. */
 export const pointLiveProvidersSQL = (asOf: string, snapshotScope: string) => `CASE
   WHEN point.provider_id = '${ichTankeStromDescriptor.id}' THEN ARRAY['${ichTankeStromDescriptor.id}']
-  WHEN ${exactGermanPointSQL} AND ${uniqueRegisterKey} THEN ${germanPointProvidersSQL}
+  WHEN ${exactGermanPointSQL} AND ${uniqueRegisterKey} THEN CASE
+    WHEN point.source_reference ? 'confirmedAlternateCableKey' THEN ARRAY[point.provider_id]
+    ELSE ${germanPointProvidersSQL} END
   WHEN point.provider_id='${bundesnetzagenturDescriptor.id}' AND point.identity_decision='exact'
     AND point.native_identity ~ '^DEALLEGO[0-9]{6}_[1-9][0-9]?$'
     AND replace(point.native_identity,'_','')=point.canonical_evse_identity AND point.canonical_evse_identity=point.provider_evse_key

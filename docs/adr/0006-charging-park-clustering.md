@@ -111,3 +111,8 @@ unit before filtering/pagination, the Wertheim regression, the Stuttgart split,
 and the snapshot totals above.
 
 The owner approved a physical separation for verified opposite motorway service areas on 2026-12-09. Each named side forms its own fine park and campus. Both search modes apply the direction test documented in [ADR 0022](0022-german-live-and-park-availability.md#opposite-motorway-service-areas-in-germany).
+
+Apply [reviewed carriageway evidence](0022-german-live-and-park-availability.md#reviewed-carriageways-with-anonymous-register-slots)
+before either clustering pass. At A9 Köschinger Forst a low-power installation
+is within 200 m of both sides. It can only join its own side, even when the
+power filter later excludes it. The park and campus distance limits stay unchanged.

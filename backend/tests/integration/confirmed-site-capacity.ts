@@ -59,7 +59,7 @@ export async function verifyConfirmedSiteCapacity(pool: Pool): Promise<void> {
     assert.deepEqual(await read([]),[]);
     assert.deepEqual(await read([friedberg],"[]"),[]);
     assert.deepEqual(await read([friedberg],confirmedSiteReviewParameter(new Date("2026-12-08"))),[]);
-    assert.equal(confirmedSiteReviewParameter(now),confirmedSiteReviewParameter(new Date("2027-01-10")));
+    assert.notEqual(confirmedSiteReviewParameter(now),confirmedSiteReviewParameter(new Date("2027-01-10")));
     const [ionity] = await read([friedberg]);
     assert.ok(ionity);
     assert.deepEqual(ionity.register_charging_point_ids_to_suppress,anonymous.toSorted());

@@ -262,8 +262,28 @@ class RestrictedBootstrapTests(unittest.TestCase):
                                 cwd=ROOT / "backend", env=self.environment, capture_output=True, text=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_verified_site_bindings_are_worker_only_and_require_inventory(self):
+        insert = """INSERT INTO nextstop.verified_site_bindings (anchor_id,register_hash,inventory,verified_at)
+                    VALUES ('33333333-3333-3333-3333-333333333333',%s,'%s',now())"""
+        inventory = '{"points":[{"id":"evse"}]}'
+        digest = "repeat('a',64)"
+        for fingerprint, payload in [(digest, '{}'), (digest, '{"points":[]}'), (digest, '{"points":null}'),
+                                     (digest, '{"points":"id"}'), ("repeat('g',64)", inventory)]:
+            result = self.sql("nextstop_worker", insert % (fingerprint, payload), check=False)
+            self.assertIn("violates check constraint", result.stderr)
+        statement = insert % (digest, inventory)
+        self.sql("nextstop_worker", "BEGIN; " + statement + "; " + statement +
+                 " ON CONFLICT (anchor_id) DO UPDATE SET verified_at=now(); DELETE FROM nextstop.verified_site_bindings; ROLLBACK")
+        for role in ("nextstop_api", "nextstop_auth", "nextstop_support", "nextstop_backup", "nextstop_worker"):
+            grants = ", ".join(f"has_table_privilege(current_user,'nextstop.verified_site_bindings','{privilege}')"
+                               for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"))
+            expected = {"nextstop_worker": "t|t|t|t|f", "nextstop_backup": "t|f|f|f|f"}.get(role, "f|f|f|f|f")
+            self.assertEqual(self.sql(role, "SELECT " + grants).stdout.strip(), expected, role)
+
     def test_backup_dump_excludes_report_object_and_site_status_data(self):
         self.sql("nextstop_worker", "INSERT INTO nextstop.site_status_receipts VALUES (repeat('f',64), now(), '{}'::jsonb)")
+        self.sql("nextstop_worker", """INSERT INTO nextstop.verified_site_bindings VALUES
+                 ('33333333-3333-3333-3333-333333333333',repeat('a',64),'{"points":[{"id":"evse"}]}',now())""")
         self.sql("nextstop_app", "INSERT INTO nextstop.app_attest_challenges VALUES ('11111111-1111-1111-1111-111111111111', decode(repeat('11',32),'hex'),'attestation',decode(repeat('22',32),'hex'),now(),now()+interval '1 minute'); INSERT INTO nextstop.user_error_reports VALUES ('22222222-2222-2222-2222-222222222222',decode(repeat('33',32),'hex'),decode(repeat('44',32),'hex'),'{\"synthetic\":true}',1,now(),now()+interval '1 day')")
         archive = self.base / "backup.dump"
         archive.touch(mode=0o600)
@@ -282,6 +302,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
         self.assertNotIn("user_error_reports", listing)
         self.assertIn("TABLE nextstop site_status_receipts", listing)
         self.assertNotIn("TABLE DATA nextstop site_status_receipts", listing)
+        self.assertIn("TABLE DATA nextstop verified_site_bindings", listing)
         self.assertIn("TABLE DATA nextstop app_attest_keys", listing)
         supplement = self.command("psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "nextstop_backup",
                                   "-f", str(ROOT / "backend/operations/export-report-schema.sql")).stdout
@@ -296,6 +317,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
             self.sql("nextstop_app", supplement, database="restored")
             self.assertEqual(self.sql("nextstop_app", "SELECT count(*) FROM nextstop.user_error_reports", database="restored").stdout.strip(), "0")
             self.assertEqual(self.sql("nextstop_app", "SELECT count(*) FROM nextstop.site_status_receipts", database="restored").stdout.strip(), "0")
+            self.assertEqual(self.sql("nextstop_app", "SELECT inventory #>> '{points,0,id}' FROM nextstop.verified_site_bindings", database="restored").stdout.strip(), "evse")
             self.assertEqual(self.sql("nextstop_app", "SELECT relpersistence FROM pg_class WHERE oid='nextstop.site_status_receipts'::regclass", database="restored").stdout.strip(), "u")
             self.assertEqual(self.sql("nextstop_app", "SELECT count(*) FROM nextstop.app_attest_challenges", database="restored").stdout.strip(), "1")
             for query in [
@@ -307,6 +329,7 @@ class RestrictedBootstrapTests(unittest.TestCase):
         finally:
             self.sql("test_super", "DROP DATABASE restored", database="postgres")
             self.sql("nextstop_worker", "DELETE FROM nextstop.site_status_receipts")
+            self.sql("nextstop_worker", "DELETE FROM nextstop.verified_site_bindings")
             self.sql("nextstop_app", "DELETE FROM nextstop.app_attest_challenges; DELETE FROM nextstop.user_error_reports")
 
     def test_report_schema_export_rejects_unreviewed_features(self):

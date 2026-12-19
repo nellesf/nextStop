@@ -1,0 +1,108 @@
+import type { GeographicCoordinate } from "./geodesy.js";
+import { dedicatedGermanOperatorLabels } from "./german-operator-labels.js";
+import {
+  germanLiveSiteMatchRadiusMeters as radius, type GermanGeographicClaim, type GermanInventoryConnector,
+  type GermanSiteInventory,
+} from "./live-provider.js";
+import { near, party, potentiallySameOperator, words } from "./motorway-operator-neighbours.js";
+
+export const maximumLocalSiteOutlets = 256;
+type LocalClaim = GermanGeographicClaim & { readonly providerId: string };
+
+export interface RegisterOutlet extends GeographicCoordinate {
+  readonly id: string;
+  readonly location: string;
+  readonly operator: string;
+  readonly name: string;
+  readonly postal: string;
+  readonly city: string;
+  readonly street: string;
+  readonly number: string;
+  readonly power: number;
+  readonly connectors: readonly GermanInventoryConnector[];
+  readonly key: string | null;
+  readonly native: string | null;
+  readonly decision: string;
+}
+
+const text = (value: string) => value.toLowerCase().replaceAll("ß","ss").trim().replace(/\s+/gu," ");
+const address = (value: string) => text(value).replace(/^(\d+[a-z]?) ([^\d].*)$/u,"$2 $1")
+  .replace(/str\.(?= \d)/u,"strasse").replace(/ (\d+) ([a-z])$/u," $1$2");
+
+function agrees(row: RegisterOutlet, site: GermanSiteInventory) {
+  const dedicated = dedicatedGermanOperatorLabels.find(rule => rule.registered === row.operator && rule.provider === site.providerId);
+  return !!row.street && !!row.number && row.number !== "0" && !!row.city && row.postal === site.postalCode &&
+    text(row.city) === text(site.city) && address(row.street+" "+row.number) === address(site.address) &&
+    near(row,site,radius) && !["","unbekannt","unknown"].includes(party(row.operator)) &&
+    (party(row.operator) === party(site.operatorName) || (dedicated && words(site.operatorName) === words(dedicated.label) &&
+      site.points.every(p => p.evseKey.startsWith(dedicated.issuer))));
+}
+
+function sameEquipment(row: RegisterOutlet, point: GermanSiteInventory["points"][number]) {
+  if (row.power !== point.powerKW || point.circleKCabinet || ("plenitudeCable" in point && point.plenitudeCable) ||
+      ("shellCabinet" in point && point.shellCabinet)) return false;
+  const source = point.connectors ?? [{sourceValue:point.connector,maximumPowerKW:point.powerKW}];
+  const standards = (c: readonly GermanInventoryConnector[]) => c.map(v=>v.sourceValue).sort().join("|");
+  return standards(source) === standards(row.connectors) && source.some(a=>a.maximumPowerKW===row.power &&
+    row.connectors.some(b=>a.sourceValue===b.sourceValue && b.maximumPowerKW===row.power));
+}
+
+// A row can share its maximum on either cable while a later row only fits
+// one of them. Reassign earlier choices along augmenting paths. Each attempt
+// visits each outlet at most once, bounded by the site limit.
+function coversAnonymous(rows: readonly RegisterOutlet[], points: GermanSiteInventory["points"]) {
+  const choices = rows.map(row => points.flatMap((point, index) => sameEquipment(row, point) ? [index] : []));
+  const assigned = new Map<number, number>();
+  function place(row: number, visited: Set<number>): boolean {
+    for (const point of choices[row]!) {
+      if (visited.has(point)) continue;
+      visited.add(point);
+      const owner = assigned.get(point);
+      if (owner === undefined || place(owner, visited)) {
+        assigned.set(point, row);
+        return true;
+      }
+    }
+    return false;
+  }
+  return choices.every((_, row) => place(row, new Set()));
+}
+
+// Anonymous outlets prove only a complete power group, never a particular
+// assignment. Match identified points first. No cable or issuer substitutions.
+export function provesLocalSite(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
+  if (!rows.length || rows.length > maximumLocalSiteOutlets || rows.length !== site.points.length ||
+    new Set(rows.map(row => row.id)).size !== rows.length || !rows.every(row => agrees(row, site))) return false;
+  const remaining = new Map(site.points.map(p=>[p.evseKey,p]));
+  if (remaining.size!==rows.length) return false;
+  for (const row of rows) {
+    if (row.key===null && row.native===null && row.decision==="unresolved") continue;
+    if (!row.key || !row.native || row.decision!=="exact" || !/^[a-z0-9*]+$/iu.test(row.native) ||
+        row.native.replaceAll("*","").toUpperCase()!==row.key) return false;
+    const point = remaining.get(row.key);
+    if (!point || !sameEquipment(row,point)) return false;
+    remaining.delete(row.key);
+  }
+  return coversAnonymous(rows.filter(row => row.key === null), [...remaining.values()]);
+}
+
+export function uniqueLocalSite(anchor: RegisterOutlet, rows: readonly RegisterOutlet[],
+  sites: readonly GermanSiteInventory[], claims: readonly LocalClaim[]) {
+  const matches = sites.filter(site=>provesLocalSite(rows,site));
+  const site = matches[0];
+  if (!site || matches.length!==1) return;
+  const keys = new Set(site.points.map(p=>p.evseKey));
+  const relevant = (pin: GeographicCoordinate)=>near(anchor,pin,radius) || near(site,pin,radius);
+  const competitor = (name:string)=>potentiallySameOperator(name,anchor.operator) || potentiallySameOperator(name,site.operatorName);
+  if (sites.some(other=>other!==site && ((relevant(other) && competitor(other.operatorName)) ||
+    other.points.some(point=>keys.has(point.evseKey))))) return;
+  for (const claim of claims) {
+    if (claim.providerId === site.providerId && claim.locationId === site.locationId) continue;
+    if (claim.exactIdentity?.exactEVSEKeys.some(key => keys.has(key)) ||
+        claim.issuerEvidence?.evseKeys.some(key => keys.has(key))) return;
+    if ((claim.latitude === null || claim.longitude === null ||
+        relevant({ latitude: claim.latitude, longitude: claim.longitude })) &&
+        (!claim.operatorNames.length || claim.operatorNames.some(competitor))) return;
+  }
+  return site;
+}

@@ -569,7 +569,11 @@ target, refresh signing assets, and run one integrated acceptance pass:
    carriageway to confirm a new bounded match. Keep restaurant lookup tap-only.
 7. Test a Swiss route with `ich-tanke-strom` and a German route with an exact EVSE
    match. The A9 towards Rostock also exercises complete EWE Go/EnBW inventories
-   in Reichertshofen and IONITY at Köschinger Forst. Check that points reported free and unknown points are
+   in Reichertshofen and IONITY at Köschinger Forst. At 300 kW verify six
+   IONITY points on Ost northbound and six on West southbound. The
+   [A9 integration test](../backend/tests/integration/reviewed-motorway.ts)
+   also exercises both search modes with synthetic restaurants, including a
+   nearer restaurant across the motorway. Check that points reported free and unknown points are
    distinct and that an unmatched German park can qualify through unknown EVSEs.
    With the minimum on, a park known to have too few qualifying points must give
    way to the next eligible park by driving distance.

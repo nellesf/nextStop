@@ -115,12 +115,14 @@ between retries and disabled task logging. Existing live jobs, including older
 ViaFrei tasks, drain through the original handler. Idle searches start no imports.
 Production retains its single queue and five services.
 
-Apply migration 0032 and grants before enabling the new API. The site worker
+Apply migrations through 0033 and grants before enabling the new API. Only the
+worker may read and write verified public site bindings at runtime. The backup
+role can read them for transfer. The site worker
 must accept the new task schema before switching API traffic. Check two
 polls with the same signed context, then a different context for the same
 site within one minute. Require one provider read per search and no new
-national publication. The schema-only site reply table needs to be empty
-after restore. Verify the full backup and restore path after the schema
+national publication. Restore the verified bindings with their data and
+confirm that the site reply table is empty. Verify the full backup and restore path after the schema
 change. Roll back API traffic before draining and rolling back site tasks.
 
 Expired availability retention runs in the existing hourly cleanup job, outside

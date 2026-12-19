@@ -1,18 +1,18 @@
 import type { Pool } from "pg";
 import { siteStatusLimits, type SiteStatusTask } from "../application/site-status-task.js";
 import { maximumSwissRefreshEVSEs } from "../application/live-refresh-request.js";
-import type { GermanSiteStatusClient } from "../providers/mobilithek/site-status.js";
+import { readGermanSite, type GermanSiteReader } from "../persistence/german-site-discovery.js";
 import type { SwissLiveClient } from "../providers/ich-tanke-strom/swiss-live-client.js";
 import type { ViaFreiClient } from "../providers/viafrei/client.js";
 import { readViaFreiSite } from "../persistence/viafrei-cache.js";
 
 interface Sources {
-  readonly german: Pick<GermanSiteStatusClient, "read">;
+  readonly german: GermanSiteReader;
   readonly swiss: Pick<SwissLiveClient, "readTargeted">;
   readonly viaFrei: Pick<ViaFreiClient, "read">;
 }
 
-async function readSite(pool: Pool, task: SiteStatusTask, sources: Sources, signal: AbortSignal, now: () => Date) {
+async function readSite(pool: Pool, task: SiteStatusTask, sources: Sources, signal: AbortSignal, now: () => Date, report: (error: unknown) => void) {
   if (task.providerId === "viafrei") {
     const observation = await readViaFreiSite(pool, task, { read: site => sources.viaFrei.read(site, signal) }, now);
     return { observation };
@@ -25,7 +25,7 @@ async function readSite(pool: Pool, task: SiteStatusTask, sources: Sources, sign
       LIMIT $3`, [task.projectionId,task.locationIds,maximumSwissRefreshEVSEs+1]);
     return { points: await sources.swiss.readTargeted(rows.map(row => row.key), signal, rows.map(row => row.identity)) };
   }
-  return { points: await sources.german.read(task.providerId, task.locationId, signal, task.inventoryHash) };
+  return readGermanSite(pool, task, sources.german, signal, now, report);
 }
 
 /** The site queue already bounds dispatch to two parallel transfers. A task may
@@ -45,7 +45,7 @@ export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, source
   let payload: object = {};
   try {
     const remaining = task.deadline - +now();
-    if (remaining > 0) payload = await readSite(pool, task, sources, AbortSignal.timeout(remaining), now);
+    if (remaining > 0) payload = await readSite(pool, task, sources, AbortSignal.timeout(remaining), now, report);
   } catch (error) {
     report(error);
   }

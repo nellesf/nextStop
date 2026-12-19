@@ -6,12 +6,23 @@ refresh timing is not an availability safeguard.
 
 ## Live status in Germany and Switzerland
 
-Cloud Run staging requires schema 32 and a configured private site queue.
-Run the monthly job only on its regular schedule. Inspect the per-source
-catalogue receipts, inventory counts and static publication times. A failed
-source must leave the preceding complete catalogue intact. The catalogue
-provides public IDs, equipment and matching evidence only. German OCPI
-Locations also carries embedded statuses that the monthly job discards.
+Cloud Run staging requires schema 33 and a configured private site queue.
+Apply the additive migration and worker grants before updating the worker,
+then the API. Run the monthly job only on its regular schedule. Verify that
+it makes no nationwide MobiData transfer. Retain existing German inventories,
+geographic receipts, rejected claims and their original publication dates.
+A new database without these proofs will have reduced coverage for reviewed
+and geographic exceptions. A local response cannot replace those proofs.
+
+For an unmapped German site, verify one bounded neighbourhood request from
+a public register pin. A verified group uses the status in that response.
+Inspect the worker-only verified_site_bindings table for structural evidence
+only. A later search must use a fresh location response and verify the
+equipment. A changed site must trigger a new check within the same deadline.
+Exercise the Augsburg fixture with a changed 150 kW group under a 300 kW
+filter. An incompatible site, a duplicate ID or a throttled source must
+leave the group unknown. No user coordinates or task keys belong in the
+durable binding. A failed lookup must never be cached as a negative result.
 
 With a new signed context, verify one fresh observation request per selected
 MobiData location, a targeted ViaFrei read for eligible sites and only the
@@ -239,9 +250,8 @@ shared outlet rechecks the published site. In Heuchelheim, E.ON Drive Germany
 uses the existing exact EVSE mapping. Both use the shared Eco-Movement import.
 
 The static import also checks confirmed operator capacity as described in
-[ADR 0022](../adr/0022-german-live-and-park-availability.md). Run the ordinary
-charging static import after the current complete operator catalogues have
-been published. It takes one local database read of those catalogues. A
+[ADR 0022](../adr/0022-german-live-and-park-availability.md). The ordinary
+charging static import reads retained operator evidence locally. A
 changed inventory or applicable review can produce a new projection even
 when the register file is identical. Status-only deltas do not rebuild it.
 Previously issued search contexts still use their original projection.
@@ -251,7 +261,7 @@ the next successful static build. A rollout that needs the new count immediately
 must run that build after the operator catalogue is available. The separate
 demand-driven status lookup continues to supply occupancy between builds.
 
-The v4 motorway policy needs a new static projection even with unchanged
+The v5 motorway policy needs a new static projection even with unchanged
 register files. The importer adds `motorwayServiceArea` to the source reference
 of individual qualifying locations. A change of app or API alone cannot add
 the evidence to an older projection. To verify a rollout, check the signed
@@ -260,6 +270,14 @@ six points and `isMotorwayServiceArea: true`, with no opposite pin. Then use
 the iPhone simulator to verify that the westbound search retains only Nord
 and the eastbound search only Süd. For the existing A96 Lechwiesen pair,
 verify the server already selects the matching side with its opposite pin.
+
+The v5 projection fingerprint includes the reviewed carriageway definitions.
+After a rebuild, check A9 Köschinger Forst with the 300 kW filter in both
+directions. Expect six IONITY EVSEs on Ost northbound and six on West
+southbound. Verify that only location `321567` or `317042`, respectively,
+is requested for IONITY. A minimum of eight qualifying EVSEs must exclude
+the stop. A source outage may leave the six statuses unknown while the
+selected carriageway remains unchanged.
 
 The static worker stages the pinned catalogue and its eligible sites in
 transaction-local tables and collects planner statistics before matching them
@@ -273,13 +291,27 @@ To investigate a count, compare the effective points of the operator within
 that projection with its original register rows in `nextstop.provider_records`.
 The affected location's `source_reference.confirmedOperatorInventory` records
 the site and source, the evidence timestamps, the content hash, and the IDs of
-superseded points. For a reviewed site, verify the dated first-party count
-and its power groups before renewing the review. In Friedberg the six CCS
-EVSEs in the licensed location record must agree with the six 350 kW
-connectors in IONITY's own map. When a later register edition still reports
-the discrepancy, verify the operator's current count again. At the same park
-and power threshold, verify that available, unavailable and unknown EVSEs
-add up to the displayed operator total.
+superseded points. When an inventory or register row changes, verify the
+operator evidence again before renewing its entry in `confirmed-site-reviews.ts`.
+The review must match every contributing record and the complete published
+site. A change to a site's name, equipment, identifier, content hash or
+uniqueness evidence must prevent reuse of that review.
+
+The `reviewed-capacity` PostGIS integration case replays the December 2026
+public inputs against a later register edition with unchanged rows. It
+checks the following results before the availability filter and exercises
+scoped status reads with simulated replies.
+
+| Operator and site | Expected qualifying positions |
+|---|---|
+| IONITY, Friedberg, Winterbruckenweg 66 | 16 at 350 kW, 10 at 400 kW |
+| Shell, Jettingen-Scheppach, Robert-Bosch-Straße 10 | 6 at 300 kW, excluded at a minimum of 8 |
+| Aral pulse, Ingolstadt, Fauststraße 3 | 3 at 22 kW, 1 at 50 kW, 0 at 300 kW |
+
+For the Aral DC unit, verify that a missing or inoperative alternative cable
+cannot produce a confirmed free reading. A busy cable excludes that position
+even when its other cable reports free. Use the same power threshold when
+comparing the operator total with available, unavailable and unknown counts.
 
 Shell Recharge publishes two CCS outlet IDs per verified cabinet at some German sites.
 The register repeats the matching `49-02-XXXX-YY` cabinet identifier on both EVSEs.

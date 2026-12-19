@@ -14,6 +14,11 @@ supersedes the previous shared status cache, rolling refresh and Swiss
 delta rules for new staging searches. Preserve the existing monthly schedule,
 site queue limits and single pre-display search deadline.
 
+As of 2026-12-19 the German register import uses local identity, conflict and
+review evidence. The German feeds no longer need nationwide catalogue
+refreshes during that import. Only selected public sites trigger discovery
+or status reads. BFE and OSM static updates retain their schedules.
+
 ## Decision
 
 The subsequent owner-approved hosting migration is recorded in

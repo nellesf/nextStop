@@ -1,4 +1,5 @@
 import type { GermanLiveProviderId, NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
+import type { ReviewedMotorwaySite } from "../../domain/motorway-service-areas.js";
 import type { SourceReference } from "../../domain/normalized-charging.js";
 import { digest, instant, list, ocpiStatus, record } from "./observations.js";
 import { readJSON } from "./read-json.js";
@@ -14,6 +15,7 @@ interface SiteReview {
   readonly registryHouseNumber: string;
   readonly registryCity: string;
   readonly registryPostalCode: string;
+  readonly reviewedRoad?: string;
   readonly powerKW: number;
   readonly locationId: string;
   readonly nativeSiteId: string;
@@ -57,7 +59,7 @@ const reviews: readonly SiteReview[] = [
     registerLocations: registerStations(48.836599, 11.472234, 1, "1039462", "1039463", "1039464", "1039465", "1039726", "1039727"),
     registryStreet: "Köschinger Forst Ost", registryHouseNumber: "0", registryCity: "Hepberg", registryPostalCode: "85120", powerKW: 350,
     locationId: "321567", nativeSiteId: "IONITY-208", relayOperator: "IONITY",
-    relayAddress: "A9 Köschinger Forst", latitude: 48.836599, longitude: 11.472234,
+    relayAddress: "A9 Köschinger Forst", reviewedRoad: "A9", latitude: 48.836599, longitude: 11.472234,
     nativeEvseIds: ["DE*IOY*E100301", "DE*IOY*E100302", "DE*IOY*E100303", "DE*IOY*E100304", "DE*IOY*E100305", "DE*IOY*E100306"],
   },
   {
@@ -66,7 +68,7 @@ const reviews: readonly SiteReview[] = [
       ...registerStations(48.837071, 11.469323, 1, "1039762", "1039763", "1039764", "1039765")],
     registryStreet: "Köschinger Forst West", registryHouseNumber: "0", registryCity: "Hepberg", registryPostalCode: "85120", powerKW: 350,
     locationId: "317042", nativeSiteId: "IONITY-209", relayOperator: "IONITY",
-    relayAddress: "A9 Köschinger Forst", latitude: 48.837085, longitude: 11.469313,
+    relayAddress: "A9 Köschinger Forst", reviewedRoad: "A9", latitude: 48.837085, longitude: 11.469313,
     nativeEvseIds: ["DE*IOY*E100401", "DE*IOY*E100402", "DE*IOY*E100403", "DE*IOY*E100404", "DE*IOY*E100405", "DE*IOY*E100406"],
   },
   {
@@ -88,6 +90,13 @@ export const reviewedGermanSites = reviews.map(site => {
     sourceKeys: sourceIds.map(id => id.replaceAll("*", "")), sourceIds };
 });
 export type ReviewedGermanSite = (typeof reviewedGermanSites)[number];
+
+// Only the fixed authority references are needed to separate carriageways during import.
+export const reviewedMotorwaySites: readonly ReviewedMotorwaySite[] = reviews.flatMap(site => site.reviewedRoad ? [{
+  road: site.reviewedRoad, operatorName: site.operatorName, name: site.registryStreet,
+  houseNumber: site.registryHouseNumber, postalCode: site.registryPostalCode, city: site.registryCity,
+  stations: site.registerLocations,
+}] : []);
 
 const maximumSiteBytes = 256 * 1024;
 type Evidence = NonNullable<SourceReference["siteInventoryEvidence"]>;

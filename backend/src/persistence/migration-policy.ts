@@ -41,6 +41,7 @@ export const migrationManifest: readonly MigrationManifestEntry[] = [
   { name: "0030_motorway_service_areas.sql", sha256: "04b67423d79070b6f35b30c563b7ea5c1bc685a6b047aa9a23abb979b7b72960", compatibility: "expand" },
   { name: "0031_geographic_issuer_evidence.sql", sha256: "91a2f3c7094802509d78151b3ccc61084b7c09038703eb04fe15ce7dec2e9658", compatibility: "expand" },
   { name: "0032_site_status_receipts.sql", sha256: "608bffb26a3722ff7a44222c544d2c821a433a55abdc1b0667d12bfe8948b85c", compatibility: "expand" },
+  { name: "0033_verified_site_bindings.sql", sha256: "e17f5d3f2267a8bab3f21ecfa1a3adec1dfbf52ab6f87e848955612a00a93cd0", compatibility: "expand" },
 ];
 
 export interface MigrationSource {

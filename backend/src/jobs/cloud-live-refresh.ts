@@ -60,7 +60,7 @@ export class GoogleTaskAuthenticator implements SearchAuthenticating {
 }
 
 export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefined, authenticator: SearchAuthenticating,
-  failure: (provider: LiveRefreshRequest["providerId"], error: unknown) => void = () => {}, refreshSite?: SiteRefreshHandler,
+  failure: (provider: LiveRefreshRequest["providerId"] | SiteStatusTask["providerId"], error: unknown) => void = () => {}, refreshSite?: SiteRefreshHandler,
   targeted?: (task: SiteStatusTask) => Promise<void>): FastifyInstance {
   const app = createRefreshWorkerApp(5_000, controller !== undefined, targeted !== undefined);
   app.get("/health", () => ({ status: "ok" }));

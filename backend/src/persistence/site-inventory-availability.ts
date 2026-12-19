@@ -203,7 +203,7 @@ pending_site_locations AS MATERIALIZED (
             AND same_site.provider_id<>s.provider_id AND same_site.point_ids @> s.point_ids AND s.point_ids @> same_site.point_ids
             AND same_site.points @> s.points AND s.points @> same_site.points))))
 ), ${plenitudeCablesSQL}, memberships AS (
-  SELECT m.*, false AS catalog_match FROM reviewed_memberships m WHERE NOT EXISTS (
+  SELECT m.*, (m.shared_connectors AND m.site_id IS NULL) AS catalog_match FROM reviewed_memberships m WHERE NOT EXISTS (
     SELECT FROM plenitude_matches p WHERE p.id=m.id AND p.charging_point_id=m.charging_point_id)
     AND NOT EXISTS (
     SELECT FROM verified_inventories s WHERE s.id=m.id AND m.charging_point_id=ANY(s.point_ids))

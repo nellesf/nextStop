@@ -193,6 +193,14 @@ The read-only API database role adds a 15-second statement deadline. Geometry ov
 a boundary is rejected rather than simplified, preserving the exact corridor
 contract.
 
+Cloud Run staging resolves live coverage after candidate and operator selection.
+The site worker reads a known public location or discovers a missing binding
+around a public register pin. It verifies the complete equipment before
+reusing a power group. The API checks that the returned group exactly covers
+the selected register points. The existing regional and national structural
+evidence remains separate from the per-search reply. See
+[ADR 0022](../adr/0022-german-live-and-park-availability.md#search-scoped-site-reads).
+
 ### PostgreSQL + PostGIS
 
 - Raw source payload metadata and content hash for replay/audit.

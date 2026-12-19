@@ -5,14 +5,15 @@ import { confirmedSiteReviewParameter } from "../providers/mobilithek/confirmed-
 import { maximumStaticImportAgeMs } from "../providers/mobilithek/site-inventories.js";
 import { meteredPairSites, type ERoundStaticReceipt } from "../providers/viafrei/eround-metered-pairs.js";
 
-type SiteRow = Omit<MotorwayOperatorInventory, "observedAt" | "fetchedAt"> & { observedAt: Date; fetchedAt: Date };
+type SiteRow = Omit<MotorwayOperatorInventory, "observedAt" | "fetchedAt" | "geographicUnique"> &
+  { observedAt: Date; fetchedAt: Date; geographicUnique: boolean | null };
 
 /** One database statement pins membership and the complete catalogue's publication together. */
 export async function readStaticSiteInventories(pool: Pool | PoolClient, asOf: Date): Promise<readonly MotorwayOperatorInventory[]> {
   const { rows } = await pool.query<SiteRow>(`
     SELECT site.provider_id AS "providerId", site.location_id AS "locationId", site.native_site_id AS "nativeSiteId",
            site.operator_name AS "operatorName", site.postal_code AS "postalCode", site.city, site.address,
-           site.latitude, site.longitude, site.points,
+           site.latitude, site.longitude, site.points, site.geographic_unique AS "geographicUnique",
            (receipt.fetched_at IS NOT NULL) AS "hasNeighbourhoodReceipt", site.observed_at AS "observedAt", site.fetched_at AS "fetchedAt",
            site.source_url AS "sourceUrl", site.content_hash AS "contentHash"
     FROM nextstop.german_site_inventories site
@@ -20,12 +21,15 @@ export async function readStaticSiteInventories(pool: Pool | PoolClient, asOf: D
     -- Older imports that lack a geographic receipt retain only ordinary equipment evidence.
     LEFT JOIN nextstop.availability_snapshots snapshot ON receipt.provider_id IS NULL
       AND snapshot.provider_id = site.provider_id AND snapshot.status = 'active'
-    WHERE site.observed_at BETWEEN $1 AND site.fetched_at
+    WHERE site.observed_at <= site.fetched_at
+      AND (site.observed_at >= $1 OR (receipt.fetched_at IS NOT NULL
+        AND site.observed_at >= site.fetched_at - interval '48 hours'))
       AND COALESCE(receipt.fetched_at, snapshot.german_site_catalog_at) BETWEEN site.fetched_at AND $2
     ORDER BY site.provider_id COLLATE "C", site.location_id COLLATE "C"`,
   [new Date(asOf.getTime() - maximumStaticImportAgeMs), asOf]);
-  return rows.map(({ hasNeighbourhoodReceipt, observedAt, fetchedAt, ...site }) => ({
+  return rows.map(({ hasNeighbourhoodReceipt, observedAt, fetchedAt, geographicUnique, ...site }) => ({
     ...site,
+    ...(geographicUnique !== null && { geographicUnique }),
     ...(hasNeighbourhoodReceipt && { hasNeighbourhoodReceipt: true }),
     observedAt: observedAt.toISOString(),
     fetchedAt: fetchedAt.toISOString(),
@@ -63,7 +67,12 @@ export function staticSiteInventoryFingerprint(sites: readonly MotorwayOperatorI
   const registerTime = registerObservedAt === undefined ? -Infinity : Date.parse(registerObservedAt);
   for (const site of sites) {
     // A repeat observation is material if it first confirms this edition of the register.
-    hash.update(JSON.stringify([site.providerId, site.locationId, site.contentHash, site.hasNeighbourhoodReceipt === true, Date.parse(site.observedAt) >= registerTime]));
+    // A direct CPO can also authorize a new correction when a current publication
+    // replaces retained evidence without a change in the equipment itself.
+    const direct = site.providerId === "enbw" || site.providerId === "ewe_go" || site.providerId === "tesla_de";
+    const observed = Date.parse(site.observedAt);
+    hash.update(JSON.stringify([site.providerId, site.locationId, site.contentHash, site.hasNeighbourhoodReceipt === true,
+      site.geographicUnique === true, observed >= registerTime, direct && observed >= asOf.getTime() - maximumStaticImportAgeMs]));
   }
   for (const claim of claims) hash.update(JSON.stringify([claim.providerId, claim.locationId, claim.operatorNames, claim.latitude, claim.longitude]));
   return hash.digest("hex");

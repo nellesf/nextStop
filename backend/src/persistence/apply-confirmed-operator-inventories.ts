@@ -42,8 +42,11 @@ export async function applyConfirmedOperatorInventories(pool: Pool, projectionId
       const additional: NormalizedChargingPoint[] = row.additional_points.map(point => ({
         id: stableId("confirmed-operator-evse-v1", [point.evseKey]), nativeIdentity: point.evseKey,
         providerEVSEKey: point.evseKey, canonicalEVSEIdentity: point.evseKey, identityDecision: "exact",
-        maximumPowerKW: point.powerKW, connectors: [{ sourceValue: point.connector, maximumPowerKW: point.powerKW }],
+        maximumPowerKW: point.powerKW,
+        connectors: [point, ...(point.alternate ? [point.alternate] : [])].map(cable =>
+          ({ sourceValue: cable.connector, maximumPowerKW: cable.powerKW })),
         availability: { state: "unknown", isLive: false }, sourceReference: {
+          ...(point.alternate && { confirmedAlternateCableKey: point.alternate.evseKey }),
           providerId: descriptor.id, sourceRecordId: point.evseKey,
           qualityTier: descriptor.qualityTier, sourceUrl: proof.sourceUrl, observedAt: proof.observedAt, fetchedAt: proof.fetchedAt,
           contentHash: proof.contentHash, confirmedOperatorInventory: proof

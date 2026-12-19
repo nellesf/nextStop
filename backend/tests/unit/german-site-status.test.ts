@@ -155,3 +155,102 @@ void test("one rate-limited location blocks the entire shared relay until Retry-
   await Promise.all([reader.read("enbw", "309434", signal), reader.read("enbw", "309434", signal)]);
   assert.equal(calls, 6, "only the expired source metadata check is shared between concurrent searches");
 });
+
+const registerPin = { latitude: 48.38284, longitude: 10.93847 };
+const page = (...items: unknown[]) => ({ items, total_count: items.length, next_offset: null });
+
+void test("one bounded search covers the five publications and reuses only this response for its selected EVSEs", async () => {
+  const site = augsburg();
+  const { reader, requests } = fixture(() => page(site));
+  const found = await reader.discover(registerPin, signal);
+  assert.equal(found.fetchedAt, now().toISOString());
+  assert.equal(found.sourceRevisions.enbw, "2026-12-17T23:00:53.000Z");
+  assert.equal(found.siteInventories[0]?.geographicUnique, false);
+  assert.equal(found.siteInventories[0]?.contentHash, inventoryHash);
+  const rows = await found.observations("enbw", site.id, inventoryHash);
+  assert.deepEqual(rows.map(row => row.state), ["occupied", "available", "reserved", "out_of_service"]);
+  assert.ok(rows.every(row => row.sourceReference.sourceUrl === siteURL));
+  await assert.rejects(found.observations("enbw", site.id, "e".repeat(64)), { reason: "catalogue_changed" });
+  await assert.rejects(found.observations("chargecloud", site.id), { reason: "invalid_row" });
+  await assert.rejects(found.observations("enbw", "309435"), { reason: "invalid_row" });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], metadataURL);
+  const url = new URL(requests[1]!);
+  assert.equal(url.origin + url.pathname, relayBase + "/ocpi/3.0/locations");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    source_uids: germanLiveProviderIds.map(id => providers[id].relay).join(","), country: "DEU",
+    lat: String(registerPin.latitude), lon: String(registerPin.longitude), radius: "400", limit: "100",
+  });
+  site.charging_pool[0]!.evses[1]!.status = "CHARGING";
+  const updated = await reader.discover(registerPin, signal);
+  assert.equal((await updated.observations("enbw", site.id, inventoryHash))[1]?.state, "occupied");
+  assert.equal(requests.length, 3, "new search reads current statuses, retaining only source metadata");
+});
+
+void test("outer competitors remain visible without granting a match outside 200 m", async () => {
+  const competitor = { ...augsburg(), id: "999999", original_id: "999999", address: "Other road 1",
+    coordinates: { ...registerPin, latitude: 48.3805 },
+    charging_pool: [{ evses: [outlet("DE*EBW*E123456", "111", 300, "AVAILABLE")] }] };
+  const malformed = { ...competitor, id: "999998", original_id: "999998", address: "Third road 1",
+    charging_pool: [{ evses: [outlet("DE*EBW*E123457", "222", 300.5, "AVAILABLE")] }] };
+  const { reader } = fixture(() => page(augsburg(), competitor, malformed));
+  const found = await reader.discover(registerPin, signal);
+  assert.deepEqual(found.siteInventories.map(s => s.locationId), ["309434", "999999"]);
+  assert.deepEqual(found.geographicClaims.map(c => [c.providerId, c.locationId]), [["enbw", "999998"]]);
+  for (const id of ["999999", "999998"]) {
+    await assert.rejects(found.observations("enbw", id), { reason: "invalid_row" });
+  }
+});
+
+void test("a conflicting EVSE in incomplete equipment disqualifies the key and both inventory proofs", async () => {
+  const site = augsburg();
+  const malformed = { ...site, id: "222", original_id: "222", address: "Other road 2",
+    charging_pool: [{ evses: [outlet("DE*EBW*E905484*2", "111", 300.5, "AVAILABLE")] }] };
+  const { reader } = fixture(() => page(site, malformed));
+  const result = await reader.discover(registerPin, signal);
+  assert.equal(result.siteInventories.length, 0);
+  assert.equal(result.geographicClaims.length, 2);
+  await assert.rejects(result.observations("enbw", site.id, inventoryHash), { reason: "catalogue_changed" });
+  const exact = await result.observations("enbw", site.id);
+  assert.deepEqual(exact.map(row => row.providerEVSEKey), ["DEEBWE9054841", "DEEBWE9054851", "DEEBWE9054852"]);
+  assert.deepEqual(await result.observations("enbw", malformed.id), []);
+});
+
+void test("a truncated, repeated or out-of-scope location page never becomes a neighbourhood", async () => {
+  const site = augsburg();
+  for (const invalid of [{ ...page(site), total_count: 2 }, { ...page(site), next_offset: 1 },
+    page(site, site), page({ ...site, coordinates: { latitude: 52, longitude: 13 } }),
+    page({ ...site, publish: false }), page({ ...site, source: "other" }), page({ ...site, country: "AUT" }),
+    page(...Array.from({ length: 101 }, (_, i) => ({ ...site, id: String(i + 1) }))),
+    new Response(null, { headers: { "content-length": "3000000", "content-type": "application/json" } })]) {
+    const { reader, requests } = fixture(() => invalid);
+    await assert.rejects(reader.discover(registerPin, signal));
+    assert.equal(requests.length, 2, "there is no unbounded fallback or follow-up page");
+  }
+  const { reader, requests } = fixture(() => page());
+  await assert.rejects(reader.discover({ latitude: NaN, longitude: 10 }, signal));
+  await assert.rejects(reader.discover({ latitude: 0, longitude: 0 }, signal));
+  await assert.rejects(reader.discover(registerPin, AbortSignal.abort()));
+  assert.deepEqual(requests, []);
+});
+
+void test("nearby searches share cooldown, require healthy static sources and isolate status failures", async () => {
+  const limited = fixture(() => new Response(null, { status: 429 }));
+  await assert.rejects(limited.reader.discover(registerPin, signal), { reason: "rate_limited" });
+  await assert.rejects(limited.reader.read("enbw", "309434", signal), { reason: "rate_limited" });
+  assert.equal(limited.requests.length, 2);
+  for (const change of [{ static_status: "INACTIVE" }, { attribution_license: "other" },
+    { static_data_updated_at: "2026-12-01T10:00:00Z" }]) {
+    const invalid = sources();
+    Object.assign(invalid.items[0]!, change);
+    const { reader, requests } = fixture(() => page(augsburg()), () => invalid);
+    await assert.rejects(reader.discover(registerPin, signal));
+    assert.deepEqual(requests, [metadataURL]);
+  }
+  const meta = sources();
+  meta.items.find(row => row.uid === providers.enbw.relay)!.realtime_error_count = 1;
+  const { reader } = fixture(() => page(augsburg()), () => meta);
+  const result = await reader.discover(registerPin, signal);
+  assert.equal(result.siteInventories.length, 1);
+  await assert.rejects(result.observations("enbw", "309434"), { reason: "source_unhealthy" });
+});

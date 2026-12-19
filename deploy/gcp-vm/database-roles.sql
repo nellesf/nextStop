@@ -144,6 +144,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   nextstop.german_site_inventories, nextstop.viafrei_site_cache, nextstop.eround_catalogue,
   nextstop.german_geographic_catalogues, nextstop.german_site_claims,
   nextstop.site_status_receipts,
+  nextstop.verified_site_bindings,
   nextstop.food_poi_projection_versions,
   nextstop.food_poi_projection,
   nextstop.food_poi_quarantine,
@@ -273,6 +274,16 @@ BEGIN
     RAISE EXCEPTION 'Unexpected persistence or access to temporary site responses';
   END IF;
 
+  IF (SELECT relpersistence FROM pg_class WHERE oid='nextstop.verified_site_bindings'::regclass) <> 'p'
+     OR has_table_privilege('nextstop_worker','nextstop.verified_site_bindings','TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+     OR EXISTS (
+       SELECT FROM pg_roles WHERE rolname IN ('nextstop_api','nextstop_auth','nextstop_support')
+         AND (has_any_column_privilege(oid,'nextstop.verified_site_bindings','SELECT,INSERT,UPDATE,REFERENCES')
+              OR has_table_privilege(oid,'nextstop.verified_site_bindings','DELETE,TRUNCATE,TRIGGER,MAINTAIN'))
+     ) THEN
+    RAISE EXCEPTION 'Unexpected persistence or access to verified site bindings';
+  END IF;
+
   IF NOT has_table_privilege(
     'nextstop_support', 'nextstop.user_error_reports', 'SELECT,INSERT,UPDATE,DELETE'
   ) OR has_table_privilege(
@@ -295,6 +306,7 @@ BEGIN
        OR NOT has_table_privilege('nextstop_worker','nextstop.viafrei_site_cache',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.eround_catalogue',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.site_status_receipts',required.privilege)
+       OR NOT has_table_privilege('nextstop_worker','nextstop.verified_site_bindings',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.german_geographic_catalogues',required.privilege)
        OR NOT has_table_privilege('nextstop_worker','nextstop.german_site_claims',required.privilege)
   ) OR has_table_privilege(

@@ -1,5 +1,7 @@
+import type { GeographicCoordinate } from "../../domain/geodesy.js";
 import { germanLiveProviderIds, type GermanLiveProviderId, type LiveProviderId,
   type NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
+import { readNearbySites, type GermanNearbySites } from "./nearby-sites.js";
 import { list, LiveObservations, ocpiStatus, record, relayEVSEKey, sourceInstant } from "./observations.js";
 import { readJSON } from "./read-json.js";
 import { RelayError } from "./relay-diagnostics.js";
@@ -13,6 +15,16 @@ const sourceMetadataLifetimeMs = 60_000;
 const lookupTimeoutMs = 6_000;
 const maxBytes = 1_024 * 1_024;
 const maxOutlets = 256;
+
+function liveRevision(catalogue: unknown, provider: GermanLiveProviderId, checkedAt: string) {
+  const source = relaySourceMetadata(catalogue, provider);
+  if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0 ||
+    source.static_status !== "ACTIVE" || source.static_error_count !== 0) {
+    throw new RelayError("source_unhealthy", "Operator relay is unavailable.");
+  }
+  sourceInstant(source.realtime_data_updated_at, checkedAt);
+  return sourceInstant(source.static_data_updated_at, checkedAt);
+}
 
 function observations(provider: GermanLiveProviderId, location: ReturnType<typeof record>, url: string, fetchedAt: string) {
   const rows = new LiveObservations(provider, url, fetchedAt);
@@ -69,6 +81,27 @@ export class GermanSiteStatusClient {
     });
   }
 
+  private readings(provider: GermanLiveProviderId, locationId: string, site: ReturnType<typeof record>,
+    catalogue: unknown, fetchedAt: string) {
+    // Both targeted paths bind the same public location URL and collection
+    // time. Reviewed equipment and occupancy always use the same response.
+    const url = relayBase + "/ocpi/3.0/locations/" + locationId;
+    return verifyReportedSiteInventories(provider, observations(provider, site, url, fetchedAt), {
+      catalogue, locations: new Map([[locationId, site]]), now: () => new Date(fetchedAt),
+    });
+  }
+
+  async discover(center: GeographicCoordinate, signal: AbortSignal): Promise<GermanNearbySites> {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(lookupTimeoutMs)]);
+    return readNearbySites(center, deadline, {
+      now: this.now, fetcher: this.fetcher, sources: () => this.sources(deadline),
+      readings: (provider, site, catalogue, fetchedAt) => {
+        liveRevision(catalogue, provider, fetchedAt);
+        return this.readings(provider, String(site.id), site, catalogue, fetchedAt);
+      },
+    });
+  }
+
   async read(providerId: LiveProviderId, locationId: string, signal: AbortSignal,
     expectedInventoryHash?: string): Promise<readonly NormalizedAvailabilityObservation[]> {
     const provider = germanLiveProviderIds.find(id => id === providerId);
@@ -78,14 +111,7 @@ export class GermanSiteStatusClient {
     }
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(lookupTimeoutMs)]);
     const catalogue = await this.sources(deadline);
-    const source = relaySourceMetadata(catalogue, provider);
-    if (source.realtime_status !== "ACTIVE" || source.realtime_error_count !== 0 ||
-      source.static_status !== "ACTIVE" || source.static_error_count !== 0) {
-      throw new RelayError("source_unhealthy", "Operator relay is unavailable.");
-    }
-    const checkedAt = this.now().toISOString();
-    sourceInstant(source.realtime_data_updated_at, checkedAt);
-    const revision = sourceInstant(source.static_data_updated_at, checkedAt);
+    const revision = liveRevision(catalogue, provider, this.now().toISOString());
     const url = relayBase + "/ocpi/3.0/locations/" + locationId;
     const site = record(await readJSON(url, this.fetcher, deadline, maxBytes));
     deadline.throwIfAborted();
@@ -105,9 +131,6 @@ export class GermanSiteStatusClient {
         throw new RelayError("catalogue_changed", "Operator site inventory changed.");
       }
     }
-    // Pass both documents explicitly so reviewed groups use exactly this read.
-    return verifyReportedSiteInventories(provider, observations(provider, site, url, fetchedAt), {
-      catalogue, locations: new Map([[locationId, site]]), now: this.now,
-    });
+    return this.readings(provider, locationId, site, catalogue, fetchedAt);
   }
 }

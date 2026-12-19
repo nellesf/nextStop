@@ -44,7 +44,10 @@ void test("each search and site reaches only the private site worker, once acros
     {providerId:"ich_tanke_strom",projectionId:randomUUID(),locationIds:Array.from({length:64},()=>randomUUID()),
       deadline,receiptKey:"c".repeat(64)},
     {providerId:"viafrei",projectionId:randomUUID(),anchorLocationId:randomUUID(),includePowerGroups:true,
-      deadline,receiptKey:"d".repeat(64)}];
+      deadline,receiptKey:"d".repeat(64)},
+    {providerId:"german_nearby",projectionId:randomUUID(),anchorLocationId:randomUUID(),
+      deadline,receiptKey:"e".repeat(64)},
+    {...enbw,projectionId:randomUUID(),anchorLocationId:randomUUID(),receiptKey:"f".repeat(64)}];
   for (const task of tasks) {
     assert.deepEqual(await Promise.all([queue.enqueueSite(task),queue.enqueueSite(task)]),[true,true]);
   }
@@ -52,7 +55,8 @@ void test("each search and site reaches only the private site worker, once acros
   assert.equal(new Set(names).size,tasks.length);
   assert.equal((await app.inject({method:"POST",url:"/refresh",payload:enbw})).statusCode,401);
   for (const invalid of [{...enbw,locationId:"../../"},{...enbw,route:"private"},{...enbw,receiptKey:"bad"},
-    {...enbw,providerId:"ich_tanke_strom"},{...tasks[2],locationIds:[]},{...enbw,deadline:0}]) {
+    {...enbw,providerId:"ich_tanke_strom"},{...tasks[2],locationIds:[]},{...enbw,deadline:0},
+    {...tasks[4],latitude:48},{...tasks[4],anchorLocationId:"not-a-uuid"},{...enbw,projectionId:randomUUID()}]) {
     const response=await app.inject({method:"POST",url:"/refresh",payload:invalid,headers:{authorization:"Bearer test"}});
     assert.equal(response.statusCode,400);
   }

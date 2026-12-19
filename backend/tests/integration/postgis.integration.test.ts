@@ -2,6 +2,7 @@ import { verifySearchScopedAvailability } from "./search-scoped-availability.js"
 import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
 import { verifyMotorwayServiceAreas } from "./motorway-service-areas.js";
+import { verifyReviewedMotorway } from "./reviewed-motorway.js";
 import { verifyUnpairedMotorwayServiceAreas } from "./unpaired-motorway-service-areas.js";
 import assert from "node:assert/strict";
 import { verifyGermanLiveAvailability } from "./german-live-regression.js";
@@ -27,6 +28,7 @@ import { verifyCircleKSiteSpellings } from "./circle-k-site-spellings.js";
 import { verifyShellCabinets } from "./shell-cabinet-availability.js";
 import { verifyEweLegacySiteAvailability } from "./ewe-legacy-site-availability.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
+import { verifyReviewedCapacities } from "./reviewed-capacity.js";
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
 import { verifyAvailabilityRetention } from "./availability-retention-regression.js";
 import { verifyDemandLiveAvailability } from "./demand-live-availability-regression.js";
@@ -133,6 +135,9 @@ void test(
     });
     await context.test("each signed motorway direction has its own search result and complete operator inventory", async () => {
       await verifyMotorwayServiceAreas(pool);
+    });
+    await context.test("reviewed carriageways cannot be joined by a lower-power installation", async () => {
+      await verifyReviewedMotorway(pool);
     });
     await context.test("unpaired motorway access is marked only for fully designated power-qualified locations", async () => {
       await verifyUnpairedMotorwayServiceAreas(pool);
@@ -2028,6 +2033,9 @@ void test(
     );
     await context.test("confirmed operator inventory versions capacity before search, selection and signed pagination", async () => {
       await verifyConfirmedOperatorInventoryProjection(pool);
+    });
+    await context.test("reviewed site equipment survives an unchanged register edition and rejects contradictory evidence", async () => {
+      await verifyReviewedCapacities(pool);
     });
   },
 );

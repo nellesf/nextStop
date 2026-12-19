@@ -9,7 +9,6 @@ import { PostgresMonthlySchedule } from "./monthly-ingestion.js";
 import { refreshStaticProviders } from "./refresh-providers.js";
 import { refreshFoodPOIs } from "./refresh-food-pois.js";
 import { objectDownloadCacheBucket } from "../providers/object-download-cache.js";
-import { germanStaticCatalogueReader } from "../providers/mobilithek/site-inventories.js";
 
 export type MaintenanceJobMode = "monthly-import" | "cleanup" | "report-purge";
 export interface MaintenanceJobConfiguration {
@@ -70,12 +69,7 @@ async function main(): Promise<void> {
         stopped: () => false,
         refresh: async (job) => {
           if (job === "charging-static") {
-            const result = await refreshStaticProviders(pool, process.env.NEXTSTOP_ENVIRONMENT === "staging" ? {
-              readGermanCatalogue: germanStaticCatalogueReader(() => new Date()),
-              reportInventory: (provider, diagnostic) => {
-                process.stdout.write(`${JSON.stringify({ event: "german_site_inventory", provider, ...diagnostic })}\n`);
-              },
-            } : {});
+            const result = await refreshStaticProviders(pool);
             if (result.kind === "retained") throw new Error("Static source unavailable.");
           } else await refreshFoodPOIs(pool);
         },

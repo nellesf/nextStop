@@ -5,6 +5,8 @@ import { buildChargingCampusProjection, buildChargingParkProjection } from "../.
 import type { NormalizedLocationObservation } from "../../src/domain/normalized-charging.js";
 import { AvailabilityContextCodec, CandidateAvailability } from "../../src/application/candidate-availability.js";
 import type { SiteStatusTask } from "../../src/application/site-status-task.js";
+import { RelayError } from "../../src/providers/mobilithek/relay-diagnostics.js";
+import type { GermanSiteReader } from "../../src/persistence/german-site-discovery.js";
 import { publishSiteStatus } from "../../src/jobs/site-status.js";
 import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
@@ -49,7 +51,7 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
     return [response.refreshPending,value.total,value.knownAvailable,value.knownUnavailable,value.unknown];
   };
   const keys = ["DEEBWE9054851","DEEBWE9054852","DEEBWE9054841","DEEBWE9054842"];
-  const catalogueAt = new Date(+now-12*86_400_000);
+  const catalogueAt = new Date(+now-62*86_400_000);
   const previous = randomUUID();
   const publishedAt = new Date(+now-8*3_600_000).toISOString();
   try {
@@ -124,7 +126,118 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
     await complete("first",false);
     assert.deepEqual(await read(partial),[false,2,0,1,1]);
     assert.deepEqual([jobs.length,calls,national],[5,5,0]);
+
+    // A site absent from the directory must be resolvable on the very
+    // first search. Its verified address may persist. Its status must not.
+    await pool.query("DELETE FROM nextstop.german_site_claims WHERE provider_id='enbw' AND location_id='309434'");
+    let lookups = 0, direct = 0;
+    let version = "c".repeat(64), busy = false, conflict = false, outage = false;
+    const readings = () => Promise.resolve(keys.map((providerEVSEKey,i)=>({
+      providerEVSEKey, nativeIdentity:providerEVSEKey,
+      state: i===2 || (i===3 && busy) ? "occupied" as const : "available" as const, observedAt:publishedAt,
+      sourceReference:{providerId:"enbw",sourceRecordId:providerEVSEKey,observedAt:publishedAt,
+        fetchedAt:timestamp,qualityTier:"operator" as const,contentHash:hash},
+    })));
+    const client: GermanSiteReader = {
+      discover(center) {
+        lookups++;
+        assert.deepEqual(center,locations[0]!.coordinate);
+        const site = {providerId:"enbw" as const,locationId:"309434",nativeSiteId:"800004939",operatorName:"ENBW",
+          latitude:48.382057,longitude:10.938308,postalCode:"86165",city:"Augsburg",address:"Südtiroler Straße 1",
+          observedAt:timestamp,fetchedAt:timestamp,contentHash:version,sourceUrl:"https://example.test/locations/309434",
+          points:keys.map((evseKey,i)=>({evseKey,powerKW:i<2 ? 150:300,connector}))};
+        return Promise.resolve({siteInventories:conflict ? [site,{...site,locationId:"309435"}] : [site],
+          fetchedAt:timestamp,geographicClaims:[],observations:readings,
+          sourceRevisions:{enbw:timestamp,chargecloud:timestamp,tesla_de:timestamp,ionity_ecomovement:timestamp,ewe_go:timestamp}});
+      },
+      read(provider,id,_signal,digest) {
+        direct++;
+        assert.deepEqual([provider,id],["enbw","309434"]);
+        if (outage) throw new RelayError("rate_limited","Too many requests.",429);
+        if (digest!==version) throw new RelayError("catalogue_changed","Recheck site.");
+        return readings();
+      },
+    };
+    const check = async (expected:number[], target="german_nearby")=>{
+      const search=request();
+      assert.deepEqual(await read(search),[true,2,0,0,2]);
+      const job=jobs.at(-1)!;
+      assert.equal(job.providerId,target);
+      await publishSiteStatus(pool,job,{german:client,swiss:{readTargeted:()=>assert.fail()},viaFrei:{read:()=>assert.fail()}},
+        error=>{ if (!outage && !(error instanceof RelayError && error.reason==="catalogue_changed")) assert.fail(String(error)); },()=>now);
+      assert.deepEqual(await read(search),[false,2,...expected]);
+      assert.deepEqual(await read(search),[false,2,...expected]);
+    };
+    await check([1,1,0]);
+    const stored = await pool.query("SELECT inventory FROM nextstop.verified_site_bindings WHERE anchor_id=ANY($1::uuid[])",
+      [locations.map(location=>location.id)]);
+    assert.equal(stored.rowCount,1);
+    assert.doesNotMatch(JSON.stringify(stored.rows),/occupied|available|receiptKey|nonce/u);
+    busy=true;
+    await check([0,2,0]);
+    assert.deepEqual([lookups,direct],[1,1]);
+    outage=true;
+    await check([0,0,2]);
+    assert.deepEqual([lookups,direct],[1,2]);
+    outage=false;
+    busy=false;
+    version="d".repeat(64);
+    await check([1,1,0]);
+    assert.deepEqual([lookups,direct],[2,3]);
+    conflict=true;
+    version="e".repeat(64);
+    await check([0,0,2]);
+    assert.deepEqual([lookups,direct],[3,4]);
+    conflict=false;
+    await check([1,1,0]);
+    assert.deepEqual([lookups,direct],[4,4]);
+    // Simulate an old complete directory. Its content hash no longer
+    // describes the site. Correct it on the first attempt and do not send
+    // the superseded request again while the new evidence still matches.
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET native_identity=null,provider_evse_key=null,
+      canonical_evse_identity=null,identity_decision='unresolved' WHERE projection_id=$1 AND location_id=$2`,
+      [projectionId,locations[1]!.id]);
+    const allPoints = keys.map((evseKey,i)=>({evseKey,powerKW:i<2 ? 150:300,connector}));
+    await pool.query(`INSERT INTO nextstop.german_site_inventories
+      (provider_id,location_id,native_site_id,operator_name,postal_code,city,address,latitude,longitude,
+        points,observed_at,fetched_at,source_url,content_hash)
+      VALUES ('enbw','309434','800004939','ENBW','86165','Augsburg','Südtiroler Straße 1',
+        48.382057,10.938308,$1,$2,$2,'https://example.test/locations/309434',$3)`,
+      [JSON.stringify(allPoints),catalogueAt,hash]);
+    await check([1,1,0],"enbw");
+    assert.deepEqual([lookups,direct],[5,5]);
+    busy=true;
+    await check([0,2,0],"enbw");
+    assert.deepEqual([lookups,direct],[5,6]);
+    await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id='enbw' AND location_id='309434'");
+    await check([0,2,0]);
+    assert.deepEqual([lookups,direct],[6,6]);
+
+    // A competing location discovered by an earlier query also counts,
+    // even outside this neighbourhood and before a new national edition.
+    await pool.query(`INSERT INTO nextstop.verified_site_bindings(anchor_id,register_hash,inventory,verified_at)
+      SELECT $1,register_hash,inventory||'{"locationId":"999999"}'::jsonb,verified_at
+        FROM nextstop.verified_site_bindings WHERE anchor_id=$2`,[locations[2]!.id,locations[1]!.id]);
+    await check([0,0,2]);
+    assert.deepEqual([lookups,direct],[6,6]);
+    await pool.query("DELETE FROM nextstop.verified_site_bindings WHERE anchor_id=$1",[locations[2]!.id]);
+    // A duplicate elsewhere in the pinned register defeats a warm match.
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET native_identity=$3,provider_evse_key=$3,
+      canonical_evse_identity=$3,identity_decision='exact' WHERE projection_id=$1 AND location_id=$2`,
+      [projectionId,locations[2]!.id,keys[0]]);
+    await check([0,0,2]);
+    assert.deepEqual([lookups,direct],[6,6]);
+    await pool.query(`UPDATE nextstop.normalized_charging_points SET native_identity=null,provider_evse_key=null,
+      canonical_evse_identity=null,identity_decision='unresolved' WHERE projection_id=$1 AND location_id=$2`,
+      [projectionId,locations[2]!.id]);
+
+    // A register change below the filter invalidates the static binding.
+    await pool.query("UPDATE nextstop.normalized_charging_points SET maximum_power_kw=100 WHERE projection_id=$1 AND location_id=$2",
+      [projectionId,lower.location.id]);
+    await check([0,0,2]);
+    assert.deepEqual([lookups,direct,national],[7,6,0]);
   } finally {
+    await pool.query("DELETE FROM nextstop.verified_site_bindings WHERE anchor_id=ANY($1::uuid[])",[locations.map(l=>l.id)]);
     await pool.query("DELETE FROM nextstop.site_status_receipts WHERE receipt_key=ANY($1)",[jobs.map(j=>j.receiptKey)]);
     await pool.query("DELETE FROM nextstop.availability_snapshots WHERE id=$1",[previous]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id='enbw' AND location_id='309434'");

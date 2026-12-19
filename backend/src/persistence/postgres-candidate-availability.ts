@@ -1,4 +1,4 @@
-import { scopedReadingsSQL, sitePlanSQL, withSiteCatalogues } from "./targeted-sources.js";
+import { localRequestsSQL, scopedReadingsSQL, sitePlanSQL, withSiteCatalogues } from "./targeted-sources.js";
 import type { SiteStatusDispatch, SiteStatusTarget } from "../application/site-status-task.js";
 import { dispatchSiteLookups } from "./site-status-demand.js";
 import type { Pool } from "pg";
@@ -196,6 +196,7 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
     ON membership.projection_id = campus.projection_id AND membership.park_id = campus.park_id
 ), register_memberships AS (
   SELECT locations.id, locations.location_id, point.charging_point_id, location.operator_name, ${germanReadingKeySQL} AS provider_evse_key,
+    point.source_reference->>'confirmedAlternateCableKey' AS alternate_cable_key,
     ${match(pointLiveProvidersSQL("$7","snap.status='active'"))} AS live_provider_ids,
     CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
       WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id
@@ -293,7 +294,7 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
     bool_or(refresh_pending AND known_available + known_unavailable < cardinality(evse_keys)) AS unresolved_pending,
     bool_or(refresh_pending) AS refresh_pending
   FROM viafrei_targets GROUP BY id, operator_name
-), ${scoped ? "" : legacyProviderDemandSQL + ","} candidate_totals AS (
+), ${scoped ? localRequestsSQL : legacyProviderDemandSQL}, candidate_totals AS (
 SELECT selected.id, selected.operator_name, count(*)::int AS total,
   count(*) FILTER (WHERE possible_shared_site IS NULL AND state = 'available')::int AS available,
   count(*) FILTER (WHERE possible_shared_site IS NULL AND state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
@@ -310,15 +311,15 @@ SELECT ${scoped ? `coalesce((SELECT jsonb_agg(q.target ORDER BY q.target) FROM s
     `coalesce(demand.providers, '{}'::text[]) AS "refreshProviders", coalesce(demand.unresolved_providers, '{}'::text[]) AS "unresolvedProviders"`},
   coalesce(candidate.unresolved_swiss, '{}'::text[]) AS "unresolvedSwissEVSEKeys",
   coalesce(site.unresolved_sites, '{}'::uuid[]) AS "unresolvedSiteIds", coalesce(site.unresolved_pending,false) AS "unresolvedSitePending",
-  candidate.available + coalesce(site.available,0) + coalesce(cabinet.available,0) AS "knownAvailable",
-  candidate.unavailable + coalesce(site.unavailable,0) + coalesce(cabinet.unavailable,0) AS "knownUnavailable",
-  least(candidate.observed_at, site.observed_at, cabinet.observed_at) AS "observedAt", site.stale_report_at AS "staleReportAt",
+  candidate.available + coalesce(site.available,0) + coalesce(cabinet.available,0) ${scoped ? "+ coalesce(discovered.available,0)" : ""} AS "knownAvailable",
+  candidate.unavailable + coalesce(site.unavailable,0) + coalesce(cabinet.unavailable,0) ${scoped ? "+ coalesce(discovered.unavailable,0)" : ""} AS "knownUnavailable",
+  least(candidate.observed_at, site.observed_at, cabinet.observed_at${scoped ? ",discovered.observed_at" : ""}) AS "observedAt", site.stale_report_at AS "staleReportAt",
   coalesce(site.refresh_sites, '{}'::uuid[]) AS "refreshSiteIds", coalesce(site.group_sites, '{}'::uuid[]) AS "powerGroupSiteIds",
   coalesce(site.missing_sites, '{}'::uuid[]) AS "missingStatusSiteIds", site.retry_at AS "siteRetryAt",
   coalesce(site.refresh_pending,false) AS "siteRefreshPending"
 FROM candidate_totals candidate LEFT JOIN site_totals site USING (id,operator_name)
   LEFT JOIN possible_shared_totals cabinet USING (id,operator_name)
-  ${scoped ? "" : "LEFT JOIN provider_totals demand USING (id,operator_name)"}`;
+  ${scoped ? "LEFT JOIN local_totals discovered USING (id,operator_name)" : "LEFT JOIN provider_totals demand USING (id,operator_name)"}`;
 }
 
 export const availabilityQuery = buildAvailabilityQuery(false);
