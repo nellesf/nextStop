@@ -27,6 +27,7 @@ import { verifyCircleKCabinetAvailability } from "./circle-k-cabinet-availabilit
 import { verifyCircleKSiteSpellings } from "./circle-k-site-spellings.js";
 import { verifyShellCabinets } from "./shell-cabinet-availability.js";
 import { verifyEweLegacySiteAvailability } from "./ewe-legacy-site-availability.js";
+import { verifyEweMixedSite } from "./ewe-mixed-site.js";
 import { verifyConfirmedOperatorInventoryProjection } from "./confirmed-operator-inventory-projection.js";
 import { verifyReviewedCapacities } from "./reviewed-capacity.js";
 import { verifyConfirmedSiteCapacity } from "./confirmed-site-capacity.js";
@@ -198,6 +199,9 @@ void test(
     });
     await context.test("EWE Go legacy identities can support the complete operator aggregate", async () => {
       await verifyEweLegacySiteAvailability(pool);
+    });
+    await context.test("EWE Go combines retired and anonymous slots only for a complete site", async () => {
+      await verifyEweMixedSite(pool);
     });
     await context.test("Shell proves complete two-outlet cabinets before selecting their power group", async () => {
       await verifyShellCabinets(pool);

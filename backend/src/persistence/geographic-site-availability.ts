@@ -84,8 +84,12 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
   WHERE ((${normalizedSiteText("a.address->>'city'")}=${normalizedSiteText("s.city")}
     AND a.address->>'houseNumber' NOT IN ('','0') AND
     ${normalizedSiteAddress("(a.address->>'street') || ' ' || (a.address->>'houseNumber')")}=${normalizedSiteAddress("s.address")}) IS NOT TRUE
-    OR (${ewePartySQL("a","s")} AND EXISTS (SELECT FROM nextstop.normalized_charging_points p
-      WHERE p.projection_id=$1 AND p.location_id=a.location_id AND ${formerEweIdSQL("p")}))
+    -- Check each installation's pin, including anonymous installations at the
+    -- same register address as a retired EWE ID in the selected park.
+    OR (${ewePartySQL("a","s")} AND EXISTS (SELECT FROM pending_site_locations member
+      JOIN nextstop.normalized_charging_points p ON p.projection_id=$1 AND p.location_id=member.location_id
+      WHERE member.id=a.id AND member.operator_name=a.operator_name
+        AND ${sameRegisterAddress("a.address","member.address")} AND ${formerEweIdSQL("p")}))
     OR (s.provider_id='ionity_ecomovement' AND s.operator_name='Shell Deutschland GmbH' AND s.points->0 ? 'shellCabinet'
       AND EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
         AND p.location_id=a.location_id AND ${shellCabinetIdSQL("p")})))
