@@ -623,7 +623,7 @@ struct RideAvailabilityReading: Equatable, Sendable {
 @MainActor
 private final class AvailabilityPollWindow {
   enum Exhausted: Error { case timeout }
-  private static let queueLifetime: TimeInterval = 40
+  private static let queueLifetime: TimeInterval = 80
   private static let workerLifetime: TimeInterval = 40
   private static let transportAllowance: TimeInterval = 10
   static let finalResponseAllowance = transportAllowance / 2
@@ -867,7 +867,7 @@ private final class SearchAvailabilityLookup {
           let latest = window.remaining - AvailabilityPollWindow.finalResponseAllowance
           // Once the last useful poll has returned, never launch another
           // request just because a fraction of a second remains.
-          guard latest >= Self.pendingDelays[0] else {
+          guard latest >= max(serverDelay, Self.pendingDelays[0]) else {
             timedOut = true
             failed.insert(selection)
             schedule[selection] = nil
