@@ -2,7 +2,7 @@ import { needsGeographicProof, readGeographicSite } from "./geographic-site.js";
 import { eroundDirectoryTarget, eroundInventoryHash } from "./eround-directory.js";
 import { autostromInventoryHash, autostromOperator } from "./eround-seeds.js";
 import { eroundCatalogueTransferMilliseconds, eroundRegisterCheckMilliseconds } from "./eround-publication.js";
-import { candidateLimit, coordinate, couldBelongToOperator, identifiesTarget, namedDirectoryTarget, readObservation, searchRows, singleCandidate,
+import { candidateLimit, coordinate, couldBelongToOperator, coversEDRIAddress, identifiesTarget, namedDirectoryTarget, readObservation, searchRows, singleCandidate,
   type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { readPowerGroups } from "./power-groups.js";
 import { TemporaryViaFreiFailure, ViaFreiTransport } from "./transport.js";
@@ -67,12 +67,13 @@ export class ViaFreiClient {
       const rows = searchRows(result);
       if (needsGeographicProof(site)) return await readGeographicSite(site, rows, this.transport, deadline, this.now);
       const saturated = rows.length >= candidateLimit;
-      // Operator filtering omits anonymous sites, which may be legitimate EDRI candidates.
-      if (saturated && site.operator !== "jet") throw new Error("ViaFrei neighbourhood is incomplete.");
+      if (saturated && site.operator === "edri" && !coversEDRIAddress(rows, site)) {
+        throw new Error("ViaFrei neighbourhood is incomplete.");
+      }
       let row = singleCandidate(rows, site);
       if (rows.length !== 1) {
         let target = row ? { ...coordinate(row), siteId: row.siteId } : null;
-        if (saturated) {
+        if (saturated && site.operator === "jet") {
           if (!row && rows.some(other => couldBelongToOperator(other, site))) throw new Error("ViaFrei neighbourhood is incomplete.");
           const directory = await this.transport.search(site, candidateLimit, deadline, "JET");
           const verified = namedDirectoryTarget(directory, site);

@@ -120,6 +120,41 @@ void test("an anonymous EDRI operator label needs an isolated pair of EDRI sourc
   assert.equal(await client.read({ ...identity, total: 7 }), null);
 });
 
+void test("Karlsfeld EDRI uses a full nearest-first list only when it covers the complete identity radius", async () => {
+  const request: ViaFreiSite = { operator: "edri", registerOperator: "E.ON Drive Infrastructure GmbH",
+    city: "Karlsfeld", postalCode: "85757", address: "Dr.-Ernst-Zimmermann-Allee 5", registerHouseNumber: "5",
+    latitude: 48.225324, longitude: 11.480175, total: 8 };
+  const edri = { ...jet, siteId: "2720", siteIds: ["2720"], operator: null, lat: request.latitude, lon: request.longitude,
+    address: { street: request.address, number: null, city: "Karlsfeld (München)", postcode: request.postalCode },
+    connectors: [{ type: "CCS2", powerKw: 500, count: 7 }, { type: "MCS", powerKw: 500, count: 1 }],
+    status: { ...jet.status, free: 6, occupied: 1, outOfOrder: 1, stale: false } };
+  const neighbours = Array.from({length: 9}, (_, i) => ({ siteId: String(i), siteIds: [String(i)], fromRegister: true,
+    lat: edri.lat + 0.0038 + i * 0.00055, lon: edri.lon }));
+  const crowded = result([edri,...neighbours]);
+  const isolated = result([edri], edriAttribution);
+  const success = mock([crowded,isolated]);
+  const reading = await success.client.read(request);
+  assert.ok(reading);
+  assert.deepEqual([reading.sourceRecordId,reading.knownAvailable,reading.knownUnavailable,reading.unknown], ["2720",6,2,0]);
+  assert.deepEqual(success.requests.filter(r => r.method === "tools/call").map(r => r.params.arguments), [10,1].map(limit =>
+    ({lat:edri.lat,lon:edri.lon,radius_km:1,limit,language:"de"})));
+  for (const others of [
+    neighbours.map(r => ({ ...r, lat: edri.lat + 0.0016 })), // A folded group could still extend inside 100 m.
+    [{...neighbours[0],lat:edri.lat + 0.0012,siteIds:["0","other"]},...neighbours.slice(1)],
+    neighbours.map(r => ({ ...r, lat: edri.lat + 0.02 })),
+  ]) {
+    const unsafe = mock([result([edri,...others])]);
+    await assert.rejects(unsafe.client.read(request), /incomplete/u);
+    assert.equal(unsafe.requests.length,3);
+  }
+  const rival = { ...edri, siteId:"new", siteIds:["new"] };
+  assert.equal(await mock([result([edri,rival,...neighbours])]).client.read(request), null);
+  for (const invalid of [result([edri]), result([rival],edriAttribution),
+    result([{...edri,lat:edri.lat+0.0001}],edriAttribution), result([{...edri,siteIds:["2720","other"]}],edriAttribution)]) {
+    assert.equal(await mock([crowded,invalid]).client.read(request),null);
+  }
+});
+
 void test("a saturated JET neighbourhood needs the same unique site in a complete brand directory and isolated source", async () => {
   const crowded = result([jet, ...Array.from({ length: 9 }, () => ({ fromRegister: true }))]);
   const directory = { siteId: "afir_monta_stat:" + jet.siteId, operator: "JET Strom", lat: jet.lat, lon: jet.lon };
@@ -401,6 +436,18 @@ void test("vaylens resolves a public LEW directory ID before using the isolated 
   const ambiguous = mock([result([...fixture.directory,competing])]);
   assert.equal(await ambiguous.client.read(request),null);
   assert.equal(ambiguous.requests.filter(x=>x.method==="tools/call").length,1);
+
+  // Winterbruckenweg 66 has its own LEW ID and an identical pin. Its two
+  // 200 kW reports cannot establish availability for the 300 kW register pair.
+  const otherPoint = { installationId:"1118522", latitude:48.406466, longitude:10.952034, powerKW:300,
+    connectors:[{sourceValue:registerCCS,maximumPowerKW:300}] };
+  const other = { ...request, ...otherPoint, address:"Winterbruckenweg 66", registerPoints:[otherPoint,otherPoint] };
+  const siteId = "891f8fc4-34a4-4f31-a8d6-52a4f6c58879";
+  const otherRow = { ...row, siteId, siteIds:[siteId], lat:other.latitude, lon:other.longitude,
+    address:{...row.address,street:other.address},maxPowerKw:200,connectors:[{type:"CCS2",powerKw:200,count:2}] };
+  assert.equal(await mock([directory,{...isolated,sites:[otherRow]}]).client.read(other),null);
+  const matching = {...otherRow,maxPowerKw:300,connectors:[{type:"CCS2",powerKw:300,count:2}]};
+  assert.ok(await mock([directory,{...isolated,sites:[matching]}]).client.read(other));
 });
 
 void test("the LEW directory distinguishes adjacent 150 and 22 kW installations only with two independent matching register pins", async () => {

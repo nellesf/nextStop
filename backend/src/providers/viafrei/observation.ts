@@ -1,4 +1,4 @@
-import { viaFreiSources as sources, type ViaFreiOperator } from "./sources.js";
+import { viaFreiRadiusKm, viaFreiSources as sources, type ViaFreiOperator } from "./sources.js";
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { germanGeographicMatchRadiusMeters } from "../../domain/live-provider.js";
 import { digest, list, record, sourceInstant } from "../mobilithek/observations.js";
@@ -82,6 +82,9 @@ export type SiteRow = Readonly<Record<string, unknown>>;
 const maxIdentityDistanceM = 100;
 const maxEVSEs = 256;
 export const candidateLimit = 10;
+// ViaFrei limits lines, nearest first. Places up to 50 m from a line's anchor
+// can be folded on opposite sides, so allow 100 m for the full group.
+export const foldedGroupDiameterM = 100;
 
 function text(value: unknown): string {
   if (typeof value !== "string" || value.length > 256 || /\p{Cc}/u.test(value)) throw new Error("Invalid ViaFrei text.");
@@ -99,8 +102,28 @@ export function coordinate(row: SiteRow): GeographicCoordinate {
 export function searchRows(result: SiteRow): readonly SiteRow[] {
   const rows = list(result.sites);
   // The documented limit counts displayed lines, and several site records can belong to one line.
-  if (result.radiusKm !== 1 || rows.length > 256) throw new Error("Invalid ViaFrei site list.");
+  if (result.radiusKm !== viaFreiRadiusKm || rows.length > 256) throw new Error("Invalid ViaFrei site list.");
   return rows.map(record);
+}
+
+/** A returned line wholly beyond the required radius proves that the nearest
+ * lines include that radius, even if the 1 km response itself is truncated. */
+export function coversRadius(rows: readonly SiteRow[], site: GeographicCoordinate, radius = maxIdentityDistanceM): boolean {
+  return rows.length < candidateLimit || rows.some(row =>
+    geodesicDistanceMeters(site, coordinate(row)) > radius + foldedGroupDiameterM);
+}
+
+// An operator filter would discard anonymous Ampeco locations. Require the
+// unfiltered directory to cover the address match and reveal individual IDs
+// for every nearby group that might conceal a competitor.
+export function coversEDRIAddress(rows: readonly SiteRow[], site: ViaFreiSite): boolean {
+  return rows.every(row => {
+    if (typeof row.lat !== "number" || typeof row.lon !== "number") return false;
+    const distance = geodesicDistanceMeters(site, coordinate(row));
+    if (distance > viaFreiRadiusKm * 1000 + foldedGroupDiameterM) return false;
+    return distance > maxIdentityDistanceM + foldedGroupDiameterM ||
+      (typeof row.siteId === "string" && Array.isArray(row.siteIds) && row.siteIds.length === 1 && row.siteIds[0] === row.siteId);
+  }) && coversRadius(rows, site);
 }
 
 export function matchesOperatorLabel(label: unknown, site: ViaFreiSite): boolean {
@@ -243,13 +266,7 @@ function hasVaylensAndRegister(result: SiteRow): boolean {
 export function namedDirectoryTarget(result: SiteRow, site: ViaFreiSite): DirectoryTarget | null {
   if (site.operator !== "jet" && site.operator !== "vaylens") return null;
   const rows = searchRows(result);
-  if (rows.length >= candidateLimit) {
-    // The operator directory lists nearest groups first and folds places within 50 m.
-    // Even the closest possible edge of this returned group must be outside our radius.
-    const foldedGroupDiameterM = 100;
-    if (site.operator !== "vaylens" || !rows.some(row =>
-      geodesicDistanceMeters(site, coordinate(row)) > maxIdentityDistanceM + foldedGroupDiameterM)) return null;
-  }
+  if (rows.length >= candidateLimit && (site.operator !== "vaylens" || !coversRadius(rows, site))) return null;
   const isRegister = (row: SiteRow) => typeof row.siteId === "string" && row.siteId.startsWith("bnetza_lsr:");
   const close = (row: SiteRow) => geodesicDistanceMeters(site,coordinate(row)) <= maxIdentityDistanceM;
   const nearby = rows.filter(row => {

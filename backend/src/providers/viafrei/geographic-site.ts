@@ -2,14 +2,10 @@ import { createHash } from "node:crypto";
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
 import { list, record } from "../mobilithek/observations.js";
-import { candidateLimit, coordinate, identifiesTarget, matchesOperatorLabel, readObservation, searchRows,
+import { coordinate, coversRadius, foldedGroupDiameterM, identifiesTarget, matchesOperatorLabel, readObservation, searchRows,
   type SiteRow, type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
 import { registerCCS } from "./reviewed-site-addresses.js";
 import type { ViaFreiTransport } from "./transport.js";
-
-// The documented nearest-first limit counts lines. Sites within 50 m of a line's
-// anchor may be folded on opposite sides, giving a conservative 100 m diameter.
-const foldedGroupDiameterM = 100;
 
 export function needsGeographicProof(site: ViaFreiSite): boolean {
   const house = site.registerHouseNumber;
@@ -86,7 +82,7 @@ export async function readGeographicSite(site: ViaFreiSite, rows: readonly SiteR
     const registerPinIds = new Set<string>();
     const pins = [site, ...points, sourcePin];
     const radius = germanLiveSiteMatchRadiusMeters + Math.max(...pins.map(p => geodesicDistanceMeters(p, site)));
-    if (rows.length >= candidateLimit && !rows.some(row => geodesicDistanceMeters(site, coordinate(row)) > radius + foldedGroupDiameterM)) return null;
+    if (!coversRadius(rows, site, radius)) return null;
     for (const other of rows) {
       if (other === target) continue;
       const ids = Array.isArray(other.siteIds) ? other.siteIds : [];

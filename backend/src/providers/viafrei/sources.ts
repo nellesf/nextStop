@@ -1,6 +1,9 @@
 const cc0 = "CC0 1.0";
 const openData = "LICENSE_FREE_USE_OPEN_DATA";
 
+/** Minimum radius supported by ViaFrei's find_charging_station. */
+export const viaFreiRadiusKm = 1;
+
 // Verify both source offers and their separate distribution terms on each isolated response.
 export const viaFreiSources = {
   jet: {

@@ -1,5 +1,6 @@
 import { record } from "../mobilithek/observations.js";
 import type { GeographicCoordinate } from "../../domain/geodesy.js";
+import { viaFreiRadiusKm } from "./sources.js";
 
 const endpoint = "https://mcp.viafrei.de/mcp";
 const protocol = "2025-03-26";
@@ -135,7 +136,7 @@ export class ViaFreiTransport {
     const id = ++this.nextId;
     // Only public infrastructure coordinates leave nextStop. Use the documented minimum radius.
     const response = await this.post({ id, method: "tools/call", params: { name: "find_charging_station",
-      arguments: { lat: site.latitude, lon: site.longitude, radius_km: 1, limit, language: "de", ...(operator && {operator}),
+      arguments: { lat: site.latitude, lon: site.longitude, radius_km: viaFreiRadiusKm, limit, language: "de", ...(operator && {operator}),
         ...(minimumPowerKW !== undefined && { min_power_kw: minimumPowerKW }) } } }, signal, session);
     const call = record(await responseResult(response, id));
     if (call.isError === true) throw new Error("ViaFrei could not complete its search.");
