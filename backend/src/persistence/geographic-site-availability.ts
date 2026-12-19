@@ -3,12 +3,18 @@ import { shellCabinetIdSQL } from "./shell-cabinet-availability.js";
 import { circleKBareSerialSQL } from "./circle-k-cabinet-availability.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
 import { ewePartySQL, formerEweIdSQL } from "./ewe-site-availability.js";
-import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
+import { germanCrossPostcodeMatchRadiusMeters, germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { normalizedSiteAddress, normalizedSiteOperator as operator, normalizedSiteText, sameSiteOperator } from "./german-site-matching.js";
 
 const point = (site: string) => `ST_SetSRID(ST_MakePoint(${site}.longitude,${site}.latitude),4326)::geography`;
 const close = (left: string, right: string, meters: number) => `ST_DWithin(${left},${right},${meters})`;
+// Keep the outer radius indexable. Every installation must independently
+// satisfy the tighter limit when crossing a postcode boundary.
+const closeToSite = (member: string) => `(${close(member+".coordinate",point("s"),germanGeographicMatchRadiusMeters)}
+  AND (${member}.address->>'postalCode'=s.postal_code OR
+    (${member}.address->>'postalCode' ~ '^[0-9]{5}$' AND s.postal_code ~ '^[0-9]{5}$'
+      AND ${close(member+".coordinate",point("s"),germanCrossPostcodeMatchRadiusMeters)})))`;
 const nearEither = (coordinate: string) => `(${close(coordinate,point("s"),germanLiveSiteMatchRadiusMeters)}
   OR ${close(coordinate,"a.coordinate",germanLiveSiteMatchRadiusMeters)})`;
 const civicAddress = (address: string) => normalizedSiteAddress(`coalesce(${address}->>'street','') || ' ' || coalesce(${address}->>'houseNumber','')`);
@@ -79,11 +85,10 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
 ), geographic_anchors AS MATERIALIZED (
   SELECT a.id,a.location_id AS anchor,a.address AS register_address,a.coordinate AS register_coordinate,s.provider_id,s.location_id
   FROM geographic_inputs a JOIN nextstop.german_site_inventories s
-    ON s.geographic_unique AND s.postal_code=a.address->>'postalCode'
-    AND ${close("a.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
+    ON s.geographic_unique AND ${closeToSite("a")}
     AND (${legalName("a.operator_name")}=${legalName("s.operator_name")} OR ${dedicatedParty})
     AND ${operator("s.operator_name")} NOT IN ('','unknown','unbekannt')
-  WHERE ((${normalizedSiteText("a.address->>'city'")}=${normalizedSiteText("s.city")}
+  WHERE ((a.address->>'postalCode'=s.postal_code AND ${normalizedSiteText("a.address->>'city'")}=${normalizedSiteText("s.city")}
     AND a.address->>'houseNumber' NOT IN ('','0') AND
     ${normalizedSiteAddress("(a.address->>'street') || ' ' || (a.address->>'houseNumber')")}=${normalizedSiteAddress("s.address")}) IS NOT TRUE
     -- Check each installation's pin, including anonymous installations at the
@@ -114,7 +119,7 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
     WHERE other.projection_id=$1 AND other.active AND other.source_reference->>'providerId'='${register}'
       AND ${nearEither("other.coordinate")} AND ${sameSiteOperator(operator("a.operator_name"),operator("other.operator_name"))}
       AND (other.operator_name<>a.operator_name OR NOT (${linkedRegisterAddress("a.id","a","other")})
-        OR NOT ${close("other.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
+        OR ${closeToSite("other")} IS NOT TRUE
         OR NOT EXISTS (SELECT FROM locations member WHERE member.id=a.id AND member.location_id=other.location_id))
   ) AND NOT EXISTS (
     SELECT FROM quarantined_register_locations claim
@@ -143,6 +148,6 @@ export const geographicSiteAnchorsSQL = `quarantined_register_locations AS MATER
 
 export const matchesGeographicRegisterSQL = `EXISTS (SELECT FROM geographic_anchors a
   WHERE a.id=scope.id AND (a.provider_id,a.location_id)=(s.provider_id,s.location_id)
-    AND ${close("l.coordinate",point("s"),germanGeographicMatchRadiusMeters)}
+    AND ${closeToSite("l")}
     AND EXISTS (SELECT FROM (SELECT a.anchor AS location_id,a.register_address AS address,
       a.register_coordinate AS coordinate) anchor WHERE ${linkedRegisterAddress("a.id","anchor","l")}))`;

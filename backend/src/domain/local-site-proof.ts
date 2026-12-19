@@ -1,7 +1,9 @@
 import type { GeographicCoordinate } from "./geodesy.js";
+import { ccsAccessoryFloor } from "./ccs-accessory.js";
 import { dedicatedGermanOperatorLabels } from "./german-operator-labels.js";
 import {
-  germanLiveSiteMatchRadiusMeters as radius, type GermanGeographicClaim, type GermanInventoryConnector,
+  germanCrossPostcodeMatchRadiusMeters, germanLiveSiteMatchRadiusMeters as radius,
+  type GermanGeographicClaim, type GermanInventoryConnector,
   type GermanSiteInventory,
 } from "./live-provider.js";
 import { near, party, potentiallySameOperator, words } from "./motorway-operator-neighbours.js";
@@ -29,19 +31,37 @@ const text = (value: string) => value.toLowerCase().replaceAll("ß","ss").trim()
 const address = (value: string) => text(value).replace(/^(\d+[a-z]?) ([^\d].*)$/u,"$2 $1")
   .replace(/str\.(?= \d)/u,"strasse").replace(/ (\d+) ([a-z])$/u," $1$2");
 
+const legalName = (name:string) => party(name).replace(/ (deutschland|germany)$/u,"");
+const registerAddress = (row:RegisterOutlet) => address(row.street+" "+row.number);
+
 function agrees(row: RegisterOutlet, site: GermanSiteInventory) {
   const dedicated = dedicatedGermanOperatorLabels.find(rule => rule.registered === row.operator && rule.provider === site.providerId);
-  return !!row.street && !!row.number && row.number !== "0" && !!row.city && row.postal === site.postalCode &&
-    text(row.city) === text(site.city) && address(row.street+" "+row.number) === address(site.address) &&
-    near(row,site,radius) && !["","unbekannt","unknown"].includes(party(row.operator)) &&
-    (party(row.operator) === party(site.operatorName) || (dedicated && words(site.operatorName) === words(dedicated.label) &&
+  const place = row.postal === site.postalCode
+    ? !!row.street && !!row.number && row.number !== "0" && !!row.city && text(row.city) === text(site.city) &&
+      registerAddress(row) === address(site.address) && near(row,site,radius)
+    : !site.repairedPostcode && !!row.city && !!row.street && !!row.number &&
+      /^\d{5}$/u.test(row.postal) && /^\d{5}$/u.test(site.postalCode) &&
+      near(row,site,germanCrossPostcodeMatchRadiusMeters);
+  return place && !["","unbekannt","unknown"].includes(legalName(row.operator)) &&
+    (legalName(row.operator) === legalName(site.operatorName) || (dedicated && words(site.operatorName) === words(dedicated.label) &&
       site.points.every(p => p.evseKey.startsWith(dedicated.issuer))));
+}
+
+// Do not combine different register sites even when their pins coincide.
+function sameSite(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
+  const first = rows[0];
+  return first && rows.every(row => agrees(row,site) && row.operator === first.operator &&
+    row.postal === first.postal && text(row.city) === text(first.city) && registerAddress(row) === registerAddress(first));
+}
+
+function publishedConnectors(point: GermanSiteInventory["points"][number]) {
+  return point.connectors ?? (point.connector ? [{sourceValue:point.connector,maximumPowerKW:point.powerKW}] : []);
 }
 
 function sameEquipment(row: RegisterOutlet, point: GermanSiteInventory["points"][number]) {
   if (row.power !== point.powerKW || point.circleKCabinet || ("plenitudeCable" in point && point.plenitudeCable) ||
       ("shellCabinet" in point && point.shellCabinet)) return false;
-  const source = point.connectors ?? [{sourceValue:point.connector,maximumPowerKW:point.powerKW}];
+  const source = publishedConnectors(point);
   const standards = (c: readonly GermanInventoryConnector[]) => c.map(v=>v.sourceValue).sort().join("|");
   return standards(source) === standards(row.connectors) && source.some(a=>a.maximumPowerKW===row.power &&
     row.connectors.some(b=>a.sourceValue===b.sourceValue && b.maximumPowerKW===row.power));
@@ -72,7 +92,7 @@ function coversAnonymous(rows: readonly RegisterOutlet[], points: GermanSiteInve
 // assignment. Match identified points first. No cable or issuer substitutions.
 export function provesLocalSite(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
   if (!rows.length || rows.length > maximumLocalSiteOutlets || rows.length !== site.points.length ||
-    new Set(rows.map(row => row.id)).size !== rows.length || !rows.every(row => agrees(row, site))) return false;
+    new Set(rows.map(row => row.id)).size !== rows.length || !sameSite(rows, site)) return false;
   const remaining = new Map(site.points.map(p=>[p.evseKey,p]));
   if (remaining.size!==rows.length) return false;
   for (const row of rows) {
@@ -92,27 +112,43 @@ export function provesLocalSite(rows: readonly RegisterOutlet[], site: GermanSit
 export function provenPowerFloor(rows: readonly RegisterOutlet[], site: GermanSiteInventory): number | undefined {
   if (provesLocalSite(rows, site)) return 0;
   if (!rows.length || rows.length > maximumLocalSiteOutlets || site.points.length > maximumLocalSiteOutlets ||
-      new Set(rows.map(r => r.id)).size !== rows.length || !rows.every(r => agrees(r, site))) return;
+      new Set(rows.map(r => r.id)).size !== rows.length || !sameSite(rows, site)) return;
   const source = new Map(site.points.map(p => [p.evseKey, p]));
   const claimed = new Set<string>();
   if (source.size !== site.points.length || site.points.some(p => p.circleKCabinet || "plenitudeCable" in p || "shellCabinet" in p)) return;
+  let floor = 0;
   for (const row of rows) {
     if (row.key === null && row.native === null && row.decision === "unresolved") continue;
     const point = row.key && source.get(row.key);
-    if (!point || claimed.has(point.evseKey) || !provesLocalSite([row], {...site, points:[point]})) return;
+    if (!point || claimed.has(point.evseKey) || !row.native || row.decision !== "exact" ||
+        !/^[a-z0-9*]+$/iu.test(row.native) || row.native.replaceAll("*","").toUpperCase() !== row.key ||
+        row.power !== point.powerKW) return;
+    if (!sameEquipment(row,point)) {
+      const registerFloor = ccsAccessoryFloor(row.connectors,row.power);
+      const publishedFloor = ccsAccessoryFloor(publishedConnectors(point),point.powerKW);
+      if (registerFloor === undefined || publishedFloor === undefined) return;
+      floor = Math.max(floor,registerFloor,publishedFloor);
+    }
     claimed.add(point.evseKey);
   }
   const byPower = Map.groupBy(rows, r => r.power);
   const published = Map.groupBy(site.points, p => p.powerKW);
   const ratings = [...new Set([...byPower.keys(), ...published.keys()])].sort((a,b) => b-a);
-  const ccs = "DC Fahrzeugkupplung Typ Combo 2 (CCS)";
   for (const power of ratings) {
+    if (power <= floor) break;
     const group = byPower.get(power) ?? [];
     const points = published.get(power) ?? [];
-    if (!group.every(r => r.connectors.length === 1 && r.connectors[0]?.sourceValue === ccs) ||
-        !provesLocalSite(group, {...site, points})) return power === ratings[0] ? undefined : power;
+    const limits = [
+      ...group.map(r => ccsAccessoryFloor(r.connectors,power)),
+      ...points.map(p => ccsAccessoryFloor(publishedConnectors(p),power)),
+    ];
+    if (group.length !== points.length || limits.some(v => v === undefined) ||
+        (group.some(r => r.connectors.length > 1) && site.points.some(p => p.connector === "DC CHAdeMO"))) {
+      return power === ratings[0] ? undefined : power;
+    }
+    for (const limit of limits) floor = Math.max(floor,limit!);
   }
-  return;
+  return floor || undefined;
 }
 
 export function uniqueLocalSite(anchor: RegisterOutlet, rows: readonly RegisterOutlet[],

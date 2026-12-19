@@ -104,8 +104,7 @@ pending_site_locations AS MATERIALIZED (
   SELECT a.id, a.location_id AS anchor, a.operator_name, s.provider_id, s.location_id, s.points,
     geo.anchor IS NOT NULL AS geographic
   FROM unresolved_locations a JOIN nextstop.german_site_inventories s
-    ON s.postal_code=a.address->>'postalCode'
-    AND ${withinSite("a","s")}
+    ON ${withinSite("a","s")}
     AND ${availabilityOperatorMatch("a","s")}
   LEFT JOIN geographic_anchors geo ON geo.id=a.id AND geo.anchor=a.location_id
     AND (geo.provider_id,geo.location_id)=(s.provider_id,s.location_id)

@@ -201,7 +201,8 @@ export class GermanSiteCatalogue {
         inventory.map(p => ({ evseKey: p.evseKey, powerKW: p.powerKW, connector: p.connectors[0]!.sourceValue,
           ...(plenitudeCables ? { plenitudeCable: true as const } : {}) }));
     }
-    const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address, latitude, longitude, points };
+    const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address,
+      latitude, longitude, points, ...(shortGermanCode ? { repairedPostcode: true as const } : {}) };
     this.inventories.push({ ...identity, ...(shortGermanCode ? { geographicUnique: false } : {}), observedAt: this.staticTime, fetchedAt,
       sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId,
       contentHash: digest(circleK || verifiedBrand || reviewedOwner ? { ...identity, relayOperator, owner: fields(site.owner).name } : identity) });

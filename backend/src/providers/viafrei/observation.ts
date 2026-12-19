@@ -2,7 +2,7 @@ import { viaFreiRadiusKm, viaFreiSources as sources, type ViaFreiOperator } from
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { germanGeographicMatchRadiusMeters } from "../../domain/live-provider.js";
 import { digest, list, record, sourceInstant } from "../mobilithek/observations.js";
-import { registerCCS, reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
+import { accessoryPower, reviewedRegisterAddress, type RegisterSitePoint } from "./reviewed-site-addresses.js";
 import type { IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
 
 import type { ERoundMeteredPair } from "../../domain/normalized-charging.js";
@@ -56,6 +56,10 @@ export interface ViaFreiObservation {
   }[];
   readonly meteredPair?: ERoundMeteredPair;
   readonly geographicSite?: GeographicCoordinate;
+  /** A different source postcode requires the tighter radius on every poll. */
+  readonly geographicPostcode?: string;
+  /** A lower-rated accessory is immaterial only above its own rating. */
+  readonly accessoryPowerKW?: number;
   /** Digest of the independent catalogue used to identify an anonymous source site. */
   readonly inventoryHash?: string;
   readonly catalogueHash?: string;
@@ -375,19 +379,22 @@ export function readObservation(site: ViaFreiSite, row: SiteRow, result: SiteRow
     minimumReportedPowerKW = Math.min(minimumReportedPowerKW, Math.floor(power));
   }
   if (connectorCount !== total) return null;
-  if (site.operator === "vaylens") {
+  const points = site.registerPoints;
+  let accessoryPowerKW: number | undefined;
+  if (site.operator === "vaylens" || ((site.operator === "jet" || site.operator === "edri") &&
+      points?.some(point => point.connectors.length > 1))) {
     // These location reports give one maximum per connector standard. For a homogeneous
     // register site we can prove every selected outlet has exactly that power and standard.
     const plugs = list(row.connectors);
-    const points = site.registerPoints;
     if (!points || points.length !== total || plugs.length !== 1 || record(plugs[0]).type !== "CCS2" ||
-        row.maxPowerKw !== minimumReportedPowerKW || !points.every(p => p.powerKW === minimumReportedPowerKW &&
-          p.connectors.length === 1 && p.connectors[0]?.sourceValue === registerCCS &&
-          p.connectors[0].maximumPowerKW === p.powerKW)) return null;
+        row.maxPowerKw !== minimumReportedPowerKW || !points.every(p => p.powerKW === minimumReportedPowerKW)) return null;
+    accessoryPowerKW = accessoryPower(points);
+    if (accessoryPowerKW === undefined || (site.operator === "vaylens" && accessoryPowerKW > 0)) return null;
   }
   const observedAt = sourceInstant(status.observedAt, fetchedAt);
   const sourceRecordId = text(row.siteId);
   return { providerId: "viafrei", operator: site.operator, knownAvailable, knownUnavailable, unknown, total,
+    ...(accessoryPowerKW ? { accessoryPowerKW } : {}),
     minimumReportedPowerKW, stale: status.stale, observedAt, fetchedAt, sourceRecordId,
     sourceUrl: "https://mobilithek.info/offers/" + sources[site.operator].dynamic, attribution: result.attribution,
     contentHash: digest({ siteId: sourceRecordId, status, connectors: row.connectors, attribution: result.attribution }) };

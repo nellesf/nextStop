@@ -3,6 +3,8 @@ import type { AvailabilityState, SourceReference } from "./normalized-charging.j
 export const germanLiveProviderIds = ["chargecloud", "tesla_de", "ewe_go", "enbw", "ionity_ecomovement"] as const;
 export const germanLiveSiteMatchRadiusMeters = 200;
 export const germanGeographicMatchRadiusMeters = 50;
+/** A different valid German postcode requires an isolated, nearly coincident site. */
+export const germanCrossPostcodeMatchRadiusMeters = 10;
 /** Unconfirmed attempts are retried only on subsequent demand, never on a timer. */
 export const unconfirmedCatalogueRetrySeconds = 300;
 export type GermanLiveProviderId = typeof germanLiveProviderIds[number];
@@ -59,6 +61,8 @@ export interface GermanSiteInventory {
   readonly nativeSiteId: string;
   readonly operatorName: string;
   readonly postalCode: string;
+  /** A repaired leading zero is usable only with independent address or ID proof. */
+  readonly repairedPostcode?: true;
   readonly city: string;
   readonly address: string;
   readonly latitude: number;

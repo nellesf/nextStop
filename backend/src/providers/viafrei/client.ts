@@ -1,4 +1,6 @@
 import { needsGeographicProof, readGeographicSite } from "./geographic-site.js";
+import { geodesicDistanceMeters } from "../../domain/geodesy.js";
+import { germanCrossPostcodeMatchRadiusMeters } from "../../domain/live-provider.js";
 import { eroundDirectoryTarget, eroundInventoryHash } from "./eround-directory.js";
 import { autostromInventoryHash, autostromOperator } from "./eround-seeds.js";
 import { eroundCatalogueTransferMilliseconds, eroundRegisterCheckMilliseconds } from "./eround-publication.js";
@@ -49,10 +51,13 @@ export class ViaFreiClient {
         const rows = searchRows(result);
         const row = rows.length === 1 ? singleCandidate(rows, verifiedSite, target.siteId) : null;
         if (!row || !identifiesTarget(row, target) || !target.matchesEquipment(row)) return null;
+        if (site.postalCode !== target.postalCode && geodesicDistanceMeters(site,coordinate(row)) > germanCrossPostcodeMatchRadiusMeters) return null;
         const observation = readObservation(verifiedSite, row, result, this.now().toISOString());
         if (!observation) return null;
         const inventoryHash = site.registerOperator === autostromOperator ? autostromInventoryHash : eroundInventoryHash;
-        const full = { ...observation, ...(site.meteredPair ? {meteredPair: site.meteredPair} : {}), inventoryHash, ...(target.catalogueHash ? {catalogueHash:target.catalogueHash} : {}) };
+        const full = { ...observation, ...(site.meteredPair ? {meteredPair: site.meteredPair} : {}), inventoryHash,
+          ...(target.accessoryPowerKW ? {accessoryPowerKW:target.accessoryPowerKW} : {}),
+          ...(target.catalogueHash ? {catalogueHash:target.catalogueHash} : {}) };
         if (!site.includePowerGroups) return full;
         return await readPowerGroups(verifiedSite, row, full, this.transport, deadline, this.now, target.verifiedOutlets);
       }
@@ -77,6 +82,10 @@ export class ViaFreiClient {
         throw new Error("ViaFrei neighbourhood is incomplete.");
       }
       let row = singleCandidate(rows, site);
+      if (!row && site.verifyGeographicSite) {
+        const verified = await readGeographicSite(site, rows, this.transport, deadline, this.now);
+        if (verified || !saturated || site.operator !== "jet") return verified;
+      }
       if (rows.length !== 1) {
         let target = row ? { ...coordinate(row), siteId: row.siteId } : null;
         if (saturated && site.operator === "jet") {

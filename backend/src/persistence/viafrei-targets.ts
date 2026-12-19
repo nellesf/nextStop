@@ -1,5 +1,5 @@
 import { meteredPairCacheSQL, pairMarker } from "./eround-metered-pair-availability.js";
-import { germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
+import { germanCrossPostcodeMatchRadiusMeters, germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
 import { availabilityLimits } from "../application/candidate-availability.js";
 import { viaFreiCachedPin, viaFreiGeographicSiteSQL } from "./viafrei-geographic-site.js";
 import { eroundInstallationIds, eroundInventoryHash, eroundOperatorNames, eroundOutletIds } from "../providers/viafrei/eround-directory.js";
@@ -89,8 +89,8 @@ const registerSite = (extraColumns = "") => `SELECT count(*)::int AS total, min(
          AND bool_and(ST_Equals(l.coordinate::geometry,a.coordinate::geometry))))))`;
 const missingNumber = `coalesce(trim(a.address->>'houseNumber'),'') IN ('','0')`;
 const operatorForAnchor = `CASE WHEN inv.metered_pair IS NOT NULL THEN 'eround' ELSE ${viaFreiOperatorSQL('a.operator_name')} END`;
-const geography = (pin: string, at: string, distantRegisterIds?: string) =>
-  viaFreiGeographicSiteSQL('a.projection_id','inv.location_ids','a.operator_name',operatorForAnchor,pin,at,distantRegisterIds);
+const geography = (pin: string, at: string, distantRegisterIds?: string, radius?: string) =>
+  viaFreiGeographicSiteSQL('a.projection_id','inv.location_ids','a.operator_name',operatorForAnchor,pin,at,distantRegisterIds,radius);
 const anchorValid = (at: string) => `a.active AND a.source_reference->>'providerId'='${register}'
   AND (NOT (${autostrom}) OR inv.autostrom_id IS NOT NULL)
   AND a.address->>'postalCode' ~ '^[0-9]{5}$' AND length(trim(a.address->>'city')) > 0
@@ -100,8 +100,13 @@ const anchorValid = (at: string) => `a.active AND a.source_reference->>'provider
     WHEN ${operatorForAnchor}='vaylens' THEN FALSE
     ELSE ${geography('NULL::geography',at)} END`;
 const storedPin = viaFreiCachedPin("(cache.observation->'geographicSite')");
+const crossPostcode = "cache.observation ? 'geographicPostcode'";
+const pinRadius = `CASE WHEN ${crossPostcode} THEN ${germanCrossPostcodeMatchRadiusMeters} ELSE ${germanGeographicMatchRadiusMeters} END`;
 const cacheIdentity = `CASE WHEN cache.observation ? 'geographicSite' THEN
-    ${missingNumber} AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'receipt.proof_at',"(cache.observation->'distantRegisterPinIds')")}
+    (CASE WHEN ${crossPostcode} THEN cache.observation->>'geographicPostcode' ~ '^[0-9]{5}$'
+      AND cache.observation->>'geographicPostcode' <> a.address->>'postalCode' ELSE ${missingNumber} END)
+    AND ${storedPin} IS NOT NULL AND ${geography(storedPin,'receipt.proof_at',"(cache.observation->'distantRegisterPinIds')",pinRadius)}
+  WHEN ${crossPostcode} THEN FALSE
   WHEN ${missingNumber} THEN ${operatorForAnchor}='eround' AND cache.observation->>'inventoryHash'=${inventoryHash}
   ELSE TRUE END`;
 
@@ -201,6 +206,7 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
           AND cache.observation->'selectedHardware'->'installations'=inv.selected_installations))
     ELSE (cache.observation->>'total')::integer=inv.total END)
     AND cache.observation->>'operator'=${operatorForAnchor}
+    AND (NOT cache.observation ? 'accessoryPowerKW' OR (cache.observation->>'accessoryPowerKW')::numeric < $3)
     AND (${meteredPairCacheSQL})
     AND (cache.observation->>'operator'<>'eround' OR cache.observation->>'inventoryHash'=CASE
       WHEN cache.observation ? 'selectedHardware' THEN (SELECT evidence->>'groupHash' FROM eround_directory)

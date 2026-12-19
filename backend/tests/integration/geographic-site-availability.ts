@@ -107,7 +107,15 @@ export async function verifyGeographicSiteAvailability(pool: Pool, api: Pool = p
     await pool.query("UPDATE nextstop.german_site_inventories SET geographic_unique=false WHERE location_id=$1",[ecoSite]);
     await expectCounts(0,0,2,"provider could not exclude an incomplete neighbouring site");
     await pool.query("UPDATE nextstop.german_site_inventories SET geographic_unique=true,postal_code='86165' WHERE location_id=$1",[ecoSite]);
-    await expectCounts(0,0,2,"the candidate and the upstream site must share a postal code");
+    await expectCounts(0,0,2,"a different postal code cannot use the 50 m address exception");
+    for (const [meters,known] of [[9.99,1],[10.01,0]] as const) {
+      const pin = await coordinates(meters);
+      await pool.query("UPDATE nextstop.german_site_inventories SET latitude=$2,longitude=$3 WHERE location_id=$1",
+        [ecoSite,pin.latitude,pin.longitude]);
+      await expectCounts(known,known,2-2*known,`postcode mismatch at ${meters} metres`);
+    }
+    await pool.query("UPDATE nextstop.german_site_inventories SET latitude=$2,longitude=$3 WHERE location_id=$1",
+      [ecoSite,nearby.latitude,nearby.longitude]);
     await pool.query("UPDATE nextstop.german_site_inventories SET postal_code=$2,operator_name='Roadside Charging' WHERE location_id=$1",[ecoSite,postalCode]);
     await expectCounts(0,0,2,"similar coordinates cannot substitute for operator identity");
     await pool.query(`UPDATE nextstop.german_site_inventories SET operator_name=$2,

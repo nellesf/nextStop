@@ -34,6 +34,7 @@ interface CachedSite {
 
 function equalReportedCounts(a: ViaFreiObservation, b: ViaFreiObservation): boolean {
   return a.geographicSite?.latitude === b.geographicSite?.latitude && a.geographicSite?.longitude === b.geographicSite?.longitude &&
+    a.geographicPostcode === b.geographicPostcode && a.accessoryPowerKW === b.accessoryPowerKW &&
     a.sourceRecordId === b.sourceRecordId && a.minimumReportedPowerKW === b.minimumReportedPowerKW &&
     a.knownAvailable === b.knownAvailable && a.knownUnavailable === b.knownUnavailable && a.unknown === b.unknown;
 }
@@ -175,7 +176,8 @@ async function verifiedReading(pool: Pool, target: DemandSite, client: Pick<ViaF
     }
     return proveERoundClaim(pool, projectionId, site, claim, signal, now, catalogueFetcher);
   };
-  const input: ViaFreiSite = { ...site, ...(missingNumber ? {verifyGeographicSite} : {}), ...(includePowerGroups ? {includePowerGroups} : {}),
+  const canCheckPin = site.operator === "jet" || site.operator === "edri";
+  const input: ViaFreiSite = { ...site, ...(canCheckPin ? {verifyGeographicSite} : {}), ...(includePowerGroups ? {includePowerGroups} : {}),
     ...(site.operator === "eround" ? {eroundProof} : {}) };
   received = await client.read(input);
   if (received?.geographicSite && (!verifiedPin || received.geographicSite.latitude !== verifiedPin.latitude ||

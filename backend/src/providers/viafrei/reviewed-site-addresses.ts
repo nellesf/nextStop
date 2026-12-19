@@ -1,14 +1,27 @@
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
+import { ccsAccessoryFloor, registerCCS } from "../../domain/ccs-accessory.js";
 import type { NormalizedChargingConnector } from "../../domain/normalized-charging.js";
 import type { ViaFreiSite } from "./observation.js";
 
-export const registerCCS = "DC Fahrzeugkupplung Typ Combo 2 (CCS)";
+export { registerCCS };
 
 export interface RegisterSitePoint extends GeographicCoordinate {
   readonly installationId: string;
   readonly evseKey?: string | null;
   readonly powerKW: number;
   readonly connectors: readonly NormalizedChargingConnector[];
+}
+
+// Only the register describes individual plugs here. The isolated publisher
+// response must still report one CCS per EVSE and no unexplained connectors.
+export function accessoryPower(points: readonly RegisterSitePoint[]): number | undefined {
+  let maximum = 0;
+  for (const point of points) {
+    const floor = ccsAccessoryFloor(point.connectors, point.powerKW);
+    if (floor === undefined) return;
+    maximum = Math.max(maximum, floor);
+  }
+  return maximum;
 }
 
 // Reviewed against the November 2026 register and the individual publisher inventories.

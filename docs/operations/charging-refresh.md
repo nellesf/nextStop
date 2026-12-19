@@ -505,6 +505,14 @@ the stored `distantRegisterPinIds`. They lie 221 and 233 m from the east
 site. Each must still belong to the same active register operator and have no
 conflicting quarantined entry at that position.
 
+For a 300 kW search, compare both local discovery and retained inventory
+results at Fastned Nersingen (four 300 kW EVSEs, two additional 50 kW
+CHAdeMO cables) and EnBW Seligweiler (four 300 kW EVSEs, 89129 and 89081).
+Count each EVSE once. Repeat at 50 kW to check that the weaker cables
+cannot be silently discarded. Different postcodes require all pins within
+10 m and clear 200 m neighbourhoods. Check competing claims again before
+reusing a binding. See [ADR 0022](../adr/0022-german-live-and-park-availability.md).
+
 For a ViaFrei result at a register site without a house number, compare both
 pins, postal codes, the complete EVSE and connector inventory, and each
 available register EVSE ID. Check the original publisher on the isolated

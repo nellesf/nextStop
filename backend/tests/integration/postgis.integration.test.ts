@@ -1,4 +1,5 @@
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
+import { verifyQualifiedSiteAccessories } from "./qualified-site-accessories.js";
 import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
 import { verifyLichtendorf } from "./lichtendorf.js";
@@ -184,6 +185,7 @@ void test(
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);
       await verifySearchScopedAvailability(pool);
+      await verifyQualifiedSiteAccessories(pool);
       await verifyConfirmedSiteCapacity(pool);
     });
     await context.test("Plenitude requires globally unique cable IDs and the verified physical connector pairing", async () => {

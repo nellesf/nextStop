@@ -59,6 +59,29 @@ void test("contradictory register equipment, duplicate EVSE identities, owner, i
   assert.throws(() => eroundDirectoryTarget(ingolstadt, AbortSignal.abort()), /abort/iu);
 });
 
+void test("a neighbouring postcode needs all eRound outlet IDs, pins within ten metres and a current competitor check", async () => {
+  const points = ingolstadt.registerPoints!;
+  const site: ViaFreiSite = { ...ingolstadt, postalCode: "85053", eroundProof: claim => {
+    assert.equal(claim.differentAddress, true);
+    return Promise.resolve({catalogueHash: "9".repeat(64)});
+  }};
+  const first = points[0]!;
+  const multi = {...first,latitude:first.latitude+.000089,
+    connectors:[...first.connectors,{sourceValue:"DC CHAdeMO",maximumPowerKW:50}]};
+  const reading = await lookup({...site,registerPoints:[multi,...points.slice(1)]});
+  assert.equal(reading?.postalCode,ingolstadt.postalCode);
+  assert.equal(reading?.catalogueHash,"9".repeat(64));
+  assert.equal(reading?.accessoryPowerKW,50);
+  for (const invalid of [
+    {...site,postalCode:"8505"}, {...site,eroundProof:()=>Promise.resolve(null)},
+    {...site,eroundProof:()=>Promise.resolve({})}, {...site,latitude:site.latitude+.000091},
+    {...site,registerPoints:[{...multi,latitude:first.latitude+.000091},...points.slice(1)]},
+    {...site,registerPoints:[{...first,evseKey:null},...points.slice(1)]},
+    {...site,registerPoints:[{...first,evseKey:points[1]!.evseKey!},...points.slice(1)]},
+    {...site,registerPoints:[{...multi,connectors:[...first.connectors,{sourceValue:"DC CHAdeMO",maximumPowerKW:400}]},...points.slice(1)]},
+  ]) assert.equal(await lookup(invalid),null);
+});
+
 void test("a municipality qualifier needs matching civic address, every exact EVSE ID and the same installation pins", async () => {
   const site: ViaFreiSite = { operator: "eround", registerOperator: "Pfalzwerke AG", city: "Rüsselsheim am Main", postalCode: "65428",
     address: "Am Steinmarkt 5", latitude: 49.968602, longitude: 8.390217, total: 4, registerPoints: [

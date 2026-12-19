@@ -9,7 +9,6 @@ import { normalizedSiteOperator, sameSiteOperator } from "./german-site-matching
 
 const register = bundesnetzagenturDescriptor.id;
 const siteRadius = germanLiveSiteMatchRadiusMeters;
-const exactPinRadius = germanGeographicMatchRadiusMeters;
 const point = (lon: string, lat: string) => `ST_SetSRID(ST_MakePoint(${lon},${lat}),4326)::geography`;
 
 /** A cached source pin is evidence only if the stored JSON contains bounded numeric coordinates. */
@@ -50,6 +49,7 @@ export function viaFreiGeographicSiteSQL(
   sourcePin: string,
   at: string,
   distantRegisterIds?: string,
+  exactPinRadius = String(germanGeographicMatchRadiusMeters),
 ): string {
   const agrees = (name: string) => {
     const normalized = normalizedSiteOperator(name);

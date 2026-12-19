@@ -1,11 +1,11 @@
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { verifiedPowerInventory, type IdentifiedOutlet } from "../../domain/verified-power-inventory.js";
-import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
+import { germanCrossPostcodeMatchRadiusMeters, germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
 import { eroundSites, type ERoundSite, type Neighbours } from "./eround-publication.js";
 import { autostromOperator, autostromOutlets } from "./eround-seeds.js";
 import directory from "./eround-directory.generated.json" with { type: "json" };
 import type { DirectoryTarget, SiteRow, ViaFreiSite } from "./observation.js";
-import { registerCCS, type RegisterSitePoint } from "./reviewed-site-addresses.js";
+import { accessoryPower, registerCCS, type RegisterSitePoint } from "./reviewed-site-addresses.js";
 
 type Station = ERoundSite["stations"][number];
 export interface ERoundClaim {
@@ -22,6 +22,7 @@ export interface ERoundDirectoryTarget extends DirectoryTarget {
   readonly numberless: boolean;
   readonly catalogueHash?: string;
   readonly verifiedOutlets?: readonly IdentifiedOutlet[];
+  readonly accessoryPowerKW?: number;
   readonly address: string;
   readonly city: string;
   readonly postalCode: string;
@@ -156,8 +157,15 @@ async function resolveIdentifiedTarget(site: ViaFreiSite, prove: ERoundProof, si
   const compact = (value: string) => value.toUpperCase().replaceAll("*", "");
   const partner = site.registerOperator === autostromOperator;
   const source = (partner ? autostromOutlets : outletSites).get(compact(points[0].evseKey));
-  if (!source || (!partner && source.operator !== site.registerOperator) || source.postalCode !== site.postalCode ||
-    !Number.isFinite(site.latitude) || !Number.isFinite(site.longitude) || geodesicDistanceMeters(site,source.stations[0]!) > germanGeographicMatchRadiusMeters) return null;
+  if (!source || (!partner && source.operator !== site.registerOperator)) return null;
+  const crossPostcode = source.postalCode !== site.postalCode;
+  // A partner backend is not the register operator. Keep its postcode proof.
+  if (crossPostcode && (partner || !/^\d{5}$/u.test(site.postalCode) || !/^\d{5}$/u.test(source.postalCode))) return null;
+  const radius = crossPostcode ? germanCrossPostcodeMatchRadiusMeters : germanGeographicMatchRadiusMeters;
+  if (!Number.isFinite(site.latitude) || !Number.isFinite(site.longitude) ||
+      geodesicDistanceMeters(site,source.stations[0]!) > radius) return null;
+  const accessoryPowerKW = accessoryPower(points);
+  if (accessoryPowerKW === undefined) return null;
   const inventory = verifiedPowerInventory(points.map(p => [p.evseKey,p.powerKW]), source.stations.flatMap(s => s.points.map(p => [p.evse,p.kw] as const)));
   if (!inventory) return null;
   const grouped = Map.groupBy(points,p => p.installationId);
@@ -168,16 +176,15 @@ async function resolveIdentifiedTarget(site: ViaFreiSite, prove: ERoundProof, si
     const id = matched[0]!.installationId;
     if (st.id && st.id !== id) reported.add(st.id);
     return grouped.get(id)?.length === matched.length && matched.every(p => p.installationId === id &&
-      Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && geodesicDistanceMeters(p,st) <= germanGeographicMatchRadiusMeters &&
-      p.connectors.length === 1 && p.connectors[0]?.sourceValue === registerCCS && p.connectors[0].maximumPowerKW === p.powerKW);
+      Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && geodesicDistanceMeters(p,st) <= radius);
   })) return null;
   // The cross-operator proof always requires a current publication, even at matching addresses.
-  const differentAddress = partner || spelling(site.address) !== spelling(source.street + " " + source.houseNumber) || spelling(site.city) !== spelling(source.city);
+  const differentAddress = partner || crossPostcode || spelling(site.address) !== spelling(source.street + " " + source.houseNumber) || spelling(site.city) !== spelling(source.city);
   const pinned: Neighbours = directory.neighbours;
   if (!differentAddress && nearERoundCompetitor(source, points, pinned[source.id] ?? [])) return null;
   const proof = await prove({source, sourceOnlyInstallationIds:[...reported], differentAddress}, signal);
   if (!proof || (differentAddress && !proof.catalogueHash)) return null;
-  return {...makeTarget(points,source),...proof};
+  return {...makeTarget(points,source),...proof,...(accessoryPowerKW ? { accessoryPowerKW } : {})};
 }
 
 function makeTarget(points: readonly RegisterSitePoint[], source: ERoundSite): ERoundDirectoryTarget {

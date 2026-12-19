@@ -32,7 +32,9 @@ following rules replace the monthly German catalogue downloads and their
   register installation. Check the full equipment, including outlets below
   the power filter, and reserve each identified EVSE before matching the
   remaining outlets as a set. Require the same connector standards and a
-  common connector reaching the same maximum. Reject conflicting identities,
+  common connector reaching the same maximum. The isolated-site and
+  lower-rated accessory exceptions below also apply to local discovery.
+  Reject conflicting identities,
   competing sites, incomplete evidence or unproven cable arrangements.
 - Read observations from the same bounded response on success. Schema 33
   stores the verified structural inventory, its public anchor, register
@@ -255,6 +257,35 @@ conflicting address group still prevents a geographic merge. One EVSE identifier
 carries one status regardless of the number of its cables.
 Separate identifiers reported per cable still require evidence that they share
 one physical outlet.
+
+### Isolated sites across postcode boundaries and weaker accessories (2026-12-19)
+
+The owner approved two additional proofs for German operator availability.
+Apply them during a search, including when reusing structural evidence.
+They do not change capacity, the static projection, carriageway assignment,
+eligibility by maximum power or the handling of an unresolved status.
+
+* Different valid five-digit postcodes may identify one site when every
+  associated register installation lies within **10 m inclusive** of the
+  publisher pin. Require the same verified operator, one consistent register
+  site, all available identities, matching qualifying equipment and no
+  plausible rival within 200 m of either pin. A repaired postcode cannot
+  supply geographic evidence. Preserve the existing 50 m same-postcode rule
+  and independent exact-address and identity checks.
+* Compare the complete CCS group meeting the signed minimum. A weaker plug
+  on the **same EVSE** may be absent from the other inventory only if it
+  falls strictly below the minimum. Require the same CCS rating, count and
+  identities. Preserve the shared-cable proof for separately reported
+  statuses. Never sum plug counts. During local discovery the worker records
+  the highest excluded rating without learning the user's filter. The API
+  checks it against the signed request on every read.
+
+Use the retained catalogue or bounded neighbourhood evidence. ViaFrei can
+also use an isolated, homogeneous, publisher-confirmed CCS group or a
+fully identified eRound inventory with current neighbourhood evidence.
+Keep conflicting IDs, multiple possible owners, incomplete equipment and
+unexplained aggregate connector counts unresolved. No additional public
+source, location-specific exception or nationwide status request is required.
 
 The legacy snapshot worker obtains the catalogue from bounded national OCPI downloads. It
 publishes each provider's site evidence atomically with its status snapshot.

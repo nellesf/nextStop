@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
-import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
+import { germanCrossPostcodeMatchRadiusMeters, germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
 import { list, record } from "../mobilithek/observations.js";
 import { coordinate, coversRadius, foldedGroupDiameterM, identifiesTarget, matchesOperatorLabel, readObservation, searchRows,
   type SiteRow, type ViaFreiObservation, type ViaFreiSite } from "./observation.js";
-import { registerCCS } from "./reviewed-site-addresses.js";
+import { accessoryPower } from "./reviewed-site-addresses.js";
 import type { ViaFreiTransport } from "./transport.js";
 
 export function needsGeographicProof(site: ViaFreiSite): boolean {
@@ -56,7 +56,8 @@ function candidate(row: SiteRow, site: ViaFreiSite, powerKW: number): row is Sit
   const ids = list(row.siteIds);
   const address = record(row.address);
   const connectors = list(row.connectors);
-  if (ids.length !== 1 || ids[0] !== row.siteId || address.postcode !== site.postalCode ||
+  if (ids.length !== 1 || ids[0] !== row.siteId || typeof address.postcode !== "string" || !/^\d{5}$/u.test(address.postcode) ||
+      (address.postcode === site.postalCode && !needsGeographicProof(site)) ||
       typeof address.street !== "string" || !address.street.trim() || typeof address.city !== "string" || !address.city.trim() ||
       row.maxPowerKw !== powerKW || connectors.length !== 1 || !row.status || record(row.status).total !== site.total) return false;
   const plug = record(connectors[0]);
@@ -70,11 +71,15 @@ export async function readGeographicSite(site: ViaFreiSite, rows: readonly SiteR
   const powerKW = points?.[0]?.powerKW;
   if (!site.verifyGeographicSite || !points || points.length !== site.total || !powerKW ||
       !Number.isSafeInteger(powerKW) || powerKW < 1 || powerKW > 1000 || !/^\d{5}$/u.test(site.postalCode) ||
-      !points.every(p => p.evseKey == null && p.powerKW === powerKW && p.connectors.length === 1 &&
-        p.connectors[0]?.sourceValue === registerCCS && p.connectors[0].maximumPowerKW === powerKW)) return null;
+      !points.every(p => p.evseKey == null && p.powerKW === powerKW)) return null;
+  if (accessoryPower(points) === undefined) return null;
 
-  const matches = rows.filter(row => candidate(row, site, powerKW) &&
-    [site, ...points].every(p => geodesicDistanceMeters(p, coordinate(row)) <= germanGeographicMatchRadiusMeters));
+  const withinRange = (row: SiteRow) => {
+    const radius = record(row.address).postcode === site.postalCode
+      ? germanGeographicMatchRadiusMeters : germanCrossPostcodeMatchRadiusMeters;
+    return [site, ...points].every(p => geodesicDistanceMeters(p, coordinate(row)) <= radius);
+  };
+  const matches = rows.filter(row => candidate(row, site, powerKW) && withinRange(row));
   const target = matches[0];
   if (matches.length !== 1 || !target || typeof target.siteId !== "string") return null;
   const source = coordinate(target);
@@ -120,12 +125,13 @@ export async function readGeographicSite(site: ViaFreiSite, rows: readonly SiteR
       !identifiesTarget(row, {...source, siteId:target.siteId}) ||
       row.operator !== target.operator) return null;
   const address = record(row.address), previous = record(target.address);
-  if (address.street !== previous.street || address.number !== previous.number || address.city !== previous.city) return null;
+  if (address.street !== previous.street || address.number !== previous.number || address.city !== previous.city ||
+      typeof address.postcode !== "string" || address.postcode !== previous.postcode) return null;
   const observation = readObservation(site, row, isolated, now().toISOString());
   if (!observation) return null;
   const confirmed = coordinate(row);
   if ((source.longitude !== confirmed.longitude || source.latitude !== confirmed.latitude) &&
-      (![site, ...points].every(p => geodesicDistanceMeters(p, confirmed) <= germanGeographicMatchRadiusMeters) ||
-      !await confirmedNeighbourhood(confirmed))) return null;
-  return {...observation, geographicSite:confirmed};
+      (!withinRange(row) || !await confirmedNeighbourhood(confirmed))) return null;
+  return {...observation, geographicSite:confirmed,
+    ...(address.postcode === site.postalCode ? {} : { geographicPostcode:address.postcode })};
 }

@@ -48,6 +48,18 @@ async function conflicts(pool: Pool, task: Anchor, rows: RegisterOutlet[], site:
         AND p.canonical_evse_identity=ANY($3) AND NOT p.charging_point_id=ANY($4::uuid[]))
       AND NOT EXISTS (SELECT FROM nextstop.projection_conflicts c WHERE c.projection_id=$1
         AND c.canonical_evse_identity=ANY($3))
+      -- A cached cross-postcode binding cannot override a new competing
+      -- location in the retained catalogue, even if its keys are different.
+      AND (a.address->>'postalCode'=$11 OR (
+        NOT EXISTS (SELECT FROM nextstop.german_site_inventories other
+          WHERE (other.provider_id,other.location_id)<>($5,$6)
+            AND ${nearby("ST_SetSRID(ST_MakePoint(other.longitude,other.latitude),4326)::geography")}
+            AND ${same("other.operator_name")})
+        AND NOT EXISTS (SELECT FROM nextstop.german_site_claims claim
+          WHERE (claim.provider_id,claim.location_id)<>($5,$6)
+            AND (claim.coordinate IS NULL OR ${nearby("claim.coordinate")})
+            AND (cardinality(claim.operator_names)=0 OR EXISTS (
+              SELECT FROM unnest(claim.operator_names) raw(name) WHERE ${same("raw.name")})))))
       AND NOT EXISTS (SELECT FROM unnest($3::text[]) k CROSS JOIN LATERAL (
         SELECT provider_id,location_id FROM nextstop.german_site_inventories
           WHERE points @> jsonb_build_array(jsonb_build_object('evseKey',k))
@@ -71,7 +83,7 @@ async function conflicts(pool: Pool, task: Anchor, rows: RegisterOutlet[], site:
         WHERE other.projection_id=$1 AND other.active AND other.operator_name<>a.operator_name
         AND ${nearby("other.coordinate")} AND ${same("other.operator_name")})`,
   [task.projectionId,task.anchorLocationId,keys,rows.map(r=>r.id),site.providerId,site.locationId,
-    rows[0]!.operator,radius,site.longitude,site.latitude]);
+    rows[0]!.operator,radius,site.longitude,site.latitude,site.postalCode]);
   return result.rowCount!==1;
 }
 

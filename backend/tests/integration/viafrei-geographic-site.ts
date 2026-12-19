@@ -134,6 +134,33 @@ export async function verifyViaFreiGeographicSite(pool: Pool): Promise<void> {
       return [v.knownAvailable, v.knownUnavailable, v.unknown];
     };
     assert.deepEqual(await counts(), [2, 0, 0]);
+    // A site with a different postcode needs an explicit proof and a tighter pin check on every read.
+    const mapped = await pool.query<{address: Record<string,string>}>(
+      `SELECT address FROM nextstop.normalized_charging_locations WHERE projection_id=$1
+        AND source_reference->>'sourceRecordId'='1134814'`, [projectionId]);
+    const address = mapped.rows[0]!.address;
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET address=$2
+      WHERE projection_id=$1 AND source_reference->>'sourceRecordId'='1134814'`,
+      [projectionId, {...address,houseNumber:"2",postalCode:"14050"}]);
+    assert.deepEqual(await counts(), [0,0,2], "a previous numberless match cannot identify a numbered site");
+    const setEvidence = async (meters:number, extra:number) => {
+      await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=observation || jsonb_build_object(
+        'geographicSite',jsonb_build_object('longitude',ST_X(pin::geometry),'latitude',ST_Y(pin::geometry)),
+        'geographicPostcode','14055','accessoryPowerKW',$3::int)
+        FROM (SELECT ST_Project(${point},$2::float8,radians(90)) AS pin) source
+        WHERE projection_id=$1 AND observation ? 'geographicSite'`, [projectionId,meters,extra]);
+    };
+    await setEvidence(9,50);
+    assert.deepEqual(await counts(), [2,0,0]);
+    await setEvidence(9,150);
+    assert.deepEqual(await counts(), [0,0,2], "the additional connector reaches this threshold");
+    await setEvidence(11,50);
+    assert.deepEqual(await counts(), [0,0,2], "a source 11 m away cannot bridge a different postcode");
+    await pool.query(`UPDATE nextstop.normalized_charging_locations SET address=$2
+      WHERE projection_id=$1 AND source_reference->>'sourceRecordId'='1134814'`, [projectionId,address]);
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=observation-'geographicPostcode'-'accessoryPowerKW'
+      WHERE projection_id=$1`, [projectionId]);
+    assert.deepEqual(await counts(), [2,0,0]);
     for (const [city, id] of [
       ["Bremen", "1152181"],
       ["Hamburg", "1132581"],

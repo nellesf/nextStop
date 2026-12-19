@@ -167,6 +167,7 @@ void test("a German Eco-Movement postcode missing one leading zero still require
     return catalogue.result();
   };
   const [corrected] = read({...base,postal_code:"1587"});
+  assert.equal(corrected?.repairedPostcode,true);
   assert.equal(corrected?.postalCode,"01587");
   assert.equal(corrected?.geographicUnique,false);
   assert.equal(read({...base,postal_code:"01587"})[0]?.geographicUnique,true);

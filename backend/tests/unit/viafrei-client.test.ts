@@ -107,6 +107,25 @@ void test("JET last report keeps its actual age and power, scopes licensing to t
   assert.deepEqual(requests[3]?.params.arguments, { lat: jet.lat, lon: jet.lon, radius_km: 1, limit: 1, language: "de" });
 });
 
+void test("an ordinary numbered JET site with a second cable needs a complete matching CCS aggregate", async () => {
+  const ccs = {sourceValue:registerCCS,maximumPowerKW:400};
+  const point = {installationId:"1",latitude:site.latitude,longitude:site.longitude,powerKW:400,connectors:[ccs]};
+  const request = {...site,registerHouseNumber:"2",registerPoints:Array.from({length:site.total}, (_,i) =>
+    i ? point : {...point,connectors:[ccs,{sourceValue:"DC CHAdeMO",maximumPowerKW:50}]}),
+    verifyGeographicSite:() => Promise.reject(new Error("ordinary lookup must not trigger geographic proof"))};
+  const row = {...jet,maxPowerKw:400};
+  const direct = mock([result([row])]);
+  const reading = await direct.client.read(request);
+  assert.equal(reading?.accessoryPowerKW,50);
+  assert.equal(reading?.knownAvailable,7);
+  assert.equal(direct.requests.filter(r => r.method === "tools/call").length,1);
+  for (const invalid of [
+    {...row,connectors:[{type:"CHAdeMO",powerKw:400,count:8}]},
+    {...row,maxPowerKw:300,connectors:[{type:"CCS2",powerKw:300,count:8}]},
+    {...row,connectors:[...row.connectors,{type:"CHAdeMO",powerKw:50,count:1}]},
+  ]) assert.equal(await mock([result([invalid])]).client.read(request),null);
+});
+
 void test("an anonymous EDRI operator label needs an isolated pair of EDRI sources and a complete local inventory", async () => {
   const edri = { ...jet, siteId: "2720", siteIds: ["2720"], operator: null,
     address: { ...jet.address, city: "Karlsfeld (München)", street: "Dr.-Ernst-Zimmermann-Allee", number: "5" },
@@ -598,9 +617,29 @@ void test("an anonymous ViaFrei register site needs an isolated source, complete
     {...register,registerPoints:[point,{...point,evseKey:"DEUFCE004261"}]},
     {...register,registerPoints:[point,{...point,powerKW:150}]},
     {...register,registerPoints:[point,{...point,longitude:pin.longitude+.002}]},
-    {...register,postalCode:"14050"},
+    {...register,postalCode:"1405"},
   ];
   for(const other of blocked) assert.equal(await mock([neutral]).client.read(other),null);
+  const cross = {...register,postalCode:"14050"};
+  const crossReading = await mock([neutral,isolated]).client.read(cross);
+  assert.equal(crossReading?.geographicPostcode,"14055");
+  assert.equal(crossReading?.knownAvailable,2);
+  const numbered = {...cross,registerHouseNumber:"2",address:"Alte Allee 2"};
+  const multi = {...point,connectors:[...point.connectors,{sourceValue:"DC CHAdeMO",maximumPowerKW:50}]};
+  const samePower = {...point,connectors:[...point.connectors,{sourceValue:"DC CHAdeMO",maximumPowerKW:300}]};
+  const near = {...point,latitude:pin.latitude+.000089};
+  const farPoint = {...point,latitude:pin.latitude+.000091};
+  const qualified = await mock([neutral,isolated]).client.read({...numbered,registerPoints:[multi,near]});
+  assert.equal(qualified?.knownAvailable,2);
+  assert.equal(qualified?.accessoryPowerKW,50);
+  for (const other of [
+    {...numbered,registerPoints:[multi,farPoint]}, {...numbered,registerPoints:[point,samePower]},
+    {...numbered,verifyGeographicSite:()=>Promise.resolve(false)},
+    {...numbered,registerPoints:[point,{...point,evseKey:"DEUFCE004261"}]},
+    {...numbered,postalCode:register.postalCode},
+  ]) assert.equal(await mock([neutral]).client.read(other),null);
+  assert.equal(await mock([result([row,{...row,siteId:"1708",siteIds:["1708"],lat:pin.latitude+.001}])]).client.read(numbered),null);
+  assert.equal(await mock([neutral,result([{...row,address:{...row.address,postcode:"14053"}}],edriAttribution)]).client.read(cross),null);
   for(const nearby of [
     [row,{...row,siteId:"alternate",siteIds:["alternate"],lat:pin.latitude+.001}],
     [{...row,lat:pin.latitude+.00036},{...row,siteId:"1701",siteIds:["1701"],lat:pin.latitude+.00191}],
@@ -620,6 +659,9 @@ void test("an anonymous ViaFrei register site needs an isolated source, complete
   const jetSite={...register,operator:"jet" as const,registerOperator:"JET Tankstellen Deutschland GmbH",registerHouseNumber:null};
   const monta=await mock([result([montaRow]),result([montaRow])]).client.read(jetSite);
   assert.equal(monta?.knownAvailable,2);
+  const nearbyJet = await mock([result([montaRow]),result([montaRow])]).client.read({...jetSite,postalCode:"14050"});
+  assert.equal(nearbyJet?.geographicPostcode,"14055");
+  assert.equal(nearbyJet?.knownAvailable,2);
   assert.deepEqual(monta?.geographicSite,pin);
   assert.equal(await mock([result([{...montaRow,operator:null}])]).client.read(jetSite),null);
   assert.equal(await mock([result([montaRow]),result([montaRow],edriAttribution)]).client.read(jetSite),null);

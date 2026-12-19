@@ -36,6 +36,30 @@ const rows = [anchor, outlet("third", 150), identified, outlet("fourth", 150)];
 const candidate = (sites: GermanSiteInventory[], claims: Claim[] = []) =>
   uniqueLocalSite(anchor, rows, sites, claims);
 
+void test("only a lower-rated accessory on the same outlet can be disregarded above its own rating", () => {
+  const withPlug = (kw: number) => ({...augsburg, points: augsburg.points.map((p,i) => i !== 0 ? p :
+    {evseKey:p.evseKey,powerKW:300,connectors:[cable(ccs,300),cable(chademo,kw)]})});
+  assert.equal(provenPowerFloor(rows,withPlug(50)),50);
+  assert.equal(provenPowerFloor(rows,withPlug(200)),200);
+  for (const kw of [0,300,350]) assert.equal(provenPowerFloor(rows,withPlug(kw)),undefined);
+  const extra = rows.map(r => r === identified ? {...r,connectors:[cable(chademo,75),cable(ccs,300)]} : r);
+  assert.equal(provenPowerFloor(extra,augsburg),75);
+  assert.equal(provenPowerFloor(extra,{...augsburg,points:[
+    ...augsburg.points,{evseKey:"DEEBWE9901011",connector:chademo,powerKW:50}]}),undefined);
+});
+
+void test("a postcode boundary needs one register address, all pins within ten metres and an isolated operator", () => {
+  const across = {...augsburg,...pin,postalCode:"86166",address:"Different 4",city:"Nearby"};
+  assert.equal(candidate([across]),across);
+  assert.equal(candidate([{...across,repairedPostcode:true}]),undefined);
+  assert.equal(candidate([{...across,postalCode:""}]),undefined);
+  assert.equal(candidate([{...augsburg,postalCode:across.postalCode}]),undefined);
+  assert.equal(candidate([across, {...across,locationId:"other",latitude:pin.latitude+0.001}]),undefined);
+  for (const change of [{latitude:pin.latitude+0.0001},{number:"2"},{postal:across.postalCode}]) {
+    assert.equal(provenPowerFloor([...rows.slice(0,3),outlet("fourth",150,change)],across),undefined);
+  }
+});
+
 void test("Augsburg matches the complete 300/150 kW inventory, reserving exact IDs before anonymous outlets", () => {
   assert.equal(candidate([augsburg]), augsburg);
   assert.equal(provesLocalSite(rows.toReversed(), { ...augsburg, points: augsburg.points.toReversed() }), true);
