@@ -36,6 +36,21 @@ export interface ConfirmedOperatorInventory {
 }
 
 export interface SourceReference {
+  /** The register remains the identity authority. Preserve the superseded rating and its evidence. */
+  readonly operatorPower?: Readonly<{
+    providerId: string;
+    sourceRecordId: string;
+    installationId?: string;
+    sourceUrl: string;
+    observedAt: string;
+    fetchedAt: string;
+    qualityTier: "operator";
+    contentHash: string;
+    evseKey: string;
+    originalPowerKW: number;
+    originalConnectors: readonly NormalizedChargingConnector[];
+    maximumPowerKW: number;
+  }>;
   /** Authority evidence for an individual German motorway rest area, independent of any opposite site. */
   readonly motorwayServiceArea?: true;
   /** Local negative lookup against a complete public OCPI identity directory. */

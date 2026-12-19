@@ -1,3 +1,4 @@
+import { eroundPowerEvidence } from "../providers/viafrei/eround-power-evidence.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { MotorwayClaim, MotorwayOperatorInventory } from "../domain/motorway-operator-neighbours.js";
@@ -48,9 +49,15 @@ export async function readStaticMotorwayInput(pool: Pool, asOf: Date) {
       FROM nextstop.german_site_claims ORDER BY provider_id COLLATE "C", location_id COLLATE "C"`);
     const { rows: receipts } = await client.query<ERoundStaticReceipt>(`
       SELECT known_version AS "knownVersion", verified_version AS "verifiedVersion",
-             seed_hash AS "seedHash", body_hash AS "bodyHash", neighbours FROM nextstop.eround_catalogue WHERE singleton`);
+             published_at AS "publishedAt", checked_at AS "checkedAt", seed_hash AS "seedHash", body_hash AS "bodyHash", neighbours FROM nextstop.eround_catalogue WHERE singleton`);
+    const { rows: blocked } = await client.query<{ key: string }>(`
+      SELECT DISTINCT jsonb_array_elements_text(keys) AS key
+      FROM nextstop.german_site_claims CROSS JOIN LATERAL
+        (VALUES (issuer_evidence->'exactEVSEKeys'),(issuer_evidence->'evseKeys')) claim(keys)
+      WHERE jsonb_typeof(keys)='array' ORDER BY key`);
     await client.query("COMMIT");
-    return { sites, claims, meteredSites: meteredPairSites(asOf, receipts[0]) };
+    return { sites, claims, blockedKeys: blocked.map(row => row.key), eround: eroundPowerEvidence(receipts[0],asOf),
+      meteredSites: meteredPairSites(asOf, receipts[0]) };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

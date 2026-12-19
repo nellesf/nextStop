@@ -3,6 +3,7 @@ import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
 import { verifyLichtendorf } from "./lichtendorf.js";
 import { verifyPowerGroup } from "./power-group.js";
+import { verifyOperatorPower } from "./operator-power.js";
 import { verifyMotorwayServiceAreas } from "./motorway-service-areas.js";
 import { verifyReviewedMotorway } from "./reviewed-motorway.js";
 import { verifyUnpairedMotorwayServiceAreas } from "./unpaired-motorway-service-areas.js";
@@ -141,6 +142,7 @@ void test(
       await verifyMotorwayServiceAreas(pool);
       await verifyLichtendorf(pool);
       await verifyPowerGroup(pool);
+      await verifyOperatorPower(pool);
     });
     await context.test("reviewed carriageways cannot be joined by a lower-power installation", async () => {
       await verifyReviewedMotorway(pool);

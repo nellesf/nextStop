@@ -1,16 +1,18 @@
-import { assignMotorwayServiceAreas } from "../domain/motorway-service-areas.js";
 import { createHash, randomUUID } from "node:crypto";
 
 import type { Pool } from "pg";
 
+import { assignMotorwayServiceAreas } from "../domain/motorway-service-areas.js";
 import {
   buildPassengerCarChargingProjection,
 } from "../domain/passenger-car-charging-projection.js";
 import { passengerCarAccessPolicyVersion } from "../domain/passenger-car-access.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
+import { blockUnresolvedKeys } from "../providers/bundesnetzagentur/unresolved-keys.js";
 import { reviewedMotorwaySites } from "../providers/mobilithek/reviewed-sites.js";
 import { distinguishMeteredPairs, meteredPairInventoryFingerprint } from "../providers/viafrei/eround-metered-pairs.js";
 import { applyConfirmedOperatorInventories } from "../persistence/apply-confirmed-operator-inventories.js";
+import { applyOperatorPower } from "../persistence/apply-operator-power.js";
 import { readStaticMotorwayInput, staticSiteInventoryFingerprint } from "../persistence/static-site-inventory-input.js";
 import type {
   NormalizedChargingLocation,
@@ -28,7 +30,7 @@ import { staticInputFingerprint, type ParsedStaticProviderDataset } from "./stat
 const writeBatchSize = 250;
 const reviewedRoadsHash = createHash("sha256").update(JSON.stringify(reviewedMotorwaySites)).digest("hex");
 const projectionPolicyVersion =
-  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v6-${reviewedRoadsHash}`;
+  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v6-operator-power-v1-${reviewedRoadsHash}`;
 
 export type StaticProviderRecordResult =
   | Readonly<{ kind: "observation"; observation: NormalizedLocationObservation }>
@@ -66,7 +68,12 @@ export async function importStaticProjection(
   const input = register ? await readStaticMotorwayInput(pool, asOf) : undefined;
   const sites = input?.sites ?? [], claims = input?.claims ?? [], meteredSites = input?.meteredSites;
   const siteHash = staticSiteInventoryFingerprint(sites, asOf, register?.observedAt, claims);
-  const inventoryHash = meteredSites ? siteHash + ":" + meteredPairInventoryFingerprint(meteredSites) : siteHash;
+  const eround = input?.eround ?? [];
+  const blockedKeys = new Set(input?.blockedKeys);
+  const powerHash = createHash("sha256").update(JSON.stringify([input?.blockedKeys,
+    eround.map(site => [site.contentHash,site.installationId,site.locationId,
+      register && Date.parse(site.observedAt) >= Date.parse(register.observedAt)])])).digest("hex");
+  const inventoryHash = powerHash + ":" + (meteredSites ? siteHash + ":" + meteredPairInventoryFingerprint(meteredSites) : siteHash);
   const sourceDatasetHash = combinedDatasetHash(datasets, sortedUnavailableSources, inventoryHash);
   const writer = new ProjectionWriter(pool, observe);
   const activeProjectionId = await writer.activeProjectionIdForHash(sourceDatasetHash);
@@ -114,12 +121,16 @@ export async function importStaticProjection(
     for (const dataset of parsedDatasets) {
       for (const result of dataset.records) {
         if (result.kind === "observation") {
+          if (dataset.providerId === register?.providerId) {
+            blockUnresolvedKeys(result.observation.rawPayload, blockedKeys, result.observation.location.chargingPoints);
+          }
           observations.push(result.observation);
           locations.push(result.observation.location);
           if (observations.length >= writeBatchSize) {
             await writer.writeObservations(projectionId, observations.splice(0));
           }
         } else {
+          if (dataset.providerId === register?.providerId) blockUnresolvedKeys(result.rawPayload, blockedKeys);
           quarantineCount += 1;
           quarantines.push({
             providerId: dataset.providerId,
@@ -135,9 +146,19 @@ export async function importStaticProjection(
     await writer.writeObservations(projectionId, observations);
     await writer.writeQuarantines(projectionId, quarantines);
 
-    const effectiveLocations = sites.length > 0
+    const reconciledLocations = sites.length > 0
       ? await applyConfirmedOperatorInventories(pool, projectionId, locations, sites, asOf)
       : locations;
+    // Superseded installations must still veto a duplicate ID in the original register.
+    for (const [index, location] of reconciledLocations.entries()) {
+      if (location === locations[index]) continue;
+      for (const point of locations[index]!.chargingPoints) {
+        if (point.canonicalEVSEIdentity) blockedKeys.add(point.canonicalEVSEIdentity);
+      }
+    }
+    const effectiveLocations = sites.length || eround.length
+      ? await applyOperatorPower(pool, projectionId, reconciledLocations, [...sites,...eround], blockedKeys, asOf)
+      : reconciledLocations;
     if (register && quarantineCount > 0) {
       const { rows } = await pool.query<{ operator_name: string | null; latitude: number | null; longitude: number | null }>(
         "SELECT operator_name, latitude, longitude FROM nextstop.register_quarantine_locations($1)", [projectionId],

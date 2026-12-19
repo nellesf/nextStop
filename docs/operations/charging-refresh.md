@@ -170,6 +170,15 @@ explicit observation against the complete upstream site inventory. Check the
 entire eligible register group and current site evidence before interpreting an
 aggregate count. The initial four inventories are listed in [ADR 0022](../adr/0022-german-live-and-park-availability.md).
 
+For German power discrepancies, inspect `source_reference.operatorPower`
+on the active normalized point. Compare `originalPowerKW`, `maximumPowerKW`,
+the connector list, the publication hash and the EVSE key. Corrections enter
+service with a new charging projection. A status refresh alone cannot change
+the eligible set. Check the identities on either side of the threshold even
+when the count stays unchanged. Test a campus and a food-matched park, then
+verify that availability selects the same points. A provider with group
+counts only cannot establish a rating for an individual EVSE.
+
 For automatic power-group matching, verify the local catalogue for the operator
 and postcode, the current static import time, and the complete distribution of
 connectors and power ratings on both sides. A full relay read publishes or

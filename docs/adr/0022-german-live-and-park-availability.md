@@ -71,6 +71,29 @@ following rules replace the monthly German catalogue downloads and their
   Source-flagged stale reports retain their existing indication. The
   park-wide filter, partial display and pre-display deadline remain unchanged.
 
+### Operator ratings for identified EVSEs (2026-12-19)
+
+The owner approved an exception to register power precedence in both
+directions. Use the individual connector ratings from the live provider's
+verified equipment publication when the same EVSE is unambiguous. Apply the
+correction before building power thresholds, including points below the
+requested minimum in the register. A higher rating can admit an EVSE and a
+lower rating can exclude it. Counts, navigation, availability membership and
+the free-point filter must refer to the same resulting selection.
+
+Require one exact EVSE identity on each side, matching operator and postal
+code, pins within 200 m and the same unambiguous connector types. The
+publication must cover the register edition or be newer. Duplicate or
+quarantined claims, aggregate counts and ambiguous cable identities cannot
+establish a correction. For eRound also require the same verified installation
+number. Keep the original ratings, source, times and conflict evidence.
+
+Use the existing inventory snapshot during projection construction. This
+requires no extra provider requests. Re-evaluate the evidence on each build.
+If proof is missing, keep the register rating. This rule changes neither
+capacity nor the search-scoped status lookup. The group rules below still
+apply when individual identity cannot be established.
+
 ### Qualified inventories and cable reports (2026-12-19)
 
 The following owner decisions refine the full-site checks below. They

@@ -14,6 +14,8 @@ import { registerCCS } from "./reviewed-site-addresses.js";
 export interface ERoundStaticReceipt {
   readonly knownVersion: Date | null;
   readonly verifiedVersion: Date | null;
+  readonly publishedAt?: Date | null;
+  readonly checkedAt?: Date | null;
   readonly seedHash: string | null;
   readonly bodyHash: string | null;
   readonly neighbours: Neighbours | null;

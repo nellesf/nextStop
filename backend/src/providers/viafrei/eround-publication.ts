@@ -138,6 +138,10 @@ export async function readERoundPublication(body: AsyncIterable<Uint8Array>, now
     const station = seed.stations[0]!;
     if (seed.stations.length === 1 && station.points.length === 2 && station.id && !repeated.has("installation:"+station.id)) {
       neighbours["metered-pair:"+id] = [];
+    } else if (seed.stations.every(st => st.id && !repeated.has("installation:"+st.id))) {
+      // Matching EVSEs alone cannot prove that the declared register installation
+      // numbers are still unique across the full replacement publication.
+      neighbours["power-installations:"+id] = [];
     }
     const owner = operatorName(seed.operator);
     const radius = germanLiveSiteMatchRadiusMeters + germanGeographicMatchRadiusMeters;
