@@ -15,6 +15,8 @@ struct RideAvailabilitySnapshot: Sendable {
     var total = 0
     var available = 0
     var unavailable = 0
+    var capable = 0
+    var reportedCapable = 0
     var observations: [Date] = []
     var deadlines: [Date] = []
     var hasReportedValidity = false
@@ -27,7 +29,7 @@ struct RideAvailabilitySnapshot: Sendable {
       let count = summary.chargingPointCount
       total += count
       let value: ParkAvailability
-      let expiry: Date
+      let expiry: Date?
       if outcome.availabilityContext != nil {
         let selection = ChargingAvailabilitySelection(
           id: candidate.id, operatorNames: [operatorName], expectedChargingPoints: count)
@@ -36,18 +38,20 @@ struct RideAvailabilitySnapshot: Sendable {
         expiry = reading.expiresAt
       } else {
         // A legacy park snapshot can identify an operator only if it owns this whole park.
-        guard count == candidate.park.chargingPointCount,
-          let deadline = candidate.park.availability.effectiveExpiry
-        else { continue }
+        guard count == candidate.park.chargingPointCount else { continue }
         value = candidate.park.availability
-        expiry = deadline
+        expiry = value.effectiveExpiry
       }
-      guard expiry > evaluatedAt, value.isCurrent(at: evaluatedAt), value.totalCount == count,
+      guard value.totalCount == count,
         value.knownAvailableCount >= 0, value.knownAvailableCount <= count,
         value.knownUnavailableCount >= 0,
         value.knownUnavailableCount <= count - value.knownAvailableCount,
         value.unknownCount == count - value.knownAvailableCount - value.knownUnavailableCount
       else { continue }
+      // The equipment is known even if none of its EVSEs supplied a status.
+      capable += value.voltage800?.total ?? 0
+      guard let expiry, expiry > evaluatedAt, value.isCurrent(at: evaluatedAt) else { continue }
+      reportedCapable += value.voltage800?.reported ?? 0
       available += value.knownAvailableCount
       unavailable += value.knownUnavailableCount
       if value.unknownCount < count, let observed = value.lastLiveObservationAt {
@@ -61,6 +65,7 @@ struct RideAvailabilitySnapshot: Sendable {
       knownAvailableCount: available, knownUnavailableCount: unavailable,
       unknownCount: total - available - unavailable, totalCount: total,
       lastLiveObservationAt: observations.max(),
-      validUntil: hasReportedValidity ? deadlines.min() : nil, staleReportAt: staleReports.min())
+      validUntil: hasReportedValidity ? deadlines.min() : nil, staleReportAt: staleReports.min(),
+      voltage800: capable > 0 ? Voltage800Counts(total: capable, reported: reportedCapable) : nil)
   }
 }

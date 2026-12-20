@@ -89,6 +89,7 @@ function cabinetStates(primary: AvailabilityState[], alternate: AvailabilityStat
 interface Contribution {
   power: number;
   state: AvailabilityState;
+  sourceReference?: NormalizedAvailabilityObservation["sourceReference"];
   observedAt?: string | undefined;
   alternatePowerKW?: number;
   ccsState?: AvailabilityState;
@@ -105,7 +106,8 @@ export function partialOutlets(rows: readonly RegisterOutlet[], site: GermanSite
     if (!alt) {
       for (const point of group) {
         const reading = readings.get(point.evseKey);
-        outlets.push({power:point.powerKW, state:reading?.state ?? "unknown", observedAt:reading?.observedAt});
+        outlets.push({power:point.powerKW, state:reading?.state ?? "unknown", observedAt:reading?.observedAt,
+          ...(reading?.sourceReference.tesla800V && { sourceReference:reading.sourceReference })});
       }
       continue;
     }

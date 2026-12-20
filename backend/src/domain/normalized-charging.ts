@@ -70,6 +70,8 @@ export interface SourceReference {
   /** Time the provider last changed the record, distinct from the current status observation. */
   readonly providerUpdatedAt?: string;
   readonly removed?: true;
+  /** 800 V capability confirmed by this Tesla EVSE's DC output ratings, independent of availability. */
+  readonly tesla800V?: true;
   /** OCPI row verified inside a published German Eco-Movement location. */
   readonly relayEVSEUid?: string;
   readonly verifiedSiteInventory?: string;

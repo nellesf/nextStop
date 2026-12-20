@@ -535,7 +535,7 @@ struct RidePreparationView: View {
         Text(chargingOperator.name)
           .font(.subheadline.weight(.semibold))
 
-        Text(verbatim: LocalizedFormat.chargingPoints(chargingOperator.chargingPointCount))
+        Text(verbatim: chargingOperator.chargingPointLabel)
           .font(.caption.monospacedDigit())
           .foregroundStyle(.secondary)
 

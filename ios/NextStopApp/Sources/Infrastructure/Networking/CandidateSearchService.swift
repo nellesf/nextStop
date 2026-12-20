@@ -613,7 +613,8 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
         unknownCount: availability.unknown,
         totalCount: availability.total,
         lastLiveObservationAt: lastLiveObservationAt,
-        validUntil: validUntil, staleReportAt: staleReportAt
+        validUntil: validUntil, staleReportAt: staleReportAt,
+        voltage800: availability.voltage800?.counts
       )
       let sourceReferences = try sources.map { source in
         guard !source.id.isEmpty,
@@ -776,6 +777,16 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let observedAt: String?
     let validUntil: String?
     let staleReportAt: String?
+    let voltage800: Voltage800DTO?
+
+    /// Equipment is optional, so a malformed hint cannot discard an otherwise valid reading.
+    struct Voltage800DTO: Decodable, Equatable {
+      let counts: Voltage800Counts?
+
+      init(from decoder: Decoder) {
+        counts = try? Voltage800Counts(from: decoder)
+      }
+    }
   }
 
   struct SourceDTO: Decodable, Equatable {

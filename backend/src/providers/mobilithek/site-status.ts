@@ -14,6 +14,7 @@ import { TransferSlot } from "./transfer-slot.js";
 const sourceMetadataLifetimeMs = 60_000;
 const maxBytes = 1_024 * 1_024;
 const maxOutlets = 256;
+const tesla800V = { minimumVolts: 800, maximumVolts: 1_000, legacyMaximumWatts: 250_000, maximumWatts: 500_000 };
 
 function liveRevision(catalogue: unknown, provider: GermanLiveProviderId, checkedAt: string) {
   const source = relaySourceMetadata(catalogue, provider);
@@ -25,10 +26,29 @@ function liveRevision(catalogue: unknown, provider: GermanLiveProviderId, checke
   return sourceInstant(source.static_data_updated_at, checkedAt);
 }
 
-function observations(provider: GermanLiveProviderId, location: ReturnType<typeof record>, url: string, fetchedAt: string) {
+// A V4 post can be fed by a lower-voltage cabinet. Use only a single unambiguous
+// CCS output with both ratings from this response. Optional hardware fields
+// must never disqualify an otherwise usable status.
+function supportsTesla800V(connectors: unknown): boolean {
+  if (!Array.isArray(connectors) || connectors.length !== 1) return false;
+  const raw: unknown = connectors[0];
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const plug = record(raw);
+  const volts = plug.max_voltage, watts = plug.max_electric_power;
+  return plug.standard === "IEC_62196_T2_COMBO" && plug.format === "CABLE" && plug.power_type === "DC"
+    && typeof volts === "number" && Number.isSafeInteger(volts)
+    && volts >= tesla800V.minimumVolts && volts <= tesla800V.maximumVolts
+    && typeof watts === "number" && Number.isSafeInteger(watts)
+    && watts > tesla800V.legacyMaximumWatts && watts <= tesla800V.maximumWatts;
+}
+
+function observations(provider: GermanLiveProviderId, location: ReturnType<typeof record>, url: string,
+  fetchedAt: string, revision: string) {
   const rows = new LiveObservations(provider, url, fetchedAt);
   const uids = new Set<string>();
   const invalid = new Set<string>();
+  const checkVoltage = provider === "tesla_de" && Date.parse(fetchedAt) - Date.parse(revision) <= maximumStaticImportAgeMs;
+  const highVoltage = new Set<string>();
   for (const station of list(location.charging_pool)) {
     for (const value of list(record(station).evses)) {
       const point = record(value);
@@ -41,6 +61,9 @@ function observations(provider: GermanLiveProviderId, location: ReturnType<typeo
       if (!key) continue;
       const removed = point.presence === "REMOVED" || point.status === "REMOVED";
       const state = !removed && point.presence === "PRESENT" ? ocpiStatus(point.status) : undefined;
+      if (checkVoltage && state !== undefined && point.status !== "PLANNED" && supportsTesla800V(point.connectors)) {
+        highVoltage.add(uid);
+      }
       const time = removed ? point.last_updated ?? point.status_last_updated : point.status_last_updated;
       try {
         rows.add(point.evse_id, state ?? "unknown", time, point, fetchedAt, removed, uid);
@@ -51,7 +74,11 @@ function observations(provider: GermanLiveProviderId, location: ReturnType<typeo
       }
     }
   }
-  return rows.result("snapshot", fetchedAt).observations.filter(row => !invalid.has(row.providerEVSEKey));
+  const readings = rows.result("snapshot", fetchedAt).observations.filter(row => !invalid.has(row.providerEVSEKey));
+  if (!highVoltage.size) return readings;
+  // LiveObservations drops the relay UID for duplicate EVSE identities.
+  return readings.map(row => row.sourceReference.relayEVSEUid && highVoltage.has(row.sourceReference.relayEVSEUid)
+    ? { ...row, sourceReference: { ...row.sourceReference, tesla800V: true as const } } : row);
 }
 
 /** One instance per service. Only source metadata and upstream cooldown survive a request. */
@@ -81,11 +108,11 @@ export class GermanSiteStatusClient {
   }
 
   private readings(provider: GermanLiveProviderId, locationId: string, site: ReturnType<typeof record>,
-    catalogue: unknown, fetchedAt: string) {
+    catalogue: unknown, fetchedAt: string, revision: string) {
     // Both targeted paths bind the same public location URL and collection
     // time. Reviewed equipment and occupancy always use the same response.
     const url = relayBase + "/ocpi/3.0/locations/" + locationId;
-    return verifyReportedSiteInventories(provider, observations(provider, site, url, fetchedAt), {
+    return verifyReportedSiteInventories(provider, observations(provider, site, url, fetchedAt, revision), {
       catalogue, locations: new Map([[locationId, site]]), now: () => new Date(fetchedAt),
     });
   }
@@ -94,8 +121,8 @@ export class GermanSiteStatusClient {
     return readNearbySites(center, signal, {
       now: this.now, fetcher: this.fetcher, sources: () => this.sources(signal),
       readings: (provider, site, catalogue, fetchedAt) => {
-        liveRevision(catalogue, provider, fetchedAt);
-        return this.readings(provider, String(site.id), site, catalogue, fetchedAt);
+        const revision = liveRevision(catalogue, provider, fetchedAt);
+        return this.readings(provider, String(site.id), site, catalogue, fetchedAt, revision);
       },
     });
   }
@@ -128,6 +155,6 @@ export class GermanSiteStatusClient {
         throw new RelayError("catalogue_changed", "Operator site inventory changed.");
       }
     }
-    return this.readings(provider, locationId, site, catalogue, fetchedAt);
+    return this.readings(provider, locationId, site, catalogue, fetchedAt, revision);
   }
 }

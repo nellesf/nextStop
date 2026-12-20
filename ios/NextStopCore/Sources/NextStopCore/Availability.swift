@@ -37,6 +37,18 @@ public struct Availability: Hashable, Codable, Sendable {
   }
 }
 
+/// Confirmed 800 V capability for the selected EVSEs. A reported EVSE can
+/// be either free or unavailable. Capability alone says nothing about occupancy.
+public struct Voltage800Counts: Hashable, Codable, Sendable {
+  public let total: Int
+  public let reported: Int
+
+  public init(total: Int, reported: Int) {
+    self.total = total
+    self.reported = reported
+  }
+}
+
 public struct ParkAvailability: Hashable, Codable, Sendable {
   public static let maximumLiveAge: TimeInterval = 300
 
@@ -50,6 +62,19 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
   public let validUntil: Date?
   /// Oldest included status that the source explicitly marks as stale.
   public let staleReportAt: Date?
+  private let voltage800Counts: Voltage800Counts?
+
+  /// Inconsistent optional equipment data must never invalidate occupancy.
+  public var voltage800: Voltage800Counts? {
+    guard let counts = voltage800Counts,
+      unknownCount >= 0, unknownCount <= totalCount,
+      counts.total > 0, counts.total <= totalCount,
+      counts.reported >= 0, counts.reported <= counts.total,
+      counts.reported <= totalCount - unknownCount,
+      counts.total - counts.reported <= unknownCount
+    else { return nil }
+    return counts
+  }
 
   public var effectiveExpiry: Date? {
     lastLiveObservationAt.map { validUntil ?? $0.addingTimeInterval(Self.maximumLiveAge) }
@@ -71,7 +96,8 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
     totalCount: Int,
     lastLiveObservationAt: Date? = nil,
     validUntil: Date? = nil,
-    staleReportAt: Date? = nil
+    staleReportAt: Date? = nil,
+    voltage800: Voltage800Counts? = nil
   ) throws {
     guard knownAvailableCount >= 0,
       knownUnavailableCount >= 0,
@@ -96,5 +122,6 @@ public struct ParkAvailability: Hashable, Codable, Sendable {
     self.lastLiveObservationAt = lastLiveObservationAt
     self.validUntil = validUntil
     self.staleReportAt = staleReportAt
+    self.voltage800Counts = voltage800
   }
 }

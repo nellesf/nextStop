@@ -952,7 +952,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     let page = operators.dropFirst(offset).prefix(pageSize)
     let items = page.map { chargingOperator in
       let item = CPListItem(
-        text: chargingOperator.name,
+        text: chargingOperator.title,
         detailText: chargingOperator.detail,
         image: UIImage(systemName: "ev.charger")
       )

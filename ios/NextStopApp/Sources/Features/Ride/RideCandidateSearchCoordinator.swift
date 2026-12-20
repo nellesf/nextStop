@@ -1012,7 +1012,8 @@ private final class SearchAvailabilityLookup {
       if expired {
         value = try ParkAvailability(
           knownAvailableCount: 0, knownUnavailableCount: 0,
-          unknownCount: value.totalCount, totalCount: value.totalCount)
+          unknownCount: value.totalCount, totalCount: value.totalCount,
+          voltage800: value.voltage800.map { Voltage800Counts(total: $0.total, reported: 0) })
       }
       // A pending placeholder must not erase a still-valid partial reading while
       // the source is working. Preserve its matching operator rows and expiry.

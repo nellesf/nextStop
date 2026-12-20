@@ -1,4 +1,5 @@
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
+import { verifyTeslaVoltage } from "./tesla-voltage.js";
 import { verifyPartialSiteAvailability } from "./partial-site-availability.js";
 import { verifyQualifiedSiteAccessories } from "./qualified-site-accessories.js";
 import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
@@ -186,6 +187,9 @@ void test(
     });
     await context.test("Allego outlet suffixes need a unique nearby catalogue site and the actual compact status ID", async () => {
       await verifyAllegoOutletIdentity(pool);
+    });
+    await context.test("Tesla voltage hints follow the displayed EVSE selection across both lookup paths", async () => {
+      await verifyTeslaVoltage(pool);
     });
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);

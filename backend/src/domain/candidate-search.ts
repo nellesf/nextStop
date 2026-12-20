@@ -120,6 +120,8 @@ export interface ParkAvailability {
   readonly unknown: number;
   readonly total: number;
   readonly complete: boolean;
+  /** Proven 800 V capability across all selected EVSEs and the subset with known status. */
+  readonly voltage800?: { readonly total: number; readonly reported: number };
   readonly observedAt?: string | null;
   readonly validUntil?: string;
   /** Oldest contributing report explicitly marked stale by its publisher. */

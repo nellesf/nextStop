@@ -41,6 +41,26 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(presenter.results(outcome, criteria: criteria), display)
   }
 
+  func testMixedVoltageAppearsInOperatorTitleWithoutChangingNavigationOrAvailability() throws {
+    let result = try makeResult(
+      id: "10000000-0000-4000-8000-000000000001", name: "Busdorf",
+      drivingMeters: 80_000, knownAvailable: 0, unknown: 36,
+      operators: [try OperatorChargingPointSummary(name: "Tesla", chargingPointCount: 36)])
+    let outcome = try makeOutcome(
+      result, readings: [(result, "Tesla", 3, 33)],
+      voltage800: ["Tesla": Voltage800Counts(total: 8, reported: 8)])
+    let presenter = CarPlayPresenter(localizer: germanLocalizer())
+    let display = presenter.results(outcome, criteria: SearchConfiguration.defaultCriteria)
+    let point = try XCTUnwrap(display.points.first)
+    let row = try XCTUnwrap(point.operators.first)
+    XCTAssertEqual(point.title, "36 Ladepunkte · 8× 800 V")
+    XCTAssertEqual(point.subtitle, "80 km Fahrstrecke")
+    XCTAssertEqual(row.name, "Tesla")
+    XCTAssertEqual(row.title, "Tesla · 8× 800 V")
+    XCTAssertEqual(row.detail, "3 frei gemeldet · 36 Ladepunkte")
+    XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(row.title))
+  }
+
   func testCircleKPartialReportShowsNinePointsButFiltersAllTen() throws {
     let result = try makeResult(
       id: "10000000-0000-4000-8000-000000000001", name: "Circle K",
@@ -533,7 +553,8 @@ final class CarPlayPresentationTests: XCTestCase {
   private func makeOutcome(
     _ result: RouteSearchResult,
     readings: [(park: RouteSearchResult, name: String, available: Int, unavailable: Int)],
-    staleReportAt: Date? = nil
+    staleReportAt: Date? = nil,
+    voltage800: [String: Voltage800Counts] = [:]
   ) throws -> RideCandidateSearchOutcome {
     var values: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
     for reading in readings {
@@ -545,7 +566,8 @@ final class CarPlayPresentationTests: XCTestCase {
           knownAvailableCount: reading.available, knownUnavailableCount: reading.unavailable,
           unknownCount: selection.expectedChargingPoints - reported,
           totalCount: selection.expectedChargingPoints,
-          lastLiveObservationAt: reported > 0 ? searchTime : nil, staleReportAt: staleReportAt),
+          lastLiveObservationAt: reported > 0 ? searchTime : nil, staleReportAt: staleReportAt,
+          voltage800: voltage800[reading.name]),
         expiresAt: searchTime.addingTimeInterval(300),
         refreshPending: reported < selection.expectedChargingPoints)
     }
@@ -665,6 +687,8 @@ final class CarPlayPresentationTests: XCTestCase {
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",
       "ride.result.availability.partial.format": "%lld frei gemeldet, %lld unbekannt",
+      "ride.result.voltage800.all": "800 V",
+      "ride.result.voltage800.subset.format": "%lld× 800 V",
       "ride.results.screen.title": "Passende Ladestopps",
       "carplay.coverage.degraded": "Live-Daten teilweise verfügbar",
       "carplay.coverage.stale": "Ladedaten nicht aktuell",

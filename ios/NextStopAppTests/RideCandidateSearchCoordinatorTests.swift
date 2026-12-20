@@ -1284,6 +1284,35 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     XCTAssertEqual(live.requests.count, 1)
   }
 
+  func testVoltageEvidenceSurvivesAllUnknownStatusOnlyForTheMatchingOperator() async throws {
+    let park = try makeBackendCandidate(index: 1, lowerBoundKilometers: 10, mixed: true)
+    let live = FilterAvailabilityStub(now: Date()) { _, _ in (0, 0) }
+    let hint = Voltage800Counts(total: 1, reported: 0)
+    live.configureResponse = { _, response in
+      response.operators[park.id] = [
+        "Operator": .init(value: try ParkAvailability(
+          knownAvailableCount: 0, knownUnavailableCount: 0,
+          unknownCount: 2, totalCount: 2, voltage800: hint), refresh: nil),
+        "Other": .init(value: try ParkAvailability(
+          knownAvailableCount: 0, knownUnavailableCount: 0,
+          unknownCount: 2, totalCount: 2), refresh: nil),
+      ]
+    }
+    let coordinator = liveCoordinator(parks: [park], live: live) { _ in
+      XCTFail("Equipment information must not trigger additional requests")
+    }
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
+    let result = try XCTUnwrap(outcome.results.first)
+    let snapshot = RideAvailabilitySnapshot(outcome)
+    let first = snapshot.availability(for: result, operatorName: "Operator")
+    XCTAssertEqual(first.voltage800, hint)
+    XCTAssertEqual(first.unknownCount, 2)
+    XCTAssertFalse(first.isCurrent(at: live.now))
+    XCTAssertNil(snapshot.availability(for: result, operatorName: "Other").voltage800)
+    XCTAssertEqual(live.requests.count, 1)
+  }
+
   func testSwappedOperatorCapacitiesNeverDecideAMixedParkOrPopulateItsRows() async throws {
     let park = try makeBackendCandidate(index: 1, lowerBoundKilometers: 10, mixed: true)
     let live = FilterAvailabilityStub(now: Date(), pendingRequests: [1]) { _, _ in (0, 0) }

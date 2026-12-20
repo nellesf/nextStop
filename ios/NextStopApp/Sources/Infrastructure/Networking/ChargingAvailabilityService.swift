@@ -358,7 +358,8 @@ private struct AvailabilityResponseDTO: Decodable {
         knownAvailableCount: availability.knownAvailable,
         knownUnavailableCount: availability.knownUnavailable,
         unknownCount: availability.unknown, totalCount: availability.total,
-        lastLiveObservationAt: observedAt, validUntil: validUntil, staleReportAt: staleReportAt
+        lastLiveObservationAt: observedAt, validUntil: validUntil, staleReportAt: staleReportAt,
+        voltage800: availability.voltage800?.counts
       )
   }
 

@@ -661,6 +661,18 @@ The optional minimum defaults to off for new and existing profiles and remains i
    qualifying count and an unknown indicator. Sum the displayed rows
    for the park or restaurant total. The original counts still apply to all
    filters, including the free minimum, and to availability requests.
+6. Show Tesla 800 V capability as an informational result hint (owner decision,
+   2026-12-20). Use the existing German Tesla site response and the static
+   inventory freshness limit. Require one unambiguous present EVSE with a
+   single CCS2 DC cable rated at 800–1,000 V and over 250 through 500 kW.
+   The power check conservatively excludes legacy 250 kW equipment. These
+   are published ratings, not a measurement or a guarantee of charging speed.
+   Never infer voltage from the post generation or from power alone.
+   The optional `voltage800` counts cover all qualifying capable EVSEs and
+   the subset with known status, including unavailable points. Use the same
+   subset as the displayed operator count. Show the capable count only for
+   mixed rows. Omit the hint without positive evidence. This introduces no
+   filter, ranking change, extra request or change to availability.
 
 On 2026-12-18 the owner approved a fixed availability snapshot for each
 completed search on iPhone and CarPlay. Finish all availability checks before

@@ -20,6 +20,7 @@ interface Row {
   readonly targets?: SiteStatusTarget[];
   readonly id: string; readonly operatorName: string; readonly total: number;
   readonly knownAvailable: number; readonly knownUnavailable: number; readonly observedAt: Date | null;
+  readonly voltage800: number; readonly reported800: number;
   readonly swissObservedAt: Date | null;
   readonly swissEVSEKey: string[] | null;
   readonly staleReportAt: Date | null;
@@ -37,18 +38,24 @@ interface Row {
 
 function availability(rows: readonly Row[], context: AvailabilityContext): ParkAvailability {
   let total = 0, knownAvailable = 0, knownUnavailable = 0;
+  let voltage800 = 0, reported800 = 0;
   let observed = Infinity, staleReport = Infinity, validUntil = context.expiresAt;
   for (const row of rows) {
     if (row.total < 1 || row.knownAvailable + row.knownUnavailable > row.total) throw new InvalidAvailabilityContextError();
     total += row.total;
     knownAvailable += row.knownAvailable;
     knownUnavailable += row.knownUnavailable;
+    if (row.voltage800 > 0) {
+      voltage800 += row.voltage800;
+      reported800 += row.reported800;
+    }
     if (row.observedAt) observed = Math.min(observed, +row.observedAt);
     if (row.staleReportAt) staleReport = Math.min(staleReport, +row.staleReportAt);
     if (row.swissObservedAt) validUntil = Math.min(validUntil, +row.swissObservedAt + availabilityLimits.maximumAgeSeconds * 1_000);
   }
   const unknown = total - knownAvailable - knownUnavailable;
   return { knownAvailable, knownUnavailable, unknown, total, complete: unknown === 0,
+    ...(voltage800 > 0 && { voltage800: { total: voltage800, reported: reported800 } }),
     ...(Number.isFinite(staleReport) ? { staleReportAt: new Date(staleReport).toISOString() } : {}),
     ...(context.germanStatusPolicy === "lastReported" && Number.isFinite(observed) ? { validUntil: new Date(validUntil).toISOString() } : {}),
     ...(Number.isFinite(observed) ? { observedAt: new Date(observed).toISOString() } : {}) };
@@ -214,6 +221,9 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
   SELECT membership.id, membership.evse_key,
     (array_agg(membership.operator_name ORDER BY membership.charging_point_id, membership.operator_name))[1] AS operator_name,
     min(membership.possible_shared_site) AS possible_shared_site,
+    -- Bind equipment to the same deduplicated, power-qualified EVSE as its
+    -- status. An explicit unknown state still carries valid equipment data.
+    ${scoped ? "bool_or(source.provider_id='tesla_de' AND observation.voltage800)" : "false"} AS voltage800,
     min(observation.availability_state) FILTER (WHERE membership.possible_shared_site IS NOT NULL) AS ccs_state,
     CASE ${sharedCableStateSQL("membership.shared_connectors","membership.provider_evse_key","membership.qualifying_cable")}
       WHEN bool_or(observation.availability_state = 'unknown') OR count(DISTINCT observation.availability_state) <> 1
@@ -255,7 +265,7 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
           AND other.provider_id = other_snapshot.provider_id AND other.provider_evse_key = membership.provider_evse_key
           AND other.observed_at <= $7 AND ($9 OR other.observed_at >= $5)
           AND other.availability_state <> reading.availability_state))) THEN reading.availability_state END AS availability_state,
-      reading.observed_at, reading.source_reference
+      reading.observed_at, reading.source_reference${scoped ? ", reading.voltage800" : ""}
     FROM ${readings} reading
     WHERE reading.snapshot_id = snapshot.id AND reading.provider_evse_key = membership.provider_evse_key
       AND reading.provider_id = source.provider_id AND reading.observed_at <= $7
@@ -299,6 +309,8 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
   FROM viafrei_targets GROUP BY id, operator_name
 ), ${scoped ? localRequestsSQL : legacyProviderDemandSQL}, candidate_totals AS (
 SELECT selected.id, selected.operator_name, count(*)::int AS total,
+  count(*) FILTER (WHERE voltage800)::int AS voltage800,
+  count(*) FILTER (WHERE voltage800 AND state<>'unknown')::int AS reported800,
   count(*) FILTER (WHERE possible_shared_site IS NULL AND state = 'available')::int AS available,
   count(*) FILTER (WHERE possible_shared_site IS NULL AND state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
   min(observed_at) FILTER (WHERE possible_shared_site IS NULL AND state <> 'unknown') AS observed_at,
@@ -310,6 +322,8 @@ FROM selected_evses selected GROUP BY selected.id, selected.operator_name
 SELECT ${scoped ? `coalesce((SELECT jsonb_agg(q.target ORDER BY q.target) FROM site_requests q
     WHERE q.id=candidate.id AND q.operator_name=candidate.operator_name),'[]'::jsonb) AS targets,` : ""}
   candidate.id, candidate.operator_name AS "operatorName", candidate.total, candidate."swissObservedAt", candidate."swissEVSEKey",
+  candidate.voltage800 ${scoped ? "+ coalesce(discovered.voltage800,0)" : ""} AS "voltage800",
+  candidate.reported800 ${scoped ? "+ coalesce(discovered.reported800,0)" : ""} AS "reported800",
   ${scoped ? `'{}'::text[] AS "refreshProviders", '{}'::text[] AS "unresolvedProviders"` :
     `coalesce(demand.providers, '{}'::text[]) AS "refreshProviders", coalesce(demand.unresolved_providers, '{}'::text[]) AS "unresolvedProviders"`},
   coalesce(candidate.unresolved_swiss, '{}'::text[]) AS "unresolvedSwissEVSEKeys",

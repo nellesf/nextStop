@@ -91,6 +91,30 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(original.totalCount, 8)
   }
 
+  func testVoltageHintDescribesOnlyDisplayedPointsRegardlessOfWhetherTheyAreFree() throws {
+    let fixture = try Fixture(singleOperator: true)
+    func row(occupied: Int, capable: Int, reportedCapable: Int) throws
+      -> ChargingPointPresentation.OperatorRow
+    {
+      let reading = try ParkAvailability(
+        knownAvailableCount: 0, knownUnavailableCount: occupied,
+        unknownCount: 4 - occupied, totalCount: 4,
+        voltage800: Voltage800Counts(total: capable, reported: reportedCapable))
+      let display = ChargingPointPresentation(fixture.result, availability: { _, _ in reading })
+      return try XCTUnwrap(display.operators.first)
+    }
+
+    let all = try row(occupied: 4, capable: 4, reportedCapable: 4)
+    XCTAssertEqual(all.chargingPointLabel, LocalizedFormat.chargingPoints(4) + " · 800 V")
+    let partial = try row(occupied: 2, capable: 3, reportedCapable: 1)
+    XCTAssertEqual(partial.chargingPointLabel, LocalizedFormat.chargingPoints(2) + " · 1× 800 V")
+    let hidden = try row(occupied: 2, capable: 2, reportedCapable: 0)
+    XCTAssertEqual(hidden.chargingPointLabel, LocalizedFormat.chargingPoints(2))
+    XCTAssertEqual(hidden.status, partial.status)
+    let unknown = try row(occupied: 0, capable: 3, reportedCapable: 0)
+    XCTAssertEqual(unknown.chargingPointLabel, LocalizedFormat.chargingPoints(4) + " · 3× 800 V")
+  }
+
   func testFinalPartialStatusOmitsAgeAndUnknownPoints() throws {
     let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
     let reading = try ParkAvailability(
@@ -327,6 +351,31 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(result.candidates[fixture.result.id]?.knownAvailableCount, 2)
   }
 
+  func testVoltageEvidenceDecodesWithoutMakingAvailabilityDependOnOptionalEquipment() async throws {
+    let fixture = try Fixture()
+    let valid = Voltage800Counts(total: 3, reported: 1)
+    let samples: [(Any?, Voltage800Counts?)] = [
+      (nil, nil),
+      (["total": 3, "reported": 1], valid),
+      (["total": 2, "reported": 3], nil),
+      (["total": 4, "reported": 1], nil),
+      (["total": 1], nil),
+      ("malformed", nil),
+    ]
+    for (sample, expected) in samples {
+      let body = mutateAvailability(try fixture.responseObject()) { $0["voltage800"] = sample }
+      let data = try JSONSerialization.data(withJSONObject: body)
+      let service = HTTPChargingAvailabilityService(
+        baseURL: URL(string: "https://example.invalid"), accessTokenProvider: TokenProvider(),
+        load: { _ in (data, response(status: 200)) })
+      let batch = try await service.fetchAvailability(context: "context", candidates: fixture.selection)
+      let reading = try XCTUnwrap(batch.candidates[fixture.result.id])
+      XCTAssertEqual(reading.voltage800, expected)
+      XCTAssertEqual(reading.knownAvailableCount, 2)
+      XCTAssertEqual(reading.unknownCount, 2)
+    }
+  }
+
   func testResponseRejectsWrongScopeTotalsFreshnessAndMalformedCounts() async throws {
     let fixture = try Fixture()
     let mutations: [([String: Any]) -> [String: Any]] = [
@@ -382,6 +431,7 @@ final class ChargingAvailabilityTests: XCTestCase {
       "availability": [
         "knownAvailable": 2, "knownUnavailable": 0, "unknown": 2, "total": 4,
         "complete": false, "observedAt": timestamp, "staleReportAt": timestamp,
+        "voltage800": ["total": 3, "reported": 2],
       ],
     ]
     let final: [String: Any] = [
@@ -400,6 +450,7 @@ final class ChargingAvailabilityTests: XCTestCase {
         candidate["availability"] = [
           "knownAvailable": 2, "knownUnavailable": 2, "unknown": 2, "total": 6,
           "complete": false, "observedAt": timestamp,
+          "voltage800": ["total": 3, "reported": 2],
         ]
       }
       body["refreshPending"] = true
@@ -414,6 +465,8 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(decoded.refresh(for: selection.id).retryAfterSeconds, 12)
     let rows = try XCTUnwrap(decoded.operators[selection.id])
     XCTAssertEqual(rows["Confirmed"]?.value.staleReportAt, fixture.now)
+    XCTAssertEqual(rows["Confirmed"]?.value.voltage800, Voltage800Counts(total: 3, reported: 2))
+    XCTAssertNil(rows["Missing"]?.value.voltage800)
     XCTAssertEqual(rows["Missing"]?.value.knownUnavailableCount, 2)
     XCTAssertEqual(rows["Missing"]?.refresh?.pending, false)
     var wrong = final

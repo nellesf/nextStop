@@ -8,11 +8,18 @@ struct ChargingPointPresentation {
     var id: String { name }
     let name: String
     let chargingPointCount: Int
+    let voltageHint: String?
     let status: String?
+
+    var chargingPointLabel: String {
+      LocalizedFormat.withVoltageHint(
+        LocalizedFormat.chargingPoints(chargingPointCount), hint: voltageHint)
+    }
   }
 
   let operators: [OperatorRow]
-  var chargingPointCount: Int { operators.reduce(0) { $0 + $1.chargingPointCount } }
+  let voltageHint: String?
+  let chargingPointCount: Int
 
   init(
     _ result: RouteSearchResult,
@@ -20,20 +27,44 @@ struct ChargingPointPresentation {
     locale: Locale = .current,
     localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
   ) {
+    var capableCount = 0
     operators = result.operatorChargingPoints.map { summary in
       let reading = availability(result, summary.name)
       let reported = reading.knownAvailableCount + reading.knownUnavailableCount
+      let displayed = reported > 0 ? reported : summary.chargingPointCount
+      // The hint describes the displayed equipment, including occupied outlets.
+      let capable = reported > 0 ? reading.voltage800?.reported : reading.voltage800?.total
+      capableCount += capable ?? 0
       return OperatorRow(
         name: summary.name,
-        chargingPointCount: reported > 0 ? reported : summary.chargingPointCount,
+        chargingPointCount: displayed,
+        voltageHint: LocalizedFormat.voltageHint(
+          capable, displayed: displayed, locale: locale, localize: localize),
         status: LocalizedFormat.availability(
           reading, showAllUnknown: true, locale: locale, localize: localize)
       )
     }
+    chargingPointCount = operators.reduce(0) { $0 + $1.chargingPointCount }
+    voltageHint = LocalizedFormat.voltageHint(
+      capableCount, displayed: chargingPointCount,
+      locale: locale, localize: localize)
   }
 }
 
 enum LocalizedFormat {
+  static func voltageHint(
+    _ capable: Int?, displayed: Int, locale: Locale, localize: (String) -> String
+  ) -> String? {
+    guard let capable, capable > 0, capable <= displayed else { return nil }
+    if capable == displayed { return localize("ride.result.voltage800.all") }
+    return String(
+      format: localize("ride.result.voltage800.subset.format"), locale: locale, Int64(capable))
+  }
+
+  static func withVoltageHint(_ text: String, hint: String?) -> String {
+    [text, hint].compactMap { $0 }.joined(separator: " · ")
+  }
+
   static func availability(
     _ availability: ParkAvailability,
     showAllUnknown: Bool,

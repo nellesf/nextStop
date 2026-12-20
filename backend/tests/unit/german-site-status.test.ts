@@ -159,6 +159,64 @@ void test("one rate-limited location blocks the entire shared relay until Retry-
 const registerPin = { latitude: 48.38284, longitude: 10.93847 };
 const page = (...items: unknown[]) => ({ items, total_count: items.length, next_offset: null });
 
+function teslaOutlet(id: number, powerKW: number, volts: number, status: string) {
+  const point = outlet("DE*TSL*E" + String(id), String(id), powerKW, status);
+  return { ...point, connectors: [{ ...point.connectors[0]!, max_voltage: volts }] };
+}
+
+void test("Tesla DC output evidence follows the selected EVSE through discovery and direct reads", async () => {
+  const station = { ...augsburg(), source: "datex2_tesla", operator: { name: "Tesla, Inc." },
+    charging_pool: [{ evses: [teslaOutlet(1, 250, 470, "AVAILABLE"), teslaOutlet(2, 415, 1000, "CHARGING"),
+      teslaOutlet(3, 500, 1000, "UNKNOWN"), teslaOutlet(4, 500, 800, "AVAILABLE")] }] };
+  let response: unknown = page(station);
+  const { reader, requests } = fixture(() => response);
+  const nearby = await reader.discover(registerPin, signal);
+  const hash = nearby.siteInventories[0]!.contentHash;
+  const rows = await nearby.observations("tesla_de", station.id, hash);
+  assert.deepEqual(rows.map(row => [row.state, row.sourceReference.tesla800V]), [
+    ["available", undefined], ["occupied", true], ["unknown", true], ["available", true],
+  ]);
+  response = station;
+  assert.deepEqual(await reader.read("tesla_de", station.id, signal, hash), rows);
+  // Only the capability changes. The structural binding and the status remain valid.
+  station.charging_pool[0]!.evses[1]!.connectors[0]!.max_voltage = 470;
+  const changed = (await reader.read("tesla_de", station.id, signal, hash))[1]!;
+  assert.equal(changed.sourceReference.tesla800V, undefined);
+  assert.equal(changed.state, "occupied");
+  assert.notEqual(changed.sourceReference.contentHash, rows[1]!.sourceReference.contentHash);
+  assert.equal(requests.length, 4, "one metadata request, one neighbourhood, two targeted calls");
+});
+
+void test("incomplete or conflicting Tesla capability evidence cannot suppress valid occupancy", async () => {
+  const point = teslaOutlet(1, 500, 1000, "AVAILABLE");
+  const cable = point.connectors[0]!;
+  const variants = [null, [], [null], [cable, cable], [cable, { ...cable, max_voltage: 470 }],
+    ...[{ max_voltage: undefined }, { max_voltage: "1000" }, { max_voltage: 799 }, { max_voltage: 800.5 },
+      { max_voltage: 1001 }, { max_electric_power: "500000" }, { max_electric_power: 250_000 },
+      { max_electric_power: 500_001 }, { max_electric_power: 415_000.1 }, { power_type: "AC_3_PHASE" },
+      { format: "SOCKET" }, { standard: "CHADEMO" }].map(change => [{ ...cable, ...change }])];
+  const invalid = variants.map((connectors, index) => ({ ...teslaOutlet(index + 10, 500, 1000, "AVAILABLE"), connectors }));
+  const evses = [...invalid, point, { ...point, uid: "other", evse_id: "DETSLE1" },
+    teslaOutlet(2, 500, 1000, "PLANNED"), teslaOutlet(3, 500, 1000, "REMOVED"),
+    { ...teslaOutlet(4, 500, 1000, "AVAILABLE"), presence: "ABSENT" }, teslaOutlet(5, 500, 1000, "invalid")];
+  const location = { ...augsburg(), source: "datex2_tesla", charging_pool: [{ evses }] };
+  const rows = await fixture(() => location).reader.read("tesla_de", location.id, signal);
+  assert.equal(rows.length, invalid.length + 5);
+  assert.equal(rows.filter(row => row.state === "available").length, invalid.length);
+  assert.ok(rows.every(row => row.sourceReference.tesla800V === undefined));
+
+  const current = { ...location, charging_pool: [{ evses: [point] }] };
+  const expired = fixture(() => current, () => ({
+    items: sources().items.map(row => ({ ...row, static_data_updated_at: "2026-10-01T00:00:00Z" })),
+  }));
+  const other = fixture(() => ({ ...current, source: "datex2_ecomovement" }));
+  for (const [row] of [await expired.reader.read("tesla_de", location.id, signal),
+    await other.reader.read("ionity_ecomovement", location.id, signal)]) {
+    assert.equal(row?.state, "available");
+    assert.equal(row.sourceReference.tesla800V, undefined);
+  }
+});
+
 void test("one bounded search covers the five publications and reuses only this response for its selected EVSEs", async () => {
   const site = augsburg();
   const { reader, requests } = fixture(() => page(site));

@@ -109,6 +109,9 @@ it can receive reports.
   reports retain their full qualifying count with unknown status. The
   displayed result total sums these operator counts. See
   [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
+- German Tesla rows show **800 V** when the operator's connector ratings
+  support it. At mixed sites the hint counts only the capable EVSEs in the
+  displayed row. It does not indicate which EVSEs are free or affect search.
 - iPhone and CarPlay finish availability checks before showing results. With
   the minimum off, only the final results need a lookup. With it on, the app
   skips parks that cannot qualify and waits for pending statuses at qualifying

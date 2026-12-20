@@ -77,6 +77,10 @@ struct CarPlayRideSummaryPresentation: Equatable, Sendable {
 struct CarPlayOperatorPresentation: Equatable, Sendable {
   let name: String
   let detail: String
+  var voltageHint: String? = nil
+
+  /// Keep the exact operator name for navigation and the status line uncluttered.
+  var title: String { LocalizedFormat.withVoltageHint(name, hint: voltageHint) }
 }
 
 struct CarPlayResultPresentation: Equatable, Sendable {
@@ -229,7 +233,8 @@ struct CarPlayPresenter {
       let total = chargingPoints(chargingOperator.chargingPointCount)
       return CarPlayOperatorPresentation(
         name: chargingOperator.name,
-        detail: chargingOperator.status.map { localizer.format("carplay.operator.detail.format", $0, total) } ?? total
+        detail: chargingOperator.status.map { localizer.format("carplay.operator.detail.format", $0, total) } ?? total,
+        voltageHint: chargingOperator.voltageHint
       )
     }
   }
@@ -296,7 +301,7 @@ struct CarPlayPresenter {
       total, locale: localizer.locale, localize: localizer.text)
     let rows = operators(in: points)
     let operatorSummary = rows.map {
-      localizer.format("carplay.result.operator.format", $0.name, $0.detail)
+      localizer.format("carplay.result.operator.format", $0.title, $0.detail)
     }
     .joined(separator: "\n")
     let detailSummary = [
@@ -313,7 +318,7 @@ struct CarPlayPresenter {
       result: routeResult,
       operators: rows,
       coordinate: coordinate,
-      title: chargingPoints(total),
+      title: LocalizedFormat.withVoltageHint(chargingPoints(total), hint: points.voltageHint),
       subtitle: drivingDistance,
       summary: nil,
       detailTitle: title,

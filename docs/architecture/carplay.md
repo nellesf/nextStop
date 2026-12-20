@@ -95,7 +95,9 @@ Keep picker text scan-friendly and let the detail card carry secondary facts.
 Use the same “Passende Ladestopps” title and result identities as iPhone. Each POI
 picker entry uses only two lines: the qualifying EVSE count as its title and
 rounded actual driving distance as its subtitle, for example “50 Ladepunkte” and
-“119 km Fahrstrecke”. The third summary line is omitted. Counts describe the
+“119 km Fahrstrecke”. The count can include a confirmed Tesla capability hint,
+for example “36 Ladepunkte · 8× 800 V”. Operator rows scope that hint to their
+own displayed EVSEs. The third summary line is omitted. Counts describe the
 restaurant group or campus, not one charger coordinate. Operator names, site
 names, route-corridor distance, and minimum power do not compete for space in the
 picker.

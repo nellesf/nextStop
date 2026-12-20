@@ -89,7 +89,9 @@ export const scopedReadingsSQL = `${siteCataloguesSQL("$7")}, replies AS MATERIA
   SELECT t."providerId" AS snapshot_id,t."providerId" AS provider_id, o."providerEVSEKey" AS provider_evse_key,
     min(o."nativeIdentity") AS native_identity,
     CASE WHEN count(*)=1 THEN min(o.state) ELSE 'unknown' END AS availability_state,
-    min(o."observedAt") AS observed_at,(array_agg(o."sourceReference"))[1] AS source_reference
+    min(o."observedAt") AS observed_at,
+    (array_agg(o."sourceReference"))[1] AS source_reference,
+    count(*)=1 AND bool_and(o."sourceReference" @> '{"tesla800V":true}') AS voltage800
   FROM replies t CROSS JOIN LATERAL jsonb_to_recordset(t.payload->'points') AS o(
     "providerEVSEKey" text,"nativeIdentity" text,state text,"observedAt" timestamptz,"sourceReference" jsonb)
   WHERE o."sourceReference"->>'providerId'=t."providerId"
@@ -138,6 +140,8 @@ export const localRequestsSQL = `site_anchors AS MATERIALIZED (
   FROM site_anchors a WHERE NOT EXISTS (SELECT FROM direct_requests d WHERE d.id=a.id AND d.operator_name=a.operator_name)
 ), local_totals AS (
   SELECT a.id,a.operator_name,
+    count(*) FILTER (WHERE capability.voltage800)::int AS voltage800,
+    count(*) FILTER (WHERE capability.voltage800 AND o.state<>'unknown')::int AS reported800,
     count(*) FILTER (WHERE o.state='available')::int AS available,
     count(*) FILTER (WHERE o.state IN ('occupied','reserved','out_of_service'))::int AS unavailable,
     min(o."observedAt") FILTER (WHERE o.state<>'unknown') AS observed_at
@@ -145,7 +149,10 @@ export const localRequestsSQL = `site_anchors AS MATERIALIZED (
   CROSS JOIN LATERAL (VALUES (coalesce(t.payload->'localSite',
     CASE WHEN (t.payload#>>'{powerGroup,excludedMaximumPowerKW}')::int < $3 THEN t.payload->'powerGroup' END))) proof(site)
   CROSS JOIN LATERAL jsonb_to_recordset(proof.site->'outlets')
-    AS slot(power int,state text,"observedAt" timestamptz,"alternatePowerKW" int,"ccsState" text)
+    AS slot(power int,state text,"observedAt" timestamptz,"alternatePowerKW" int,"ccsState" text,
+      "sourceReference" jsonb)
+  CROSS JOIN LATERAL (VALUES (proof.site->>'providerId'='tesla_de' AND
+    slot."sourceReference" @> '{"providerId":"tesla_de","tesla800V":true}')) AS capability(voltage800)
   -- A busy secondary cable blocks its EVSE even when only CCS meets the signed minimum.
   CROSS JOIN LATERAL (VALUES (slot.power,slot."observedAt",CASE WHEN slot."alternatePowerKW" < $3
     THEN slot."ccsState" ELSE slot.state END)) AS o(power,"observedAt",state)
