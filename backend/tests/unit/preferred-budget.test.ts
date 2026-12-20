@@ -40,6 +40,24 @@ void test("pilot slots are conditional immutable JSON writes shared across worke
   assert.deepEqual(attempts.slice(before), [...slots]);
 });
 
+void test("raising the same pilot budget from ten to twenty keeps all earlier reservations spent", async () => {
+  const slots = new Set<string>();
+  const write: SlotWriter = name => {
+    if (slots.has(name)) throw Object.assign(new Error("exists"), { code: 412 });
+    slots.add(name);
+    return new Writable({ write(_chunk, _encoding, done) { done(); } });
+  };
+  const budget = (limit: number) => createCallBudget({ ...settings, NEXTSTOP_OPENAI_CALL_LIMIT: String(limit) }, write);
+  const first = budget(10);
+  for (let slot = 1; slot <= 10; slot++) assert.equal(await first(signal), true);
+  assert.equal(await first(signal), false);
+  const extended = budget(20);
+  for (let slot = 11; slot <= 20; slot++) assert.equal(await extended(signal), true);
+  assert.equal(await extended(signal), false);
+  assert.equal(await budget(20)(signal), false);
+  assert.deepEqual([...slots], Array.from({ length: 20 }, (_, i) => `openai-research-budget/test-2026-12/${i + 1}.json`));
+});
+
 void test("the pilot rejects invalid configuration and any runtime outside the opted-in staging sites worker", async () => {
   let attempts = 0;
   const write = () => { attempts++; throw new Error("unexpected storage access"); };
@@ -48,7 +66,7 @@ void test("the pilot rejects invalid configuration and any runtime outside the o
     NEXTSTOP_OPENAI_RESEARCH: ["false", "1"],
     NEXTSTOP_OPENAI_BUDGET_BUCKET: ["nextstop-tech-staging-download-cache", "nextstop-tech-testing-database-backups"],
     NEXTSTOP_OPENAI_BUDGET_ID: ["", "-abc", "A", "two words", "a/b", "a".repeat(49)],
-    NEXTSTOP_OPENAI_CALL_LIMIT: ["", "0", "11", "-1", "3.0", "01", "1e1", " 1", "1\n"],
+    NEXTSTOP_OPENAI_CALL_LIMIT: ["", "0", "21", "100", "-1", "3.0", "01", "1e1", " 1", "1\n"],
   };
   for (const [field, values] of Object.entries(invalid)) {
     for (const value of [...values, undefined]) {
@@ -61,12 +79,12 @@ void test("the pilot rejects invalid configuration and any runtime outside the o
 void test("only a numeric GCS 412 advances to another slot, and only up to the configured cap", async () => {
   for (const code of [403, 429, 500, "412", "ETIMEDOUT", undefined, 412]) {
     const attempts: string[] = [];
-    const reserve = createCallBudget({ ...settings, NEXTSTOP_OPENAI_CALL_LIMIT: "10" }, name => {
+    const reserve = createCallBudget({ ...settings, NEXTSTOP_OPENAI_CALL_LIMIT: "11" }, name => {
       attempts.push(name);
       throw Object.assign(new Error("sensitive storage error"), { code });
     });
     assert.equal(await reserve(signal), false);
-    assert.equal(attempts.length, code === 412 ? 10 : 1);
+    assert.equal(attempts.length, code === 412 ? 11 : 1);
   }
 });
 

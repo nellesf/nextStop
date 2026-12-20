@@ -19,7 +19,7 @@ export function createCallBudget(env: NodeJS.ProcessEnv, writer?: SlotWriter): (
   if (env.NEXTSTOP_RUNTIME !== "cloud-run" || env.NEXTSTOP_ENVIRONMENT !== "staging" ||
       env.LIVE_REFRESH_SCOPE !== "sites" || env.NEXTSTOP_OPENAI_RESEARCH !== "true" ||
       env.NEXTSTOP_OPENAI_BUDGET_BUCKET !== stagingBucket ||
-      !id || !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(id) || !limit || !/^(?:[1-9]|10)$/u.test(limit)) {
+      !id || !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(id) || !limit || !/^(?:[1-9]|1[0-9]|20)$/u.test(limit)) {
     return () => Promise.resolve(false);
   }
 

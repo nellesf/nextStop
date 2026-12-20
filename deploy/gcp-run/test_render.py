@@ -76,18 +76,27 @@ class RenderTests(unittest.TestCase):
         self.assertNotEqual(release, render.release_id(config))
         with self.assertRaises(render.ConfigurationError):
             render.render({**config, "openaiResearch": options, "cacheBucket": "nextstop-tech-testing-another-bucket"})
-        for key, value in (("secretVersion", "123456789"), ("budgetId", "b" * 48), ("callLimit", 10), ("callLimit", 1)):
+        for key, value in (("secretVersion", "123456789"), ("budgetId", "b" * 48), ("callLimit", 20), ("callLimit", 1)):
             changed = {**config, "openaiResearch": {**options, key: value}}
             render.validate(changed)
             self.assertNotEqual(release, render.release_id(changed))
         invalid = [None, False, [], {}, {"secretVersion": "1"}, {**options, "apiKey": "forbidden"}]
         for key, values in {"secretVersion": ["latest", "1\n", "0001", "0", "1234567890", 1, None],
-                            "callLimit": [0, -1, 11, 1.0, "1", True, None],
+                            "callLimit": [0, -1, 21, 1.0, "1", True, None],
                             "budgetId": ["", "-abc", "A", "two words", "a/b", "a" * 49, 1, None]}.items():
             invalid.extend({**options, key: value} for value in values)
         for value in invalid:
             with self.subTest(options=value), self.assertRaises(render.ConfigurationError):
                 render.render({**config, "openaiResearch": value})
+
+    def test_openai_staging_limit_keeps_the_same_reservation_namespace(self):
+        config, options = configuration(), research_options()
+        for limit in range(1, 21):
+            with self.subTest(limit=limit):
+                manifests = render.render({**config, "openaiResearch": {**options, "callLimit": limit}})
+                sites = env(manifests["sites"])
+                self.assertEqual(sites["NEXTSTOP_OPENAI_CALL_LIMIT"]["value"], str(limit))
+                self.assertEqual(sites["NEXTSTOP_OPENAI_BUDGET_ID"]["value"], options["budgetId"])
 
     def test_openai_is_rejected_on_production_even_for_offline_rendering(self):
         target = render.PRODUCTION

@@ -34,7 +34,7 @@ SERVICES = ("gateway", "api", "auth", "live", "broker")
 STAGING_LIVE_CONCURRENCY = 2
 SITE_CONCURRENCY = 2
 SITE_QUEUE = "nextstop-sites"
-OPENAI_PILOT_MAX_CALLS = 10
+OPENAI_PILOT_MAX_CALLS = 20
 SECRETS = (
     "api-database-url", "auth-database-url", "support-database-url",
     "worker-database-url", "migrator-database-url", "snapshot-signing-key",
