@@ -1,3 +1,4 @@
+import { directOperator } from "./direct-site.js";
 import { registerCCS } from "./ccs-accessory.js";
 import { normalizeOICPEVSEIdentity } from "./evse-identity.js";
 import { dedicatedGermanOperatorLabels } from "./german-operator-labels.js";
@@ -36,8 +37,17 @@ function neighbourhood<T>(items: readonly T[], pin: (item:T) => Pin | null) {
 
 function correctedGroup(site: Site, group: Location[], register: string, exact: ReadonlyMap<string,Point>) {
   const initial = group[0];
+  const direct = directOperator(site.providerId,site.operatorName);
+  // Only a complete, homogeneous issuer inventory can disambiguate a single
+  // register pin at the same civic address outside the ordinary 50 m radius.
+  const extended = initial && direct && direct.registered === initial.operatorName &&
+    group.some(l => l.chargingPoints.some(p => p.maximumPowerKW === site.points[0]?.powerKW)) &&
+    group.every(l => l.coordinate.latitude === initial.coordinate.latitude &&
+      l.coordinate.longitude === initial.coordinate.longitude &&
+      l.chargingPoints.every(p => p.identityDecision === "unresolved")) &&
+    site.points.every(p => p.evseKey.startsWith(direct.issuer) && p.powerKW === site.points[0]?.powerKW);
   if (!initial || group.some(l => l.operatorName !== initial.operatorName || !l.active ||
-      l.address.postalCode !== site.postalCode || !near(l.coordinate,site,close) ||
+      l.address.postalCode !== site.postalCode || !near(l.coordinate,site,extended ? radius : close) ||
       l.sourceReference.confirmedOperatorInventory || l.motorwayAnchor || l.motorwaySide ||
       l.sourceReference.motorwayServiceArea || !l.chargingPoints.length)) return;
   const rows: RegisterOutlet[] = [];
@@ -126,7 +136,8 @@ export function resolveOperatorSitePower(locations: readonly Location[], inputs:
     const nearby = registerNear(s);
     const alias = dedicatedGermanOperatorLabels.find(rule => rule.provider === s.providerId &&
       words(rule.label) === words(s.operatorName))?.registered;
-    const group = nearby.filter(l=>near(l.coordinate,s,close) &&
+    const publisher = directOperator(s.providerId,s.operatorName)?.registered;
+    const group = nearby.filter(l=>near(l.coordinate,s,publisher === l.operatorName ? radius : close) &&
       (l.operatorName===alias || potentiallySameOperator(s.operatorName,l.operatorName)));
     const first = group[0];
     if (!first || !group.some(l=>l.chargingPoints.some(p=>p.identityDecision==="unresolved"))) continue;

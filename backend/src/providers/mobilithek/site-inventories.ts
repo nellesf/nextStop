@@ -1,3 +1,5 @@
+import { directOperator } from "../../domain/direct-site.js";
+import { registerCCS } from "../../domain/ccs-accessory.js";
 import { unlocatedIssuerEvidence } from "./geographic-issuer.js";
 import type { GermanGeographicClaim, GermanInventoryConnector, GermanLiveProviderId, GermanSiteInventory } from "../../domain/live-provider.js";
 import { digest, relayEVSEKey, record, sourceInstant } from "./observations.js";
@@ -53,6 +55,22 @@ function readPlug(raw: unknown): GermanInventoryConnector | undefined {
     if (plug.standard === "DOMESTIC_F" && plug.format === "SOCKET") return { maximumPowerKW, sourceValue: "AC Schuko" };
   }
   return undefined;
+}
+
+// A single direct-publisher EVSE can expose two equivalent DC cables.
+// Both must have their own connector identifiers and equal electrical data.
+// The EVSE always has just one status. Preserve both cables in the proof.
+function equivalentCCS(plugs: readonly unknown[], points: readonly GermanInventoryConnector[]) {
+  if (plugs.length !== 2 || points.length !== 2 || points.some(p => p.sourceValue !== registerCCS ||
+      p.maximumPowerKW !== points[0]?.maximumPowerKW)) return;
+  const [a,b] = [fields(plugs[0]),fields(plugs[1])] as const;
+  const valid = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  if (!valid(a.max_voltage) || !valid(a.max_amperage) ||
+      a.max_voltage !== b.max_voltage || a.max_amperage !== b.max_amperage) return;
+  for (const key of ["id","original_id"]) {
+    if (!text(a[key],64) || !text(b[key],64) || text(a[key],64) === text(b[key],64)) return;
+  }
+  return { ids:[String(a.original_id),String(b.original_id)].sort(), volts:a.max_voltage, amps:a.max_amperage };
 }
 
 /** Assemble complete sites. Conflicting keys also disqualify an otherwise valid location
@@ -124,6 +142,8 @@ export class GermanSiteCatalogue {
     const claimedCabinets = new Set<string>();
     let plenitudeCables = this.provider === "ionity_ecomovement" && relayOperator === "Plenitude On The Road" &&
       fields(site.owner).name === relayOperator && /^Plenitude On The Road-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(nativeSiteId ?? "");
+    const paired = new Map<string, NonNullable<ReturnType<typeof equivalentCCS>>>();
+    const direct = directOperator(this.provider,relayOperator);
     let complete = true;
     for (const rawStation of members(site.charging_pool)) {
       const evses = members(fields(rawStation).evses);
@@ -157,12 +177,18 @@ export class GermanSiteCatalogue {
         }
         const plugs = members(point.connectors);
         const connectors = plugs.map(readPlug).filter(plug => plug !== undefined);
+        const duplicate = direct && evseKey?.startsWith(direct.issuer) && point.original_uid === point.evse_id &&
+          text(point.uid,128) && fields(site.owner).name === relayOperator && equivalentCCS(plugs,connectors);
         // Multi-standard Circle K outlets can have one relay ID per cable.
         if (evseKey && (!circleK || (evseKey.startsWith("DECKEE") && connectors.length === 1 &&
           (connectors[0]?.sourceValue === circleKCCS || connectors[0]?.sourceValue === circleKCHAdeMO))) &&
           point.presence === "PRESENT" &&
           point.status !== "REMOVED" && point.status !== "PLANNED" && connectors.length > 0 &&
-          connectors.length === plugs.length && new Set(connectors.map(c => c.sourceValue)).size === plugs.length) {
+          connectors.length === plugs.length && (duplicate || new Set(connectors.map(c => c.sourceValue)).size === plugs.length)) {
+          if (duplicate) {
+            paired.set(evseKey,duplicate);
+            connectors.pop();
+          }
           connectors.sort((a,b) => a.sourceValue.localeCompare(b.sourceValue));
           inventory.push({ evseKey, powerKW: Math.max(...connectors.map(c => c.maximumPowerKW)), connectors });
         } else {
@@ -201,11 +227,15 @@ export class GermanSiteCatalogue {
         inventory.map(p => ({ evseKey: p.evseKey, powerKW: p.powerKW, connector: p.connectors[0]!.sourceValue,
           ...(plenitudeCables ? { plenitudeCable: true as const } : {}) }));
     }
+    if (paired.size && (!direct || inventory.some(p => !p.evseKey.startsWith(direct.issuer) ||
+        p.connectors.length !== 1 || p.connectors[0]?.sourceValue !== registerCCS ||
+        p.powerKW !== inventory[0]?.powerKW))) return;
     const identity = { providerId: this.provider, locationId, nativeSiteId, operatorName, postalCode, city, address,
       latitude, longitude, points, ...(shortGermanCode ? { repairedPostcode: true as const } : {}) };
     this.inventories.push({ ...identity, ...(shortGermanCode ? { geographicUnique: false } : {}), observedAt: this.staticTime, fetchedAt,
       sourceUrl: relayBase + "/ocpi/3.0/locations/" + locationId,
-      contentHash: digest(circleK || verifiedBrand || reviewedOwner ? { ...identity, relayOperator, owner: fields(site.owner).name } : identity) });
+      contentHash: digest(paired.size ? { ...identity, paired:[...paired].sort(([a],[b]) => a.localeCompare(b)) } :
+        circleK || verifiedBrand || reviewedOwner ? { ...identity, relayOperator, owner: fields(site.owner).name } : identity) });
   }
 
   result(): readonly GermanSiteInventory[] {

@@ -201,6 +201,30 @@ threshold. No new bulk download or anonymous EVSE identity is required.
   16 × 350 kW and 8 × 400 kW group selectable without transferring individual
   identifiers. A 400 kW search must use only the latter eight readings.
 
+#### Single register pin and a direct publisher (owner decision, 2026-12-20)
+
+For a complete anonymous CCS inventory, the two pins may be up to 200 m
+apart when all of the following additional conditions hold.
+
+- All register installations have exactly one common position and the
+  same full street address as the source. No motorway-side assignment,
+  conflicting identifier, other plausible site or incomplete publication
+  qualifies. Keep the 50 m limit for other power corrections.
+- Verify the direct publisher, operator and issuer of every EVSE. The
+  entire published inventory must have one power rating. At least one
+  register group must already have that rating. Require equal numbers of
+  physical EVSEs and the full neighbourhood proof above.
+- A direct publisher can list two equivalent CCS cables on one EVSE.
+  Require distinct connector identifiers, matching power, voltage and
+  current, and matching owner, operator and native EVSE identity. Preserve
+  both cable identities in the equipment fingerprint and count the EVSE
+  once. A change to either cable requires a fresh proof.
+
+At Seligweiler, the two positions differ by about 76 m. The 16 register
+positions rated at 150 kW and the 20 rated at 250 kW correspond to 36
+published 250 kW EVSEs. A 250 kW search must select all 36 before asking
+for their current statuses. A 300 kW search must select none.
+
 ### Operator ratings for identified EVSEs (2026-12-19)
 
 The owner approved an exception to register power precedence in both

@@ -30,7 +30,7 @@ function examples() {
     A8Preferred: ride("A8Preferred",
       [operator("JET Tankstellen Deutschland GmbH", "89312 Günzburg Lochfelbenstr. 39", 8, 6)],
       [operator("EnBW mobility+ AG und Co.KG", "89129 Langenau/Seligweiler Flurstück 313", 4, 0),
-        operator("Tesla Germany GmbH", "89081 Ulm Seligweiler 1", 20, 7)]),
+        operator("Tesla Germany GmbH", "89081 Ulm Seligweiler 1", 36, 7)]),
     A8McDonalds: ride("A8McDonalds",
       [operator("EnBW mobility+ AG und Co.KG", "86316 Friedberg Winterbruckenweg 51", 2, 1),
         operator("Fastned Deutschland GmbH & Co. KG", "86316 Friedberg Winterbruckenweg 53", 4, 3)]),
@@ -49,6 +49,14 @@ void test("both Munich West profiles are pinned and required even in focused sim
   assert.match(auditJourney({}, ["A8Preferred"]).get("A8McDonalds")!.join(), /missing/u);
   assert.match(auditJourney(examples()).get("Merklingen250")!.join(), /missing/u);
   assert.deepEqual(Object.keys(scenarios).sort(), Object.keys(expectations).sort());
+});
+
+void test("Seligweiler must include the complete 36-point site even if all 20 older high-power entries report", () => {
+  const { A8Preferred } = examples();
+  const [jet, seligweiler] = A8Preferred.parks;
+  const legacy = operator("Tesla Germany GmbH", "89081 Ulm Seligweiler 1", 20, 7);
+  const old = ride("A8Preferred", jet!.ops, [seligweiler!.ops[0]!, legacy]);
+  assert.match(auditRoute("A8Preferred", old).join(), /expected 36 EVSEs/u);
 });
 
 void test("an old 16-unknown Merklingen run fails on coverage and size, a full 24-EVSE report passes", () => {

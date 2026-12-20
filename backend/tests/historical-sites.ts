@@ -37,7 +37,7 @@ const oneWay = (address: string, opposite: string, ...also: Site[]): Stops => ({
 export const expectations: Record<Scenario, Stops> = {
   A8Preferred: { parks: [
     [["JET", "89312 Günzburg Lochfelbenstr. 39", 8]],
-    [["EnBW", "89129 Langenau/Seligweiler Flurstück 313", 4], ["Tesla", "89081 Ulm Seligweiler 1", 20]],
+    [["EnBW", "89129 Langenau/Seligweiler Flurstück 313", 4], ["Tesla", "89081 Ulm Seligweiler 1", 36]],
   ] },
   // The free minimum can change which restaurants survive. Validate the
   // complete, nonempty result and its filter decisions, not a particular rank.
