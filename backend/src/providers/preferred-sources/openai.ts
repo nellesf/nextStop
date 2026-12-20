@@ -71,7 +71,7 @@ function requestBody(sites: readonly ResearchSite[]): string | null {
 
 async function readEnvelope(response: Response, signal: AbortSignal): Promise<unknown> {
   const limit = researchLimits.responseBytes;
-  if (response.status !== 200 || response.redirected || (response.url && response.url !== endpoint) ||
+  if ((response.status !== 200 && response.status !== 429) || response.redirected || (response.url && response.url !== endpoint) ||
       response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" ||
       Number(response.headers.get("content-length")) > limit || !response.body) {
     await response.body?.cancel();
@@ -144,9 +144,20 @@ function proposals(envelope: unknown, sites: readonly ResearchSite[]): readonly 
 interface ResearchDiagnostic {
   readonly outcome: "completed" | "no_verified_link" | "rejected" | "timeout" | "failed";
   readonly httpStatus?: number;
+  readonly rejection?: "quota" | "rate_limit" | "unclassified";
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly webCalls?: number;
+}
+
+// HTTP 429 can indicate either throttling or a billing problem. Never
+// log arbitrary server error fields, even when they look like identifiers.
+function classifyLimit(envelope: unknown): NonNullable<ResearchDiagnostic["rejection"]> {
+  const error = record(envelope) && record(envelope.error) ? envelope.error : {};
+  if (error.code === "insufficient_quota" || error.type === "insufficient_quota" ||
+    error.code === "billing_hard_limit_reached") return "quota";
+  if (error.code === "rate_limit_exceeded" || error.type === "rate_limit_exceeded") return "rate_limit";
+  return "unclassified";
 }
 
 function measured(value:unknown) {
@@ -165,9 +176,13 @@ export async function researchSites(sites: readonly ResearchSite[], signal: Abor
       method: "POST", redirect: "error", credentials: "omit", signal: deadline, body,
       headers: { authorization: `Bearer ${apiKey}`, accept: "application/json", "content-type": "application/json" },
     });
-    const envelope = await readEnvelope(response, deadline);
+    const envelope = await readEnvelope(response, deadline).catch(() => null);
     deadline.throwIfAborted();
-    if (!record(envelope) || envelope.status !== "completed" || envelope.error) {
+    if (response.status === 429) {
+      report?.({outcome:"rejected", httpStatus:429, rejection:classifyLimit(envelope)});
+      return [];
+    }
+    if (response.status !== 200 || !record(envelope) || envelope.status !== "completed" || envelope.error) {
       report?.({outcome:"rejected", httpStatus:response.status});
       return [];
     }

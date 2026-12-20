@@ -153,3 +153,23 @@ void test("pilot diagnostics disclose only fixed outcomes and numeric usage even
     {outcome:"failed"},
   ]);
 });
+
+void test("HTTP 429 distinguishes billing from throttling without logging provider messages or retrying", async () => {
+  const events:unknown[] = [];
+  let calls = 0;
+  for (const body of [
+    {error:{code:"insufficient_quota",message:testKey}},
+    {error:{code:"rate_limit_exceeded",message:testKey}},
+    {error:{code:testKey,type:testKey,message:testKey}},
+    envelope([claim]),
+  ]) {
+    const result = await researchSites([jet],new AbortController().signal,testKey,() => {
+      calls++;
+      return Promise.resolve(Response.json(body,{status:429}));
+    }, event => events.push(event));
+    assert.deepEqual(result,[]);
+  }
+  assert.equal(calls,4);
+  assert.deepEqual(events,["quota","rate_limit","unclassified","unclassified"].map(rejection =>
+    ({outcome:"rejected",httpStatus:429,rejection})));
+});

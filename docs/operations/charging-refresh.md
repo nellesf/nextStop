@@ -115,7 +115,11 @@ conflicting group counts. A known JET detail URL can be derived from its
 address even without model output. In the aggregate `station_research`
 event compare `requested`, `reserved`, `proposed`, `verified` and
 `disagreements`. The separate `station_model_call` event contains a fixed
-outcome, HTTP status and numeric usage when available. It cannot replace
+outcome, HTTP status and numeric usage when available. For HTTP 429 inspect
+the fixed rejection category. Check API credits or spending limits for
+`quota`, wait for the applicable request window for `rate_limit` and avoid
+inferring either from `unclassified`. No error text or raw provider codes
+are logged. No failed request is retried automatically. The event cannot replace
 project billing. A disagreement uses only verified operator evidence.
 A completed web search does not guarantee a current page or a matching site.
 Inspect a successful direct read, an invalid count, a provider outage, a
