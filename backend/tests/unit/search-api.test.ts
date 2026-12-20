@@ -67,6 +67,32 @@ void test("valid request reaches the candidate-search application port", async (
   assert.deepEqual(response.json(), emptyResponse);
 });
 
+void test("preferred operator searches use a fixed group and exclude restaurant selection", async (context) => {
+  const candidateSearch = new CandidateSearchStub(emptyResponse);
+  const app = createApp({ candidateSearch, searchBearerToken });
+  context.after(async () => app.close());
+
+  const send = (criteria: Record<string, unknown>) => app.inject({
+    method: "POST",
+    url: "/v1/charging-parks/search",
+    headers: authorizedHeaders,
+    payload: { ...validRequest, criteria: { ...validRequest.criteria, ...criteria } },
+  });
+  assert.equal((await send({ nearPreferredOperators: true })).statusCode, 200);
+  assert.equal(candidateSearch.requests[0]?.criteria.nearPreferredOperators, true);
+  assert.equal((await send({ nearPreferredOperators: false, foodChain: "kfc" })).statusCode, 200);
+  for (const invalid of [
+    { nearPreferredOperators: true, foodChain: "mcdonalds" },
+    { nearPreferredOperators: "true" },
+    { nearPreferredOperators: null },
+    { nearPreferredOperators: ["JET"] },
+    { nearPreferredOperators: true, operatorNames: ["Shell"] },
+  ]) {
+    assert.equal((await send(invalid)).statusCode, 400);
+  }
+  assert.equal(candidateSearch.requests.length, 2);
+});
+
 void test("profile and destination fields are rejected instead of stripped", async (context) => {
   const candidateSearch = new CandidateSearchStub(emptyResponse);
   const app = createApp({ candidateSearch, makeErrorId: randomUUID, searchBearerToken });

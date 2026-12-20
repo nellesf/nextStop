@@ -35,7 +35,7 @@ struct ProfileEditorView: View {
           identitySection
           destinationCard
           chargingCard
-          foodCard
+          stopCard
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -364,28 +364,64 @@ struct ProfileEditorView: View {
     }
   }
 
-  private var foodCard: some View {
+  private var stopCard: some View {
     EditorCard {
-      Text("profile.section.break")
+      Text("profile.stop.title")
         .font(.title3.weight(.bold))
 
-      Toggle(isOn: $form.requiresNearbyRestaurant) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("profile.restaurant.required")
-            .font(.body.weight(.medium))
+      ForEach(ChargingStopMode.allCases, id: \.self) { mode in
+        if mode != .allParks { Divider() }
+        Button {
+          form.stopMode = mode
+        } label: {
+          HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(LocalizedStringKey(mode.localizationKey))
+                .font(.body.weight(.medium))
+              if mode == .preferredOperators {
+                Text(
+                  verbatim: String.localizedStringWithFormat(
+                    String(localized: "profile.stop.preferred.description.format"),
+                    Int64(SearchConfiguration.maximumPreferredOperatorDistance.value)
+                  )
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+              } else if mode == .restaurant {
+                Text(
+                  verbatim: LocalizedFormat.maximumFoodDistance(
+                    SearchConfiguration.maximumFoodDistance.value
+                  )
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+              }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-          Text("profile.restaurant.required.description")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            if form.stopMode == mode {
+              Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.black, Color.nextStopHighlight)
+                .accessibilityHidden(true)
+            } else {
+              Image(systemName: "circle")
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            }
+          }
+          .imageScale(.large)
+          .multilineTextAlignment(.leading)
+          .frame(minHeight: 44)
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(form.stopMode == mode ? .isSelected : [])
+        .accessibilityIdentifier("profile-stop-\(mode.rawValue)")
       }
-      .tint(Color.nextStopHighlight)
-      .accessibilityLabel(Text("profile.restaurant.required"))
-      .accessibilityHint(Text("profile.restaurant.required.description"))
 
-      Divider()
-
-      if form.requiresNearbyRestaurant {
+      if form.stopMode == .restaurant {
+        Divider()
         Menu {
           ForEach(FoodChain.allCases, id: \.self) { option in
             Button {
@@ -414,22 +450,10 @@ struct ProfileEditorView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text("profile.restaurant.chain"))
         .accessibilityValue(selectedFoodChainAccessibilityValue)
-
+        .accessibilityIdentifier("profile-restaurant-chain")
+      } else if form.stopMode == .allParks {
         Divider()
-
-        Label {
-          Text(
-            verbatim: LocalizedFormat.maximumFoodDistance(
-              SearchConfiguration.maximumFoodDistance.value
-            )
-          )
-        } icon: {
-          Image(systemName: "figure.walk")
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-      } else {
-        Label("profile.restaurant.not_required.explanation", systemImage: "info.circle")
+        Label("profile.stop.all.description", systemImage: "info.circle")
           .font(.footnote)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)

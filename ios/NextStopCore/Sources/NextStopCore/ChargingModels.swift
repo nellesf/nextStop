@@ -442,6 +442,7 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
   public let candidate: EnrichedChargingParkCandidate
   public let relatedCandidates: [EnrichedChargingParkCandidate]
   public let matchingFoodPOI: FoodPOI?
+  public let isPreferredOperatorGroup: Bool
   public let eligibleOperatorNames: Set<String>?
   private let originalPlaceLookupCandidates: [EnrichedChargingParkCandidate]?
 
@@ -478,7 +479,14 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
     return counts.map {
       RouteSearchOperatorSummary(name: $0.key, chargingPointCount: $0.value)
     }
-    .sorted { $0.name < $1.name }
+    .sorted { lhs, rhs in
+      if isPreferredOperatorGroup {
+        let left = PreferredChargingOperators.contains(lhs.name)
+        let right = PreferredChargingOperators.contains(rhs.name)
+        if left != right { return left }
+      }
+      return lhs.name < rhs.name
+    }
   }
 
   public var locationLookups: [ChargingLocationLookup] {
@@ -528,7 +536,8 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
     relatedCandidates: [EnrichedChargingParkCandidate] = [],
     matchingFoodPOI: FoodPOI?,
     eligibleOperatorNames: Set<String>? = nil,
-    placeLookupCandidates: [EnrichedChargingParkCandidate]? = nil
+    placeLookupCandidates: [EnrichedChargingParkCandidate]? = nil,
+    isPreferredOperatorGroup: Bool = false
   ) {
     self.candidate = candidate
     var seenIDs = Set([candidate.id])
@@ -542,6 +551,7 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
         return lhs.actualDrivingDistance < rhs.actualDrivingDistance
       }
     self.matchingFoodPOI = matchingFoodPOI
+    self.isPreferredOperatorGroup = isPreferredOperatorGroup
     self.eligibleOperatorNames = eligibleOperatorNames
     self.originalPlaceLookupCandidates = placeLookupCandidates
   }

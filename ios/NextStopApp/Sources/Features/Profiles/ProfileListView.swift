@@ -287,10 +287,17 @@ struct ProfileListView: View {
               criterionDivider
             }
 
-            profileCriterion("profile.restaurant.title", systemImage: "fork.knife") {
-              if let foodChain = profile.criteria.foodChain {
-                VStack(alignment: .trailing, spacing: 1) {
-                  Text(LocalizedStringKey(foodChain.localizationKey))
+            profileCriterion(
+              "profile.stop.title",
+              systemImage: profile.criteria.foodChain == nil ? "bolt.car" : "fork.knife"
+            ) {
+              VStack(alignment: .trailing, spacing: 1) {
+                Text(LocalizedStringKey(profile.criteria.chargingStopLabelKey))
+                if profile.criteria.nearPreferredOperators {
+                  Text("profile.stop.preferred.names")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else if profile.criteria.foodChain != nil {
                   Text(
                     verbatim: LocalizedFormat.maximumFoodDistance(
                       SearchConfiguration.maximumFoodDistance.value
@@ -299,8 +306,6 @@ struct ProfileListView: View {
                   .font(.caption)
                   .foregroundStyle(.secondary)
                 }
-              } else {
-                Text("profile.restaurant.not_required")
               }
             }
           }

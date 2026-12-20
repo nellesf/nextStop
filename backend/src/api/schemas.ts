@@ -157,6 +157,7 @@ export const searchRequestSchema = {
           type: ["string", "null"],
           enum: [null, "mcdonalds", "burger_king", "kfc", "subway"],
         },
+        nearPreferredOperators: { type: "boolean" },
       },
     },
     page: {

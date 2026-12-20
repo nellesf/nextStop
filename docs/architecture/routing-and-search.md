@@ -32,10 +32,10 @@ stable snapshot; retry and refresh remain explicit after an error or result.
 6. Send the route plus ride criteria to the backend. Do not send profile name,
    saved destination text, favorites, account ID, or a persistent device ID in the
    search payload.
-7. Backend chooses the search entity before any filter or pagination. With
-   `foodChain = null`, it selects one bounded `ChargingCampus` per stable campus ID.
-   With a selected chain, it selects complete-link `ChargingPark` rows and never
-   uses campus membership for restaurant matching.
+7. Backend chooses the search entity before any filter or pagination. Select a
+   bounded `ChargingCampus` per stable campus ID by default. A selected chain
+   or `nearPreferredOperators = true` selects complete-link `ChargingPark` rows.
+   These options are mutually exclusive.
 8. The static publication has already removed exact, evidence-backed operators
    known to forbid passenger cars before clustering, counting, and navigation
    coordinate derivation. Backend selects the entity's precomputed power
@@ -46,13 +46,17 @@ stable snapshot; retry and refresh remain explicit after an error or result.
    POI with the fine park's base navigation coordinate; the candidate query then
    applies the exact inclusive 500 m check against the power-filtered fine-park
    navigation coordinate and returns the selected restaurant plus attribution.
+   In preferred-operator mode, keep fine parks with at least one qualifying
+   EVSE within the inclusive 500 m radius of an eligible preferred location.
+   Measure to each park's power-filtered navigation point. Defer the requested
+   counts to the combined stop. See [ADR 0023](../adr/0023-preferred-operator-stops.md).
 9. iOS requests MapKit automobile directions from the current location to each
    candidate navigation coordinate in bounded batches behind a shared rolling
-   request gate. Without a food filter it applies safe lower-bound stopping after
+   request gate. In campus mode it applies safe lower-bound stopping after
    every batch, counting only campuses that have also passed Apple confirmation
-   and the minimum-EVSE recheck below. With a food filter it scans every candidate
+   and the minimum-EVSE recheck below. In both grouped modes it scans every candidate
    within the selected maximum distance, calculates its exact distance and collects
-   complete restaurant groups before any charger lookup. Do not freeze an early
+   complete groups before any charger lookup. Do not freeze an early
    top-five restaurant set or skip later restaurants: subsequent operator/fine-park
    removal can change which restaurants qualify and their representative distances.
    `MKRoute.distance` becomes `actualDrivingDistanceMeters` and includes the
@@ -65,19 +69,23 @@ stable snapshot; retry and refresh remain explicit after an error or result.
 10. Discard exact distances outside the selected range.
 11. If a food chain is selected, require the backend-provided OSM match. Opening
     information is optional and not a predicate.
-12. With food, assemble the complete original group by stable restaurant POI ID;
-    without food, use the complete power-qualified campus. Freeze its original
+12. With food, assemble the complete original group by stable restaurant POI ID.
+    For preferred operators, recalculate the eligible circles after the driving
+    range check and resolve overlaps once per park. In campus mode, use the
+    complete power-qualified campus. Freeze the original
     representative, operator lookups and member navigation/evidence coordinates as
     the scope for matching, cache reuse and handoff, even if some operators or fine
     parks are later removed from the display.
 13. Sequentially resolve each exact operator with the existing bounded Apple charger
     matcher. Retain and count only operators with an unambiguous native match.
-    Recheck the selected minimum EVSE count per campus or independently per fine
-    park; discard units below it. Several undersized fine parks cannot combine to
-    pass that minimum. Lookup failure or throttling yields a retryable search error;
+    Recheck the selected minimum EVSE count per campus or per restaurant-matched
+    fine park. In preferred-operator mode rebuild circles with confirmed anchors,
+    confirm smaller groups again and check the combined minimum. Discard units
+    below it. Lookup failure or throttling yields a retryable search error;
     cancellation stops the search. Neither outcome is a confirmed no-match.
 14. If a free-EVSE minimum is set, check the power-qualified EVSEs of the confirmed
-    operators together per campus or per fine park. Check the nearest candidates
+    operators together per campus, per restaurant-matched fine park or across
+    the whole preferred-operator group. Check the nearest candidates
     first, up to the number of open slots. Wait for a pending lookup when the
     unknown EVSEs can decide the outcome. Count reported free plus remaining
     unknown EVSEs after that lookup. Replace rejected parks before publishing
@@ -85,11 +93,12 @@ stable snapshot; retry and refresh remain explicit after an error or result.
 15. Rebuild restaurant groups from surviving fine parks and aggregate only their
     confirmed operators. Use the nearest surviving fine park's actual distance for
     the restaurant's displayed distance and ordering. Keep its original complete
-    matching scope separate from these reduced display/count values. Without food,
-    each surviving campus retains its existing actual navigation distance.
+    matching scope separate from these reduced display/count values. Use the
+    nearest surviving member for preferred-operator groups too. Each surviving
+    campus retains its existing actual navigation distance.
 16. Sort matches only by actual driving distance ascending, with the stable campus,
     fine-park, or restaurant identity as a non-user-visible deterministic tie-breaker.
-17. Return the first five campuses or restaurant groups. If fewer exist, return
+17. Return the first five qualifying stops. If fewer exist, return
     fewer. If pagination is not exhausted and correctness cannot yet be proven,
     request the next batch.
 
@@ -115,18 +124,16 @@ The backend returns candidates ordered by a conservative lower bound, not a fina
 rank. The client may stop only when:
 
 - the candidate snapshot is exhausted; or
-- in no-food mode, at least five Apple-confirmed, minimum-count-qualified campuses
+- in campus mode, at least five Apple-confirmed, minimum-count-qualified campuses
   exist and every unprocessed candidate's provable lower bound is greater than the
   fifth surviving match's actual driving distance; or
 - the lower bound exceeds the selected range maximum and ordering guarantees all
   later lower bounds are no smaller.
 
-The five-result lower-bound shortcut is not used for a food-filtered search:
-later fine-park candidates can contribute evidence and counts to an existing
-restaurant, and Apple confirmation can remove earlier operators or fine parks.
-Finish gathering all original groups before matching, then prune and rank; no
-restaurant ID is frozen early. The maximum-distance lower bound still terminates
-that search safely. Without food, one backend row already represents the whole
+Both grouped modes need all original groups before matching. Later fine parks
+can contribute evidence and counts to an existing group, and Apple confirmation
+can remove earlier operators or fine parks. The maximum-distance lower bound
+still terminates either search safely. In campus mode one row represents the whole
 campus, so the shortcut remains correct after confirmation and count rechecking.
 
 Straight-line origin-to-candidate-navigation distance is a safe lower bound for
@@ -177,20 +184,22 @@ operators, static availability, lookup evidence, and coordinates across each fin
 park and, independently, across each whole campus. A request reduces work in this
 order, subject to query planning:
 
-1. select campus rows for `foodChain = null`, otherwise fine-park rows plus the
-   pinned OSM projection;
+1. select campus rows by default or fine-park rows for either grouped mode.
+   Pin the OSM projection only for restaurants.
 2. supported/active projection and exact precomputed power threshold;
-3. candidate-wide minimum qualifying EVSE count;
+3. candidate-wide minimum qualifying EVSE count (one for preferred operators);
 4. exact 5 km spatial predicate via GiST and safe origin/maximum-distance bound
    against the same power-filtered candidate coordinate;
-5. only in food mode, broad cached fine-park/POI pair and exact 500 m OSM
-   restaurant predicate against the power-filtered fine-park coordinate;
+5. apply the exact 500 m restaurant predicate after the broad cached POI
+   prefilter or use a spatial semi-join to power-qualified preferred locations.
+   Both use the power-filtered fine-park coordinate.
 6. stable cursor ordering and result-page selection, with one row per campus in
-   no-food mode;
+   campus mode;
 7. provide the signed availability context for on-demand reads when enabled.
 
 Actual driving-distance predicates and the subsequent Apple-confirmed operator
-filter remain on-device. The latter rechecks the EVSE minimum per campus/fine park
+filter remain on-device. The latter rechecks the EVSE minimum per campus,
+restaurant-matched fine park or preferred-operator group
 before final grouping, sorting and the five-result cap. Food proximity is exact
 PostGIS geography and remains pinned across pagination with the POI projection ID;
 Apple restaurant lookup is not an additional food predicate.

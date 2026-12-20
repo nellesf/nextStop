@@ -421,7 +421,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     }
     let options = presenter.options(for: field, draft: draft)
     let items = options.map { option in
-      let item = CPListItem(text: option.title, detailText: nil)
+      let item = CPListItem(text: option.title, detailText: option.detail)
       if option.selected {
         item.setAccessoryImage(UIImage(systemName: "checkmark"))
       }

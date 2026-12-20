@@ -5,6 +5,7 @@ import { verifySecondaryConnectorPower } from "./fastned-secondary-power.js";
 import { verifyERoundMeteredRegister } from "./eround-metered-register.js";
 import { verifyLichtendorf } from "./lichtendorf.js";
 import { verifyPowerGroup } from "./power-group.js";
+import { verifyPreferredOperators } from "./preferred-operators.js";
 import { verifyOperatorPower } from "./operator-power.js";
 import { verifyMotorwayServiceAreas } from "./motorway-service-areas.js";
 import { verifyReviewedMotorway } from "./reviewed-motorway.js";
@@ -124,6 +125,9 @@ void test(
       await verifyFoodProjectionStatistics(pool);
     });
     await context.test("monthly scheduling persists without restart rebuilds", async () => { await verifyMonthlyIngestion(pool); });
+    await context.test("preferred operators select nearby fine parks before pagination", async () => {
+      await verifyPreferredOperators(pool);
+    });
     await context.test("demand availability preserves exact operators, snapshots and cross-worker leases", async () => {
       await verifyDemandLiveAvailability(pool, swissStaticObservations());
     });

@@ -250,22 +250,55 @@ final class CarPlayPresentationTests: XCTestCase {
     )
   }
 
-  func testNoRestaurantModeUsesExplicitCopyInsteadOfAny() throws {
+  func testAllParksModeIsDistinctFromPreferredOperatorsAndRestaurants() throws {
     let profile = try makeProfile(foodChain: nil)
     let draft = RideSearchDraft(profile: profile)
     let presenter = CarPlayPresenter(localizer: germanLocalizer())
 
-    let restaurantCriterion = presenter.rideSummary(draft).criteria[4]
-    let restaurantOptions = presenter.options(for: .foodChain, draft: draft)
+    let stopCriterion = presenter.rideSummary(draft).criteria[4]
+    let stopOptions = presenter.options(for: .chargingStop, draft: draft)
 
-    XCTAssertEqual(restaurantCriterion.title, "Restaurant")
-    XCTAssertEqual(restaurantCriterion.value, "Kein Restaurant erforderlich")
-    XCTAssertEqual(restaurantOptions.first?.title, "Kein Restaurant erforderlich")
-    XCTAssertEqual(restaurantOptions.filter(\.selected).count, 1)
+    XCTAssertEqual(stopCriterion.title, "Ladestopp")
+    XCTAssertEqual(stopCriterion.value, "Alle Ladeparks")
+    XCTAssertEqual(stopOptions.map(\.selection),
+      [.allParks, .preferredOperators] + FoodChain.allCases.map { .foodChain($0) })
+    XCTAssertEqual(stopOptions.filter(\.selected).map(\.selection), [.allParks])
     XCTAssertEqual(
       presenter.rideSummary(draft).criteriaSummaryDetail,
-      "ab 150 kW · Ohne Restaurantfilter"
+      "ab 150 kW · Alle Ladeparks"
     )
+  }
+
+  func testPreferredOperatorsAndRestaurantAreMutuallyExclusiveRideChoices() throws {
+    let controller = CarPlayRideDraftController()
+    let presenter = CarPlayPresenter(localizer: germanLocalizer())
+    let profile = try makeProfile()
+    controller.select(profile: profile)
+    controller.apply(.preferredOperators)
+    let draft = try XCTUnwrap(controller.draft)
+    let summary = presenter.rideSummary(draft)
+    let options = presenter.options(for: .chargingStop, draft: draft)
+    XCTAssertTrue(draft.criteria.nearPreferredOperators)
+    XCTAssertNil(draft.criteria.foodChain)
+    XCTAssertEqual(summary.criteria[4].value, "Meine Ladeanbieter")
+    XCTAssertEqual(summary.criteriaSummaryDetail, "ab 150 kW · Meine Ladeanbieter")
+    XCTAssertEqual(options.filter(\.selected).map(\.selection), [.preferredOperators])
+    XCTAssertEqual(options.first(where: \.selected)?.detail, "EnBW, JET und EWE Go")
+
+    controller.apply(.foodChain(.burgerKing))
+    let restaurant = try XCTUnwrap(controller.draft)
+    XCTAssertFalse(restaurant.criteria.nearPreferredOperators)
+    XCTAssertEqual(restaurant.criteria.foodChain, .burgerKing)
+    XCTAssertEqual(presenter.options(for: .chargingStop, draft: restaurant)
+      .filter(\.selected).map(\.selection), [.foodChain(.burgerKing)])
+
+    controller.apply(.preferredOperators)
+    controller.apply(.allParks)
+    let allParks = try XCTUnwrap(controller.draft)
+    XCTAssertFalse(allParks.criteria.nearPreferredOperators)
+    XCTAssertNil(allParks.criteria.foodChain)
+    XCTAssertEqual(profile.criteria.foodChain, .mcdonalds)
+    XCTAssertFalse(profile.criteria.nearPreferredOperators)
   }
 
   func testRideSummaryReflectsDraftEditsWithoutChangingSavedProfile() throws {
@@ -277,7 +310,7 @@ final class CarPlayPresentationTests: XCTestCase {
     controller.apply(.minimumChargingPoints(.four))
     controller.apply(.minimumAvailableChargingPoints(.two))
     controller.apply(.minimumPower(.threeHundredFifty))
-    controller.apply(.foodChain(nil))
+    controller.apply(.allParks)
 
     let draft = try XCTUnwrap(controller.draft)
     let summary = CarPlayPresenter(localizer: germanLocalizer()).rideSummary(draft)
@@ -290,7 +323,7 @@ final class CarPlayPresentationTests: XCTestCase {
     controller.apply(.minimumAvailableChargingPoints(nil))
     XCTAssertNil(controller.draft?.criteria.minimumAvailableChargingPoints)
     XCTAssertNil(profile.criteria.minimumAvailableChargingPoints)
-    XCTAssertEqual(summary.criteriaSummaryDetail, "ab 350 kW · Ohne Restaurantfilter")
+    XCTAssertEqual(summary.criteriaSummaryDetail, "ab 350 kW · Alle Ladeparks")
     XCTAssertEqual(draft.sourceProfileID, profile.id)
     XCTAssertEqual(profile.criteria.distanceRange, .kilometers100To150)
     XCTAssertEqual(profile.criteria.minimumChargingPoints, .eight)
@@ -606,12 +639,13 @@ final class CarPlayPresentationTests: XCTestCase {
       "carplay.criteria.available.value.format": "mind. %lld frei oder unbekannt",
       "carplay.criteria.summary.title.format": "%@ · mind. %lld Ladepunkte",
       "carplay.criteria.summary.detail.format": "ab %lld kW · %@",
-      "carplay.criteria.no_restaurant": "Ohne Restaurantfilter",
-      "profile.distance_range": "Ladestopp",
+      "profile.distance_range": "Fahrstrecke",
       "profile.minimum_charging_points": "Mindestens Ladepunkte",
       "profile.minimum_power": "Mindestleistung",
-      "profile.restaurant.title": "Restaurant",
-      "profile.restaurant.not_required": "Kein Restaurant erforderlich",
+      "profile.stop.title": "Ladestopp",
+      "profile.stop.all": "Alle Ladeparks",
+      "profile.stop.preferred": "Meine Ladeanbieter",
+      "profile.stop.preferred.names": "EnBW, JET und EWE Go",
       "search.distance_range.100_150_km": "100–150 km",
       "search.distance_range.50_100_km": "50–100 km",
       "unit.minimum_count.format": "mindestens %lld",

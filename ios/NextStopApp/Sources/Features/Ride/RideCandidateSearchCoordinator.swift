@@ -204,8 +204,8 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
           continue
         }
         let nextLowerBound = page.candidates[end].straightLineLowerBound
-        // Restaurant evidence is only complete after scanning its entire range.
-        guard request.criteria.foodChain == nil || nextLowerBound > upperDistance else {
+        // A later page may contain a member of an earlier restaurant or operator group.
+        guard !request.criteria.requiresCompleteGroups || nextLowerBound > upperDistance else {
           continue
         }
         let batchResults = try await checkedResults(
@@ -237,7 +237,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
         page.nextCursor == nil
         || page.candidates.last.map { $0.straightLineLowerBound > upperDistance } == true
       let selectedResults =
-        request.criteria.foodChain != nil && !reachedEnd
+        request.criteria.requiresCompleteGroups && !reachedEnd
         ? []
         : try await checkedResults(
           from: enrichedCandidates,
@@ -305,7 +305,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     nextLowerBound: Meters,
     criteria: RideCriteria
   ) -> Bool {
-    guard criteria.foodChain == nil else {
+    guard !criteria.requiresCompleteGroups else {
       return false
     }
     return results.count == SearchConfiguration.maximumResultCount
@@ -323,6 +323,16 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     nextLowerBound: Meters?
   ) async throws -> [RouteSearchResult] {
     let ranked = policy.rankedResults(from: candidates, criteria: criteria)
+    if criteria.nearPreferredOperators {
+      var results: [RouteSearchResult]
+      repeat {
+        results = try await checkedPreferredResults(
+          ranked, criteria: criteria, checkedOperators: &checkedOperators,
+          live: live, context: context)
+        live.markEvaluationTime()
+      } while try live.discardExpiredReadings()
+      return results
+    }
     if let minimum = criteria.minimumAvailableChargingPoints {
       // Another park can take long enough for an earlier acceptance or rejection
       // to expire. Reuse the route and place checks and reread just those counts.
@@ -368,6 +378,58 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     } catch is CancellationError { throw CancellationError() } catch {
       throw RideCandidateSearchError.applePlacesUnavailable
     }
+  }
+
+  /// Confirm each original neighbourhood before using its operators. A failed anchor
+  /// can move the closest member farther away, so keep the remaining groups ordered.
+  private func checkedPreferredResults(
+    _ ranked: [RouteSearchResult], criteria: RideCriteria,
+    checkedOperators: inout [RouteSearchResult: Set<String>],
+    live: SearchAvailabilityLookup, context: String?
+  ) async throws -> [RouteSearchResult] {
+    var pending = ranked[...]
+    var confirmed = [RouteSearchResult]()
+    var winners = [RouteSearchResult]()
+    while winners.count < SearchConfiguration.maximumResultCount {
+      let slots = SearchConfiguration.maximumResultCount - winners.count
+      while let group = pending.first,
+        confirmed.count < slots || ChargingParkSearchPolicy.precedes(group, confirmed[slots - 1])
+      {
+        try Task.checkCancellation()
+        pending.removeFirst()
+        let names = try await confirmedOperators(in: group, cache: &checkedOperators)
+        let stops = policy.confirmedPreferredStops(
+          in: group, operatorNames: names, criteria: criteria)
+        if let first = stops.first, first.candidates.count < group.candidates.count {
+          // Splitting the original group changes the available Apple lookup evidence.
+          // Recheck each smaller group before handoff. Its member count strictly decreases.
+          pending = (pending + stops).sorted(by: ChargingParkSearchPolicy.precedes)[...]
+          continue
+        }
+        confirmed += stops
+        confirmed.sort(by: ChargingParkSearchPolicy.precedes)
+      }
+      guard !confirmed.isEmpty else { break }
+      let batch = Array(confirmed.prefix(slots))
+      confirmed.removeFirst(batch.count)
+      guard criteria.minimumAvailableChargingPoints != nil else {
+        // The common outcome path resolves all operator rows for the final five.
+        return batch
+      }
+      if let context {
+        // The threshold belongs to the whole stop. A single smaller park must
+        // still finish polling and return its complete operator breakdown.
+        try await live.resolve(batch, context: context, minimum: 0)
+      }
+      let instant = now()
+      winners += batch.filter { group in
+        policy.meetsPreferredStopMinimum(
+          group, criteria: criteria,
+          availability: context == nil ? nil : live.availability(for: group, at: instant),
+          now: instant)
+      }
+    }
+    return winners
   }
 
   /// Apple confirmation uses the complete restaurant group. Its rank comes from the nearest
@@ -485,7 +547,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     guard !routingFailureLowerBounds.isEmpty else {
       return results
     }
-    guard criteria.foodChain == nil else {
+    guard !criteria.requiresCompleteGroups else {
       throw RideCandidateSearchError.drivingDistancesUnavailable
     }
     if results.count == SearchConfiguration.maximumResultCount,

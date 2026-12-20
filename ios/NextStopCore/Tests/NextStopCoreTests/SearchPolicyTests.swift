@@ -440,6 +440,108 @@ final class SearchPolicyTests: XCTestCase {
     XCTAssertEqual(decoded.availability, candidate.park.availability)
   }
 
+  func testPreferredStopsCountEachEligiblePointAcrossOverlappingCirclesOnlyOnce() throws {
+    let now = Date()
+    let occupied = try ParkAvailability(
+      knownAvailableCount: 0, knownUnavailableCount: 2, unknownCount: 0, totalCount: 2,
+      lastLiveObservationAt: now)
+    let free = try ParkAvailability(
+      knownAvailableCount: 4, knownUnavailableCount: 0, unknownCount: 0, totalCount: 4,
+      lastLiveObservationAt: now)
+    let west = try makeCandidate(
+      name: "west", drivingKilometers: 63, chargingPoints: 2, availability: occupied,
+      operatorName: "EnBW mobility+ AG und Co.KG", offsetMeters: -450)
+    let east = try makeCandidate(
+      name: "east", drivingKilometers: 62, chargingPoints: 2, availability: occupied,
+      operatorName: "JET Tankstellen Deutschland GmbH", offsetMeters: 450)
+    let shared = try makeCandidate(
+      name: "shared", drivingKilometers: 60, availability: free, operatorName: "Allego")
+    let criteria = RideCriteria(
+      distanceRange: .kilometers50To100, minimumChargingPoints: .eight,
+      minimumAvailableChargingPoints: .four, minimumPower: .oneHundred, foodChain: nil,
+      nearPreferredOperators: true)
+    let results = policy.selectResults(
+      from: [east, shared, west, shared], criteria: criteria, now: now)
+    let result = try XCTUnwrap(results.first)
+    XCTAssertEqual(results.count, 1)
+    XCTAssertEqual(result.candidate.id, shared.id)
+    XCTAssertEqual(result.chargingPointCount, 8)
+    XCTAssertEqual(result.availability.knownAvailableCount, 4)
+    XCTAssertEqual(
+      result.operatorChargingPoints.map(\.name),
+      [
+        "EnBW mobility+ AG und Co.KG", "JET Tankstellen Deutschland GmbH", "Allego",
+      ])
+    XCTAssertEqual(
+      results, policy.selectResults(from: [west, shared, east], criteria: criteria, now: now))
+    var tooMany = criteria
+    tooMany.minimumAvailableChargingPoints = .six
+    XCTAssertTrue(
+      policy.selectResults(from: [west, shared, east], criteria: tooMany, now: now).isEmpty)
+    XCTAssertTrue(
+      policy.confirmedPreferredStops(
+        in: result, operatorNames: ["Allego", "JET Tankstellen Deutschland GmbH"],
+        criteria: criteria
+      ).isEmpty)
+  }
+
+  func testPreferredStopsEnforceDirectDistanceAndExcludeUnqualifiedAnchors() throws {
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.nearPreferredOperators = true
+    let anchor = try makeCandidate(
+      name: "anchor", drivingKilometers: 60, operatorName: "EWE Go GmbH")
+    let inside = try makeCandidate(
+      name: "inside", drivingKilometers: 62, operatorName: "Allego", offsetMeters: 499)
+    let outside = try makeCandidate(
+      name: "outside", drivingKilometers: 55, operatorName: "JET Partner", offsetMeters: 501)
+    let slow = try makeCandidate(
+      name: "slow", drivingKilometers: 59, maximumPower: 50, operatorName: "EnBW",
+      offsetMeters: 780)
+    let far = try makeCandidate(
+      name: "far", drivingKilometers: 101, operatorName: "JET", offsetMeters: 700)
+    let offRoute = try makeCandidate(
+      name: "off", drivingKilometers: 59, routeMeters: 5_001, operatorName: "JET",
+      offsetMeters: 690)
+    let others = [inside, outside, slow, far, offRoute]
+    XCTAssertTrue(policy.selectResults(from: others, criteria: criteria).isEmpty)
+    let result = try XCTUnwrap(
+      policy.selectResults(from: others + [anchor], criteria: criteria).first)
+    XCTAssertEqual(result.candidates.map(\.id), [anchor.id, inside.id])
+    XCTAssertEqual(result.operatorChargingPoints.map(\.name), ["EWE Go GmbH", "Allego"])
+  }
+
+  func testFailedAppleMatchSplitsTheGroupAndRemovesItsUnreachableAlternatives() throws {
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.nearPreferredOperators = true
+    let west = try makeCandidate(
+      name: "west", drivingKilometers: 64, operatorName: "EnBW", offsetMeters: -450)
+    let east = try makeCandidate(
+      name: "east", drivingKilometers: 61, operatorName: "JET", offsetMeters: 450)
+    let center = try makeCandidate(
+      name: "center", drivingKilometers: 52, operatorName: "EWE Go")
+    let original = try XCTUnwrap(
+      policy.rankedResults(from: [center, west, east], criteria: criteria).first)
+    let split = policy.confirmedPreferredStops(
+      in: original, operatorNames: ["EnBW", "JET"], criteria: criteria)
+    XCTAssertEqual(split.map(\.id), [east.id, west.id])
+    XCTAssertEqual(split.map(\.placeLookupCandidates), [[east], [west]])
+  }
+
+  func testOverlapsDoNotChainPreferredStopsDownAnEntireRoad() throws {
+    let candidates = try (0..<9).map { index in
+      try makeCandidate(
+        name: "station-\(index)", drivingKilometers: 51 + index, chargingPoints: 1,
+        operatorName: "JET", offsetMeters: index * 300)
+    }
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.nearPreferredOperators = true
+    XCTAssertTrue(policy.selectResults(from: candidates, criteria: criteria).isEmpty)
+    criteria.minimumChargingPoints = .two
+    let results = policy.selectResults(from: candidates.reversed(), criteria: criteria)
+    XCTAssertEqual(results.map(\.chargingPointCount), [3, 3, 3])
+    XCTAssertEqual(results.flatMap(\.candidates).map(\.id), candidates.map(\.id))
+  }
+
   private func makeCandidate(
     name: String,
     drivingKilometers: Int,
@@ -450,11 +552,13 @@ final class SearchPolicyTests: XCTestCase {
     operatorName: String = "Operator",
     operatorCounts: [String: Int]? = nil,
     locationLookups: [ChargingLocationLookup] = [],
-    foodPOIs: [FoodPOI] = []
+    foodPOIs: [FoodPOI] = [],
+    offsetMeters: Int = 0
   ) throws -> EnrichedChargingParkCandidate {
     let operators = operatorCounts ?? [operatorName: chargingPoints]
     let chargingPoints = operators.values.reduce(0, +)
-    let coordinate = try Coordinate(latitude: 52.0, longitude: 10.0)
+    let coordinate = try Coordinate(
+      latitude: 52.0 + Double(offsetMeters) / 111_267, longitude: 10.0)
     let resolvedAvailability: ParkAvailability
     if let availability {
       resolvedAvailability = availability

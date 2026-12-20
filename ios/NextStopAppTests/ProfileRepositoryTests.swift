@@ -77,6 +77,37 @@ final class ProfileRepositoryTests: XCTestCase {
     XCTAssertEqual(repository.fetchProfiles().map(\.id), [newer.id, older.id])
   }
 
+  func testPreferredOperatorSelectionSurvivesSavingAndSwitchingBackToRestaurant() throws {
+    let (container, repository) = try makeRepository()
+    defer { withExtendedLifetime(container) {} }
+    var profile = try makeProfile(id: UUID(), name: "A8", timestamp: Date())
+    profile.criteria.nearPreferredOperators = true
+    profile.criteria.minimumAvailableChargingPoints = .four
+    try repository.save(profile)
+    XCTAssertEqual(try repository.fetchProfiles(), [profile])
+
+    profile.criteria.foodChain = .mcdonalds
+    try repository.save(profile)
+    XCTAssertFalse(profile.criteria.nearPreferredOperators)
+    XCTAssertEqual(try repository.fetchProfiles(), [profile])
+
+    profile.criteria.nearPreferredOperators = true
+    try repository.save(profile)
+    XCTAssertNil(profile.criteria.foodChain)
+    XCTAssertEqual(try repository.fetchProfiles(), [profile])
+  }
+
+  func testLegacyRestaurantProfileKeepsItsChainWithoutAnOperatorSelection() throws {
+    var profile = try makeProfile(id: UUID(), name: "A9", timestamp: Date())
+    profile.criteria.foodChain = .mcdonalds
+    let stored = StoredProfile(profile: profile)
+    stored.nearPreferredOperators = nil
+    XCTAssertEqual(try stored.domainProfile(), profile)
+
+    stored.nearPreferredOperators = true
+    XCTAssertThrowsError(try stored.domainProfile())
+  }
+
   func testLegacyAvailabilityValueIsIgnoredWhenLoadingAProfile() throws {
     let (container, repository) = try makeRepository()
     let profile = try makeProfile(

@@ -139,6 +139,26 @@ final class CarPlayResultPlaceResolverTests: XCTestCase {
     XCTAssertTrue(resolver.requests.isEmpty)
   }
 
+  func testPreferredOperatorGroupRetainsAlternativeLocationsForHandoff() async throws {
+    let original = try makeResult()
+    let result = RouteSearchResult(
+      candidate: original.candidate,
+      relatedCandidates: original.relatedCandidates,
+      matchingFoodPOI: nil,
+      isPreferredOperatorGroup: true
+    )
+    let resolver = CarPlayApplePlaceResolverSpy(mapItem: MKMapItem())
+    let service = CarPlayResultPlaceResolver(placeResolver: resolver)
+    _ = try await service.resolveOperator(named: "IONITY", in: result)
+
+    let request = try XCTUnwrap(resolver.requests.first)
+    XCTAssertEqual(request.relatedLocations, result.relatedCandidates.flatMap(\.park.locationLookups))
+    XCTAssertEqual(request.resultGroup.id, "operators:\(result.id.uuidString)")
+    XCTAssertEqual(request.resultGroup.kind, .preferredOperators)
+    XCTAssertNil(request.resultGroup.restaurantCoordinate)
+    XCTAssertTrue(resolver.restaurantRequests.isEmpty)
+  }
+
   func testMissingNativePlaceFailsWithoutCreatingACoordinateFallback() async throws {
     let result = try makeResult()
     let resolver = CarPlayApplePlaceResolverSpy(mapItem: nil)

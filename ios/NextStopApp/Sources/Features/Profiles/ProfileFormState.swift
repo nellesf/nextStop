@@ -1,6 +1,34 @@
 import Foundation
 import NextStopCore
 
+enum ChargingStopMode: String, CaseIterable, Sendable {
+  case allParks
+  case preferredOperators
+  case restaurant
+
+  init(_ criteria: RideCriteria) {
+    if criteria.nearPreferredOperators {
+      self = .preferredOperators
+    } else {
+      self = criteria.foodChain == nil ? .allParks : .restaurant
+    }
+  }
+
+  var localizationKey: String {
+    switch self {
+    case .allParks: "profile.stop.all"
+    case .preferredOperators: "profile.stop.preferred"
+    case .restaurant: "profile.stop.restaurant"
+    }
+  }
+}
+
+extension RideCriteria {
+  var chargingStopLabelKey: String {
+    foodChain?.localizationKey ?? ChargingStopMode(self).localizationKey
+  }
+}
+
 enum ProfileFormValidationError: Error, Equatable, Identifiable {
   case nameRequired
   case destinationRequired
@@ -29,7 +57,8 @@ struct ProfileFormState: Equatable {
   var minimumChargingPoints: MinimumChargingPointsOption
   var minimumAvailableChargingPoints: MinimumAvailableChargingPointsOption?
   var minimumPower: MinimumPowerOption
-  var requiresNearbyRestaurant: Bool
+  var stopMode: ChargingStopMode
+  // Keep the chain for switching back during this edit, but only save it in restaurant mode.
   var foodChain: FoodChain?
 
   init(profile: UserProfile? = nil) {
@@ -37,18 +66,13 @@ struct ProfileFormState: Equatable {
     createdAt = profile?.createdAt
     name = profile?.name ?? ""
     destination = profile?.destination
-    distanceRange =
-      profile?.criteria.distanceRange ?? SearchConfiguration.defaultCriteria.distanceRange
-    minimumChargingPoints =
-      profile?.criteria.minimumChargingPoints
-      ?? SearchConfiguration.defaultCriteria.minimumChargingPoints
-    minimumAvailableChargingPoints = profile?.criteria.minimumAvailableChargingPoints
-    minimumPower =
-      profile?.criteria.minimumPower ?? SearchConfiguration.defaultCriteria.minimumPower
-    let initialFoodChain =
-      profile?.criteria.foodChain ?? SearchConfiguration.defaultCriteria.foodChain
-    requiresNearbyRestaurant = initialFoodChain != nil
-    foodChain = initialFoodChain
+    let criteria = profile?.criteria ?? SearchConfiguration.defaultCriteria
+    distanceRange = criteria.distanceRange
+    minimumChargingPoints = criteria.minimumChargingPoints
+    minimumAvailableChargingPoints = criteria.minimumAvailableChargingPoints
+    minimumPower = criteria.minimumPower
+    stopMode = ChargingStopMode(criteria)
+    foodChain = criteria.foodChain
   }
 
   mutating func selectPreviousMinimumChargingPoints() {
@@ -67,7 +91,7 @@ struct ProfileFormState: Equatable {
     guard let destination else {
       throw ProfileFormValidationError.destinationRequired
     }
-    guard !requiresNearbyRestaurant || foodChain != nil else {
+    guard stopMode != .restaurant || foodChain != nil else {
       throw ProfileFormValidationError.restaurantChainRequired
     }
 
@@ -80,7 +104,8 @@ struct ProfileFormState: Equatable {
         minimumChargingPoints: minimumChargingPoints,
         minimumAvailableChargingPoints: minimumAvailableChargingPoints,
         minimumPower: minimumPower,
-        foodChain: requiresNearbyRestaurant ? foodChain : nil
+        foodChain: stopMode == .restaurant ? foodChain : nil,
+        nearPreferredOperators: stopMode == .preferredOperators
       ),
       createdAt: createdAt ?? now,
       updatedAt: now

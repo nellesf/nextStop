@@ -131,20 +131,24 @@ export async function verifyPowerGroup(pool: Pool): Promise<void> {
       [north, eastSite, "Eifel Ost", 2, 1], [north.toReversed(), westSite, "Eifel West", 2, 0],
       [city, hildesheim, operator, 16, 13],
     ] as const) {
-      const find = (minimumPowerKW: 300 | 50) => search.search({
+      const find = (minimumPowerKW: 300 | 50, nearPreferredOperators = false) => search.search({
         requestId: randomUUID(), route: { type: "LineString", coordinates },
-        criteria: { distanceRangeMeters: { minimum: 15000, maximum: 50000 }, minimumChargingPoints: 2, minimumPowerKW },
+        criteria: { distanceRangeMeters: { minimum: 15000, maximum: 50000 }, minimumChargingPoints: 2,
+          minimumPowerKW, nearPreferredOperators },
       });
       const { candidates } = await find(300);
+      const preferred = (await find(300, true)).candidates;
+      assert.deepEqual(preferred.map(c => c.name), [name]);
       assert.equal(candidates.length, 1);
       const candidate = candidates[0]!;
       assert.equal(candidate.name, name);
       assert.equal(candidate.operatorChargingPoints.find(o => o.name === operator)?.chargingPoints, total);
       const nonce = randomUUID();
-      const poll = (minimumPowerKW: 50 | 300): ReturnType<typeof availability.read> => availability.read({
-        projectionId: result.projectionId, candidateKind: "campus", minimumPowerKW, nonce,
+      const poll = (minimumPowerKW: 50 | 300, candidateKind: "campus" | "park" = "campus"):
+        ReturnType<typeof availability.read> => availability.read({
+        projectionId: result.projectionId, candidateKind, minimumPowerKW, nonce,
         germanStatusPolicy: "lastReported", expiresAt: +now + 3_600_000,
-      }, [{ id: candidate.id, operatorNames: [operator] }], now);
+      }, [{ id: candidateKind === "park" ? preferred[0]!.id : candidate.id, operatorNames: [operator] }], now);
       const before = jobs.length;
       await poll(300);
       assert.equal(jobs.length, before + 1, name);
@@ -165,6 +169,7 @@ export async function verifyPowerGroup(pool: Pool): Promise<void> {
         [task.receiptKey, new Date(+now + 60_000), { points }]);
       const counts = (await poll(300)).candidates[0]!.availability;
       assert.deepEqual([counts.total, counts.knownAvailable, counts.knownUnavailable, counts.unknown], [total, free, total - free, 0], name);
+      assert.deepEqual((await poll(300, "park")).candidates[0]!.availability, counts, name);
       if (expected === eastSite) {
         // The extra 50 kW cable may share either 300 kW outlet. Neither
         // occupancy nor silence can clear the other outlet's blocked status.

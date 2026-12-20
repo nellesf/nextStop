@@ -10,6 +10,9 @@ export class InvalidSearchRequestError extends Error {
 }
 
 export function validateSearchRequest(request: SearchRequest): void {
+  if (request.criteria.nearPreferredOperators && request.criteria.foodChain != null) {
+    throw new InvalidSearchRequestError("Choose either preferred operators or a restaurant.");
+  }
   const firstCoordinate = request.route.coordinates[0];
   if (firstCoordinate === undefined) {
     throw new InvalidSearchRequestError("Route must contain at least two coordinates.");

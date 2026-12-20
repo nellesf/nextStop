@@ -12,6 +12,12 @@ public struct ChargingParkSearchPolicy: Sendable {
     guard criteria.minimumAvailableChargingPoints != nil else {
       return Array(ranked.prefix(SearchConfiguration.maximumResultCount))
     }
+    if criteria.nearPreferredOperators {
+      return Array(
+        ranked.filter {
+          meetsPreferredStopMinimum($0, criteria: criteria, availability: nil, now: now)
+        }.prefix(SearchConfiguration.maximumResultCount))
+    }
     let checked = ranked.compactMap { result in
       restrictToOperators(
         result, operatorNames: Set(result.operatorChargingPoints.map(\.name)),
@@ -32,6 +38,9 @@ public struct ChargingParkSearchPolicy: Sendable {
     from candidates: [EnrichedChargingParkCandidate],
     criteria: RideCriteria
   ) -> [RouteSearchResult] {
+    if criteria.nearPreferredOperators {
+      return preferredStops(from: candidates, criteria: criteria)
+    }
     let matchingResults = candidates.compactMap { candidate in
       evaluate(candidate, criteria: criteria)
     }
@@ -40,7 +49,8 @@ public struct ChargingParkSearchPolicy: Sendable {
   }
 
   /// Restricts an already qualified result without changing its park boundaries or route evidence.
-  /// The minimum applies to each original member, including members of a restaurant group.
+  /// For campuses and restaurant results the minimum applies to each original member.
+  /// Use confirmedPreferredStops for provider groups, which may split on confirmation.
   public func restrictToOperators(
     _ result: RouteSearchResult,
     operatorNames: Set<String>,

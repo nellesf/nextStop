@@ -36,7 +36,7 @@ enum CarPlayCriteriaField: String, CaseIterable, Hashable, Sendable {
   case minimumChargingPoints
   case minimumAvailableChargingPoints
   case minimumPower
-  case foodChain
+  case chargingStop
 }
 
 enum CarPlayCriteriaSelection: Hashable, Sendable {
@@ -44,7 +44,9 @@ enum CarPlayCriteriaSelection: Hashable, Sendable {
   case minimumChargingPoints(MinimumChargingPointsOption)
   case minimumAvailableChargingPoints(MinimumAvailableChargingPointsOption?)
   case minimumPower(MinimumPowerOption)
-  case foodChain(FoodChain?)
+  case allParks
+  case preferredOperators
+  case foodChain(FoodChain)
 }
 
 struct CarPlayCriterionPresentation: Equatable, Sendable {
@@ -56,6 +58,7 @@ struct CarPlayCriterionPresentation: Equatable, Sendable {
 struct CarPlayCriteriaOptionPresentation: Equatable, Sendable {
   let selection: CarPlayCriteriaSelection
   let title: String
+  var detail: String? = nil
   let selected: Bool
 }
 
@@ -133,8 +136,7 @@ struct CarPlayPresenter {
       criteriaSummaryDetail: localizer.format(
         "carplay.criteria.summary.detail.format",
         Int64(draft.criteria.minimumPower.rawValue),
-        draft.criteria.foodChain.map { localizer.text($0.localizationKey) }
-          ?? localizer.text("carplay.criteria.no_restaurant")
+        localizer.text(draft.criteria.chargingStopLabelKey)
       )
     )
   }
@@ -180,13 +182,19 @@ struct CarPlayPresenter {
           selected: value == draft.criteria.minimumPower
         )
       }
-    case .foodChain:
+    case .chargingStop:
       [
         CarPlayCriteriaOptionPresentation(
-          selection: .foodChain(nil),
-          title: localizer.text("profile.restaurant.not_required"),
-          selected: draft.criteria.foodChain == nil
-        )
+          selection: .allParks,
+          title: localizer.text("profile.stop.all"),
+          selected: ChargingStopMode(draft.criteria) == .allParks
+        ),
+        CarPlayCriteriaOptionPresentation(
+          selection: .preferredOperators,
+          title: localizer.text("profile.stop.preferred"),
+          detail: localizer.text("profile.stop.preferred.names"),
+          selected: draft.criteria.nearPreferredOperators
+        ),
       ]
         + FoodChain.allCases.map { value in
           CarPlayCriteriaOptionPresentation(
@@ -259,12 +267,11 @@ struct CarPlayPresenter {
         title: localizer.text("profile.minimum_power"),
         value: kilowatts(criteria.minimumPower.rawValue)
       )
-    case .foodChain:
+    case .chargingStop:
       return CarPlayCriterionPresentation(
         field: field,
-        title: localizer.text("profile.restaurant.title"),
-        value: criteria.foodChain.map { localizer.text($0.localizationKey) }
-          ?? localizer.text("profile.restaurant.not_required")
+        title: localizer.text("profile.stop.title"),
+        value: localizer.text(criteria.chargingStopLabelKey)
       )
     }
   }
@@ -378,6 +385,11 @@ final class CarPlayRideDraftController {
       current.criteria.minimumAvailableChargingPoints = value
     case .minimumPower(let value):
       current.criteria.minimumPower = value
+    case .allParks:
+      current.criteria.foodChain = nil
+      current.criteria.nearPreferredOperators = false
+    case .preferredOperators:
+      current.criteria.nearPreferredOperators = true
     case .foodChain(let value):
       current.criteria.foodChain = value
     }

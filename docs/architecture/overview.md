@@ -271,12 +271,13 @@ never import provider DTOs or UI frameworks.
 
 ## Search ownership
 
-The backend first selects the candidate entity from `foodChain`: one
-`ChargingCampus` row per stable campus ID when it is null, or one complete-link
-`ChargingPark` row when it is non-null. It then selects the request's power
-projection and applies entity-wide minimum EVSE count, exact route corridor,
-origin lower bound, and, for fine parks, the exact restaurant predicate before
-stable pagination. In demand mode it returns a signed context for the separate
+The backend selects one `ChargingCampus` row per stable campus ID by default.
+Restaurant and preferred-operator searches use complete-link `ChargingPark`
+rows. It selects the request's power projection and applies the exact route
+corridor, motorway direction, origin bound and applicable proximity predicate
+before stable pagination. Preferred-operator searches retain parks with even
+one qualifying EVSE for the joint count. Other modes apply the requested
+minimum to each row. In demand mode it returns a signed context for the separate
 availability lookup. In legacy mode it includes live counts for the selected
 page. The iOS application completes the search using MapKit for driving
 distances and Apple place confirmation.
@@ -284,25 +285,28 @@ distances and Apple place confirmation.
 1. Calculate the exact driving distance from the current location to each
    candidate's power-filtered navigation coordinate.
 2. Apply the final distance-range filter.
-3. If food is selected, group all eligible fine parks by stable restaurant POI
-   ID before any charger lookup.
+3. Group restaurant matches by stable restaurant POI ID. For preferred
+   operators, collect nearby fine parks around power-qualified EnBW, JET and
+   EWE Go locations as specified by [ADR 0023](../adr/0023-preferred-operator-stops.md).
 4. Confirm each exact operator through bounded, sequential Apple lookups.
    Count only confirmed operators and recheck the minimum EVSE count per
-   campus or individual fine park. Discard units below that minimum or below
-   the optional park-wide minimum of confirmed free plus unknown EVSEs.
+   campus, individual restaurant-matched fine park or preferred-operator group.
+   Rebuild groups if preferred operators disappear. Apply the optional
+   minimum of confirmed free plus unknown EVSEs at the same scope.
 5. Regroup restaurants using surviving fine parks, summing counts by exact
    operator name. The nearest surviving fine park supplies the restaurant
-   group's actual driving distance. Each campus keeps its original distance.
+   group's actual driving distance. Use the same distance rule for preferred
+   operators. Each campus keeps its original distance.
    Replace discarded results with later candidates, sort by driving distance
    alone and keep at most five results.
 6. With the optional free-EVSE minimum off, request availability only for the
-   final results. In both modes complete the availability snapshot before
+   final results. In all modes complete the availability snapshot before
    showing the list.
 
-Only no-food searches may stop once lower bounds prove five fully confirmed and
-count-qualified campuses. Food mode collects all candidates within the maximum
-distance and completes each original group before matching. The former early
-freezing of five restaurant IDs is removed: later candidates can change the
+Only campus searches may stop once lower bounds prove five fully confirmed and
+count-qualified campuses. Both grouped modes collect all candidates within the
+maximum distance and complete each original group before matching. Later
+candidates can change the
 surviving group, representative and final result order.
 
 Apple charger matching combines the original group's authority coordinates,

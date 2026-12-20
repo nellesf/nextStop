@@ -36,6 +36,7 @@ struct CandidateSearchRequestDTO: Encodable, Equatable {
     let minimumChargingPoints: Int
     let minimumPowerKW: Int
     let foodChain: String?
+    let nearPreferredOperators: Bool?
 
     init(criteria: RideCriteria) {
       distanceRangeMeters = DistanceRangeDTO(
@@ -45,6 +46,7 @@ struct CandidateSearchRequestDTO: Encodable, Equatable {
       minimumChargingPoints = criteria.minimumChargingPoints.rawValue
       minimumPowerKW = criteria.minimumPower.rawValue
       foodChain = criteria.foodChain?.rawValue
+      nearPreferredOperators = criteria.nearPreferredOperators ? true : nil
     }
   }
 

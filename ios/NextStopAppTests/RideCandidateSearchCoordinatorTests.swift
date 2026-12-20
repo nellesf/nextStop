@@ -277,6 +277,131 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     XCTAssertEqual(outcome.results.first?.chargingPointCount, 8)
   }
 
+  func testFullPreferredOperatorsKeepNearbyAlternativesAcrossPages() async throws {
+    let enbw = "EnBW mobility+ AG und Co.KG"
+    let ewe = "EWE Go GmbH"
+    let other = "Allego GmbH"
+    let west = try operatorPark(1, ewe, meters: -340, count: 1)
+    let middle = try operatorPark(2, enbw, meters: -80, count: 1, lookupMeters: 0)
+    // The alternative is 480 m from EnBW's actual location but 560 m from its park entrance.
+    let east = try operatorPark(3, other, meters: 480, count: 2)
+    let outside = try operatorPark(4, "Neighbor", meters: 760)
+    let pages = CandidatePageSearcherStub(pages: [
+      .init(snapshotToken: "snapshot", nextCursor: "more", candidates: [west, middle],
+        coverage: coverage, availabilityContext: "live"),
+      .init(snapshotToken: "snapshot", nextCursor: nil, candidates: [east, outside],
+        coverage: coverage, availabilityContext: "live"),
+    ])
+    let live = FilterAvailabilityStub(now: Date()) { _, selection in
+      selection.id == east.id ? (1, 0) : (0, selection.expectedChargingPoints)
+    }
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: pages,
+      enricher: CandidateEnricherStub(distances: [
+        west.id: Meters(58_000), middle.id: Meters(55_000),
+        east.id: Meters(56_000), outside.id: Meters(54_000),
+      ]),
+      resultChecker: ChargingResultCheckerStub(), availabilityFetcher: live, now: { live.now })
+
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100,
+        minimumFree: .two, nearPreferredOperators: true))
+
+    XCTAssertEqual(pages.requests.map(\.criteria.nearPreferredOperators), [true, true])
+    XCTAssertEqual(outcome.results.count, 1)
+    let result = try XCTUnwrap(outcome.results.first)
+    XCTAssertEqual(result.candidate.actualDrivingDistance, Meters(55_000))
+    XCTAssertEqual(result.chargingPointCount, 4)
+    XCTAssertEqual(Set(result.operatorChargingPoints.prefix(2).map(\.name)), [enbw, ewe])
+    XCTAssertEqual(result.operatorChargingPoints.last?.name, other)
+    let requested = live.requests.flatMap { $0 }.map(\.id)
+    XCTAssertEqual(requested.count, 3)
+    XCTAssertEqual(Set(requested), [west.id, middle.id, east.id])
+    let snapshot = RideAvailabilitySnapshot(outcome)
+    for name in [enbw, ewe] {
+      XCTAssertEqual(snapshot.availability(for: result, operatorName: name).knownUnavailableCount, 1)
+    }
+    let alternative = snapshot.availability(for: result, operatorName: other)
+    XCTAssertEqual(alternative.knownAvailableCount, 1)
+    XCTAssertEqual(alternative.unknownCount, 1)
+  }
+
+  func testUnconfirmedPreferredStopIsReplacedBeforeUnfilteredLiveReads() async throws {
+    let name = "JET Tankstellen Deutschland GmbH"
+    let jet = try operatorPark(1, name, meters: 0)
+    let other = try operatorPark(2, "Allego GmbH", meters: 350)
+    let next = try (1...6).map { try operatorPark($0 + 2, "EWE Go GmbH", meters: $0 * 1_000) }
+    let live = FilterAvailabilityStub(now: Date()) { _, _ in (4, 0) }
+    let checker = ChargingResultCheckerStub { result in
+      Set(result.operatorChargingPoints.map(\.name)).subtracting([name])
+    }
+    let coordinator = liveCoordinator(parks: [jet, other] + next, live: live, checker: checker) {
+      live.now.addTimeInterval($0)
+    }
+
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, nearPreferredOperators: true))
+    // The independently large enough Allego park cannot remain after its only anchor is gone.
+    XCTAssertEqual(outcome.results.map(\.id), next.prefix(5).map(\.id))
+    XCTAssertEqual(live.requests.flatMap { $0 }.map(\.id), next.prefix(5).map(\.id))
+  }
+
+  func testLosingPreferredBridgeRechecksDistinctMapsDestinationsAndOrder() async throws {
+    let bridge = try operatorPark(1, "JET", meters: 0)
+    let other = try operatorPark(2, "EnBW", meters: 2_000)
+    let west = try operatorPark(3, "EWE Go", meters: -450)
+    let east = try operatorPark(4, "EnBW", meters: 450)
+    let live = FilterAvailabilityStub(now: Date()) { _, _ in (4, 0) }
+    let checker = ChargingResultCheckerStub { result in
+      Set(result.operatorChargingPoints.map(\.name)).subtracting(["JET"])
+    }
+    let coordinator = liveCoordinator(
+      parks: [bridge, other, west, east], live: live, checker: checker
+    ) { live.now.addTimeInterval($0) }
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100,
+        minimumFree: .two, nearPreferredOperators: true))
+
+    XCTAssertEqual(outcome.results.map(\.id), [other.id, west.id, east.id])
+    XCTAssertEqual(Set(outcome.results.map(\.applePlaceGroupID)).count, 3)
+    XCTAssertEqual(checker.checkedResults.map { $0.candidates.count }, [3, 1, 1, 1])
+    XCTAssertEqual(live.requests.flatMap { $0 }.map(\.id), [other.id, west.id, east.id])
+  }
+
+  func testPreferredStopsWaitForOnePendingPointAndOnlyReadNeededReplacements() async throws {
+    let jet = try operatorPark(1, "JET Tankstellen Deutschland GmbH", meters: 0, count: 1)
+    let other = try operatorPark(2, "Allego GmbH", meters: 300, count: 3)
+    let next = try (1...6).map { try operatorPark($0 + 2, "EWE Go GmbH", meters: $0 * 1_000) }
+    for minimum in [nil, MinimumAvailableChargingPointsOption.two] {
+      let live = FilterAvailabilityStub(now: Date()) { pass, selection in
+        if selection.id == jet.id { return pass == 1 ? (0, 0) : (0, 1) }
+        if selection.id == other.id { return (1, 2) }
+        return (2, 2)
+      }
+      live.configureResponse = { pass, response in
+        if pass == 1 {
+          response.candidateRefresh[jet.id] = .init(pending: true, retryAfterSeconds: 2)
+        }
+      }
+      let coordinator = liveCoordinator(parks: [jet, other] + next, live: live) {
+        live.now.addTimeInterval($0)
+      }
+      let outcome = try await coordinator.search(
+        preparedRide: preparedRide(distanceRange: .kilometers50To100,
+          minimumFree: minimum, nearPreferredOperators: true))
+
+      // One available alternative plus the pending JET point could still satisfy a minimum of two.
+      // Once JET reports occupied, only a search with that minimum needs the next stop.
+      let selected = Array(next.prefix(minimum == nil ? 4 : 5))
+      let expected = (minimum == nil ? [jet] : []) + selected
+      XCTAssertEqual(outcome.results.map(\.id), expected.map(\.id))
+      let requested = live.requests.flatMap { $0 }.map(\.id)
+      XCTAssertEqual(requested.filter { $0 == jet.id }.count, 2)
+      XCTAssertEqual(requested.filter { $0 == other.id }.count, 1)
+      XCTAssertEqual(requested.filter { $0 != jet.id && $0 != other.id }, selected.map(\.id))
+    }
+  }
+
   func testStopsEnrichmentAsSoonAsTheRemainingLowerBoundsCannotBeatTheTopFive() async throws {
     let lowerBounds = [10, 15, 20, 25, 30, 35, 40, 45] + Array(stride(from: 60, to: 84, by: 2))
     let candidates = try lowerBounds.enumerated().map { offset, lowerBound in
@@ -1377,6 +1502,7 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
 
   private func liveCoordinator(
     parks: [BackendCandidate], live: FilterAvailabilityStub,
+    checker: ChargingResultCheckerStub? = nil,
     sleep: @escaping @MainActor (TimeInterval) async throws -> Void
   ) -> RideCandidateSearchCoordinator {
     RideCandidateSearchCoordinator(
@@ -1390,7 +1516,7 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
           uniqueKeysWithValues: parks.enumerated().map {
             ($0.element.id, Meters(51_000 + $0.offset * 1_000))
           })),
-      resultChecker: ChargingResultCheckerStub(),
+      resultChecker: checker ?? ChargingResultCheckerStub(),
       availabilityFetcher: live, now: { live.now }, sleep: sleep)
   }
 
@@ -1582,7 +1708,8 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     foodChain: FoodChain? = nil,
     minimumFree: MinimumAvailableChargingPointsOption? = nil,
     minimumPoints: MinimumChargingPointsOption = .four,
-    minimumPower: MinimumPowerOption = .oneHundred
+    minimumPower: MinimumPowerOption = .oneHundred,
+    nearPreferredOperators: Bool = false
   ) throws -> PreparedRideSearch {
     let origin = try Coordinate(latitude: 52, longitude: 10)
     let destination = try Coordinate(latitude: 53, longitude: 11)
@@ -1591,7 +1718,8 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
       minimumChargingPoints: minimumPoints,
       minimumAvailableChargingPoints: minimumFree,
       minimumPower: minimumPower,
-      foodChain: foodChain
+      foodChain: foodChain,
+      nearPreferredOperators: nearPreferredOperators
     )
     let polyline = try RoutePolyline(coordinates: [origin, destination])
     return PreparedRideSearch(
@@ -1607,6 +1735,29 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
         criteria: criteria
       )
     )
+  }
+
+  private func operatorPark(
+    _ index: Int, _ name: String, meters: Int, count: Int = 4, lookupMeters: Int? = nil
+  ) throws -> BackendCandidate {
+    // Approximate northward offsets. The nearest tested distance to the 500 m boundary is 480 m.
+    func coordinate(_ offset: Int) throws -> Coordinate {
+      try Coordinate(latitude: 52.32 + Double(offset) / 111_300, longitude: 10.32)
+    }
+    let pin = try coordinate(meters)
+    let lookup = try ChargingLocationLookup(
+      id: UUID(), operatorName: name, coordinate: coordinate(lookupMeters ?? meters),
+      address: ChargingLocationAddress())
+    let park = try ChargingPark(
+      id: UUID(uuidString: String(format: "10000000-0000-4000-8000-%012d", index))!,
+      name: name, coordinate: pin, navigationCoordinate: pin,
+      operatorChargingPoints: [OperatorChargingPointSummary(name: name, chargingPointCount: count)],
+      chargingPointCount: count,
+      availability: ParkAvailability(
+        knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: count, totalCount: count),
+      maximumPower: Kilowatts(300), sourceReferences: [], locationLookups: [lookup])
+    return BackendCandidate(
+      park: park, distanceFromRoute: Meters(1_000), straightLineLowerBound: Meters(40_000))
   }
 
   private func makeBackendCandidate(

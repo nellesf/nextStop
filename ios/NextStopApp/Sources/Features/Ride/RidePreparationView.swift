@@ -153,18 +153,9 @@ struct RidePreparationView: View {
       LabeledContent("profile.minimum_power") {
         Text(LocalizedFormat.kilowatts(viewModel.draft.criteria.minimumPower.rawValue))
       }
-      LabeledContent("profile.restaurant.title") {
-        restaurantRequirementText
+      LabeledContent("profile.stop.title") {
+        Text(LocalizedStringKey(viewModel.draft.criteria.chargingStopLabelKey))
       }
-    }
-  }
-
-  @ViewBuilder
-  private var restaurantRequirementText: some View {
-    if let foodChain = viewModel.draft.criteria.foodChain {
-      Text(LocalizedStringKey(foodChain.localizationKey))
-    } else {
-      Text("profile.restaurant.not_required")
     }
   }
 
@@ -249,8 +240,7 @@ struct RidePreparationView: View {
         resultCard(
           result,
           points: ChargingPointPresentation(result, availability: snapshot.availability),
-          position: index + 1,
-          lookupLocations: result.locationLookups
+          position: index + 1
         )
       }
 
@@ -370,23 +360,20 @@ struct RidePreparationView: View {
   private func resultCard(
     _ result: RouteSearchResult,
     points: ChargingPointPresentation,
-    position: Int,
-    lookupLocations: [ChargingLocationLookup]
+    position: Int
   ) -> some View {
     if let foodPOI = result.matchingFoodPOI {
       restaurantResultCard(
         result,
         points: points,
         foodPOI: foodPOI,
-        position: position,
-        lookupLocations: lookupLocations
+        position: position
       )
     } else {
       parkResultCard(
         result,
         points: points,
-        position: position,
-        lookupLocations: lookupLocations
+        position: position
       )
     }
   }
@@ -395,8 +382,7 @@ struct RidePreparationView: View {
     _ result: RouteSearchResult,
     points: ChargingPointPresentation,
     foodPOI: FoodPOI,
-    position: Int,
-    lookupLocations: [ChargingLocationLookup]
+    position: Int
   ) -> some View {
     return ResultCard {
       HStack(alignment: .center, spacing: 10) {
@@ -424,20 +410,14 @@ struct RidePreparationView: View {
 
       Divider()
 
-      operatorSection(
-        points.operators,
-        result: result,
-        lookupLocations: lookupLocations,
-        usesRestaurantGroupLookupScope: true
-      )
+      operatorSection(points.operators, result: result)
     }
   }
 
   private func parkResultCard(
     _ result: RouteSearchResult,
     points: ChargingPointPresentation,
-    position: Int,
-    lookupLocations: [ChargingLocationLookup]
+    position: Int
   ) -> some View {
     return ResultCard {
       HStack(alignment: .center, spacing: 10) {
@@ -455,12 +435,7 @@ struct RidePreparationView: View {
 
       Divider()
 
-      operatorSection(
-        points.operators,
-        result: result,
-        lookupLocations: lookupLocations,
-        usesRestaurantGroupLookupScope: false
-      )
+      operatorSection(points.operators, result: result)
     }
   }
 
@@ -520,11 +495,10 @@ struct RidePreparationView: View {
 
   private func operatorSection(
     _ chargingOperators: [ChargingPointPresentation.OperatorRow],
-    result: RouteSearchResult,
-    lookupLocations: [ChargingLocationLookup],
-    usesRestaurantGroupLookupScope: Bool
+    result: RouteSearchResult
   ) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
+    let resultGroup = AppleChargingPlaceResultGroup(result: result)
+    return VStack(alignment: .leading, spacing: 0) {
       Text("ride.result.operators")
         .font(.caption2.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -534,12 +508,7 @@ struct RidePreparationView: View {
 
       ForEach(Array(chargingOperators.enumerated()), id: \.element.id) {
         index, chargingOperator in
-        chargingOperatorRow(
-          chargingOperator,
-          result: result,
-          lookupLocations: lookupLocations,
-          usesRestaurantGroupLookupScope: usesRestaurantGroupLookupScope
-        )
+        chargingOperatorRow(chargingOperator, result: result, resultGroup: resultGroup)
 
         if index < chargingOperators.count - 1 {
           Divider()
@@ -552,25 +521,9 @@ struct RidePreparationView: View {
   private func chargingOperatorRow(
     _ chargingOperator: ChargingPointPresentation.OperatorRow,
     result: RouteSearchResult,
-    lookupLocations: [ChargingLocationLookup],
-    usesRestaurantGroupLookupScope: Bool
+    resultGroup: AppleChargingPlaceResultGroup
   ) -> some View {
-    let relatedLocations =
-      usesRestaurantGroupLookupScope
-      ? AppleChargingPlaceLookupScope.restaurantGroupLocations(
-        candidateLocations: lookupLocations,
-        operatorName: chargingOperator.name
-      )
-      : AppleChargingPlaceLookupScope.relatedLocations(
-        primaryLocations: result.representativePark(
-          for: chargingOperator.name
-        )?.locationLookups ?? [],
-        candidateLocations: lookupLocations,
-        operatorName: chargingOperator.name
-      )
-    let resultGroup = AppleChargingPlaceResultGroup(result: result)
-
-    return HStack(alignment: .center, spacing: 8) {
+    HStack(alignment: .center, spacing: 8) {
       Image(systemName: "bolt.fill")
         .font(.caption2.weight(.bold))
         .foregroundStyle(.black.opacity(0.82))
@@ -602,7 +555,9 @@ struct RidePreparationView: View {
           target: .charging(
             park: representativePark,
             operatorName: chargingOperator.name,
-            relatedLocations: relatedLocations,
+            relatedLocations: resultGroup.relatedLocations(
+              for: chargingOperator.name, park: representativePark
+            ),
             resultGroup: resultGroup
           ),
           resolver: placeResolver,

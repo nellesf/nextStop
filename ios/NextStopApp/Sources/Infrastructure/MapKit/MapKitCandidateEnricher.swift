@@ -5,7 +5,9 @@ import NextStopCore
 
 extension RouteSearchResult {
   var applePlaceGroupID: String {
-    matchingFoodPOI.map { "restaurant:\($0.id)" } ?? "park:\(id.uuidString)"
+    if let matchingFoodPOI { return "restaurant:\(matchingFoodPOI.id)" }
+    if isPreferredOperatorGroup { return "operators:\(id.uuidString)" }
+    return "park:\(id.uuidString)"
   }
 }
 
@@ -24,7 +26,8 @@ extension AppleChargingPlaceResultGroup {
 
     self.init(
       id: result.applePlaceGroupID,
-      kind: result.matchingFoodPOI == nil ? .noFoodCampus : .restaurant,
+      kind: result.isPreferredOperatorGroup
+        ? .preferredOperators : (result.matchingFoodPOI == nil ? .noFoodCampus : .restaurant),
       evidenceLocations: result.locationLookups,
       searchCoordinates: parks.map(\.navigationCoordinate),
       restaurantCoordinate: result.matchingFoodPOI?.coordinate,
@@ -53,17 +56,7 @@ final class AppleChargingResultChecker: ChargingResultChecking {
     for summary in result.operatorChargingPoints {
       try Task.checkCancellation()
       guard let park = result.representativePark(for: summary.name) else { continue }
-      let relatedLocations =
-        result.matchingFoodPOI != nil
-        ? AppleChargingPlaceLookupScope.restaurantGroupLocations(
-          candidateLocations: result.locationLookups,
-          operatorName: summary.name
-        )
-        : AppleChargingPlaceLookupScope.relatedLocations(
-          primaryLocations: park.locationLookups,
-          candidateLocations: result.locationLookups,
-          operatorName: summary.name
-        )
+      let relatedLocations = group.relatedLocations(for: summary.name, park: park)
       if let identifier = placeChecker.confirmedIdentifier(
         park: park, operatorName: summary.name, relatedLocations: relatedLocations,
         resultGroup: group

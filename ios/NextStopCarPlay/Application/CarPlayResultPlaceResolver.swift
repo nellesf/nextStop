@@ -34,22 +34,11 @@ final class CarPlayResultPlaceResolver: CarPlayResultPlaceResolving {
       throw CarPlayPlaceResolutionError.operatorUnavailable
     }
 
-    let relatedLocations =
-      result.matchingFoodPOI != nil
-      ? AppleChargingPlaceLookupScope.restaurantGroupLocations(
-        candidateLocations: result.locationLookups,
-        operatorName: operatorName
-      )
-      : AppleChargingPlaceLookupScope.relatedLocations(
-        primaryLocations: park.locationLookups,
-        candidateLocations: result.locationLookups,
-        operatorName: operatorName
-      )
     let resultGroup = AppleChargingPlaceResultGroup(result: result)
     let mapItem = await placeResolver.resolveChargingPlace(
       park: park,
       operatorName: operatorName,
-      relatedLocations: relatedLocations,
+      relatedLocations: resultGroup.relatedLocations(for: operatorName, park: park),
       resultGroup: resultGroup
     )
     try Task.checkCancellation()

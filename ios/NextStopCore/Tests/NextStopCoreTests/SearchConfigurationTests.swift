@@ -32,6 +32,7 @@ final class SearchConfigurationTests: XCTestCase {
     XCTAssertEqual(SearchConfiguration.maximumDistanceFromRoute, Meters(5_000))
     XCTAssertEqual(SearchConfiguration.maximumChargingParkClusterDistance, Meters(200))
     XCTAssertEqual(SearchConfiguration.maximumFoodDistance, Meters(500))
+    XCTAssertEqual(SearchConfiguration.maximumPreferredOperatorDistance, Meters(500))
     XCTAssertEqual(SearchConfiguration.maximumResultCount, 5)
     XCTAssertEqual(SearchConfiguration.recentDestinationLimit, 20)
   }
@@ -52,5 +53,21 @@ final class SearchConfigurationTests: XCTestCase {
     XCTAssertNil(defaults.minimumAvailableChargingPoints)
     XCTAssertEqual(defaults.minimumPower, .oneHundred)
     XCTAssertNil(defaults.foodChain)
+    XCTAssertFalse(defaults.nearPreferredOperators)
+  }
+
+  func testSearchModesAreExclusiveAndRoundTrip() throws {
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.foodChain = .mcdonalds
+    criteria.nearPreferredOperators = true
+    XCTAssertNil(criteria.foodChain)
+    let encoded = try JSONEncoder().encode(criteria)
+    XCTAssertEqual(try JSONDecoder().decode(RideCriteria.self, from: encoded), criteria)
+    criteria.foodChain = .burgerKing
+    XCTAssertFalse(criteria.nearPreferredOperators)
+    let invalid = Data(
+      #"{"distanceRange":"50_100_km","minimumChargingPoints":4,"minimumPower":100,"foodChain":"mcdonalds","nearPreferredOperators":true}"#
+        .utf8)
+    XCTAssertThrowsError(try JSONDecoder().decode(RideCriteria.self, from: invalid))
   }
 }

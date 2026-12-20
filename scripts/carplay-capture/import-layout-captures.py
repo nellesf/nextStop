@@ -29,7 +29,7 @@ SCREENS = {
     "carplay-options-distance-range.png": "Distance options",
     "carplay-options-charging-points.png": "Charging-point options",
     "carplay-options-power.png": "Power options",
-    "carplay-options-food-chain.png": "Restaurant options",
+    "carplay-options-food-chain.png": "Charging stop options",
     "carplay-results.png": "Results",
     "carplay-result-actions.png": "Result actions",
     "carplay-charging-places.png": "Operator selection",

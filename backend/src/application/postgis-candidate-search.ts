@@ -22,6 +22,7 @@ import type {
   SearchResponse,
   SourceSummary,
 } from "../domain/candidate-search.js";
+import { preferredOperatorKeys, preferredOperatorRadiusMeters } from "../domain/candidate-search.js";
 import {
   AvailabilitySnapshotWriter,
   type AvailabilitySnapshotRow,
@@ -115,6 +116,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
 
   async search(request: SearchRequest): Promise<SearchResponse> {
     const requestFingerprint = fingerprintRequest(request);
+    const usesCampus = request.criteria.foodChain == null && !request.criteria.nearPreferredOperators;
     const page = resolvePage(request, requestFingerprint, this.pagination);
     const projection =
       page.snapshot === undefined
@@ -122,7 +124,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
         : await this.projection(page.snapshot.projectionId);
     if (
       projection === undefined ||
-      (request.criteria.foodChain == null && projection.campusCount === 0)
+      (usesCampus && projection.campusCount === 0)
     ) {
       if (page.snapshot !== undefined) throw new InvalidPaginationTokenError();
       throw new NoProjectionAvailableError();
@@ -188,7 +190,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
         : null;
 
     const context = snapshot.availabilityExpiresAt === undefined ? undefined : {
-      projectionId: projection.id, candidateKind: request.criteria.foodChain == null ? "campus" : "park",
+      projectionId: projection.id, candidateKind: usesCampus ? "campus" : "park",
       minimumPowerKW: request.criteria.minimumPowerKW, expiresAt: snapshot.availabilityExpiresAt,
       ...(snapshot.availabilityNonce ? {nonce:snapshot.availabilityNonce} : {}),
     } as const;
@@ -305,7 +307,8 @@ export class PostGISCandidateSearch implements CandidateSearching {
         JSON.stringify(request.route),
         origin[0],
         origin[1],
-        request.criteria.minimumChargingPoints,
+        // Even a single EVSE can anchor a group or contribute to its joint minimum.
+        request.criteria.nearPreferredOperators ? 1 : request.criteria.minimumChargingPoints,
         request.criteria.minimumPowerKW,
         request.criteria.distanceRangeMeters.maximum,
         cursor?.lowerBoundMeters ?? null,
@@ -317,6 +320,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
         availabilityAsOf === undefined ? null : new Date(availabilityAsOf - availabilityLimits.maximumAgeSeconds * 1_000),
         availabilityAsOf === undefined ? null : new Date(availabilityAsOf),
         useReportedGermanStatus,
+        request.criteria.nearPreferredOperators ? preferredOperatorKeys : null,
       ],
     );
     return result.rows;
@@ -376,7 +380,7 @@ WITH parameters AS (
     ON park.projection_id = power.projection_id
    AND park.park_id = power.park_id
   CROSS JOIN parameters
-  WHERE $13::text IS NOT NULL
+  WHERE ($13::text IS NOT NULL OR $17::text[] IS NOT NULL)
     AND ${motorwaySideOnRoute("park.motorway_side", "parameters.route")}
     AND power.projection_id = $1
     AND power.minimum_power_kw = $6
@@ -417,13 +421,40 @@ WITH parameters AS (
     ON campus.projection_id = power.projection_id
    AND campus.campus_id = power.campus_id
   CROSS JOIN parameters
-  WHERE $13::text IS NULL
+  WHERE $13::text IS NULL AND $17::text[] IS NULL
     AND ${motorwaySideOnRoute("campus.motorway_side", "parameters.route")}
     AND power.projection_id = $1
     AND power.minimum_power_kw = $6
     AND power.charging_point_count >= $5
     AND ST_DWithin(power.navigation_coordinate, parameters.route, 5000)
     AND ST_DWithin(power.navigation_coordinate, parameters.origin, $7)
+), preferred_locations AS MATERIALIZED (
+  -- Match the same power-qualified operator locations that the client will
+  -- receive in locationLookups. An unrelated high-power neighbour or a second
+  -- low-power address of this operator cannot supply the centre of a search.
+  SELECT location.coordinate
+  FROM eligible_base AS base
+  JOIN nextstop.charging_park_location_memberships AS membership
+    ON membership.projection_id = $1 AND membership.park_id = base.candidate_id
+  JOIN nextstop.normalized_charging_locations AS location
+    ON location.projection_id = $1 AND location.location_id = membership.location_id
+   AND location.operator_name = ANY(base.operators)
+  WHERE $17::text[] IS NOT NULL
+    AND lower(regexp_replace(location.operator_name COLLATE "C", '[^A-Za-z0-9]', '', 'g')) = ANY($17)
+    AND EXISTS (
+      SELECT FROM nextstop.normalized_charging_points AS point
+      WHERE point.projection_id = $1 AND point.location_id = location.location_id
+        AND point.maximum_power_kw >= $6
+    )
+), nearby_parks AS (
+  -- Probe the power projection's geography index from each qualifying pin.
+  -- The semi-join below retains each eligible park once, even in overlapping
+  -- radii and when its preferred neighbour is on a different results page.
+  SELECT power.park_id
+  FROM preferred_locations AS location
+  JOIN nextstop.charging_park_power_projection AS power
+    ON power.projection_id = $1 AND power.minimum_power_kw = $6
+   AND ST_DWithin(power.navigation_coordinate, location.coordinate, ${preferredOperatorRadiusMeters})
 ), selected_candidates AS MATERIALIZED (
   SELECT base.*,
          food.osm_type AS food_osm_type,
@@ -461,7 +492,8 @@ WITH parameters AS (
              poi.osm_type, poi.osm_id
     LIMIT 1
   ) AS food ON base.candidate_kind = 'park' AND $13::text IS NOT NULL
-  WHERE (base.candidate_kind = 'campus' OR food.osm_id IS NOT NULL)
+  WHERE (base.candidate_kind = 'campus' OR food.osm_id IS NOT NULL
+         OR ($17::text[] IS NOT NULL AND base.candidate_id IN (SELECT park_id FROM nearby_parks)))
     AND (
       $8::integer IS NULL
       OR (base.straight_line_lower_bound_meters, base.candidate_id) > ($8, $9::uuid)
@@ -702,6 +734,8 @@ function fingerprintRequest(request: SearchRequest): string {
           minimumChargingPoints: request.criteria.minimumChargingPoints,
           minimumPowerKW: request.criteria.minimumPowerKW,
           foodChain: request.criteria.foodChain ?? null,
+          // Keep the existing fingerprint for legacy and explicitly disabled searches.
+          ...(request.criteria.nearPreferredOperators ? { nearPreferredOperators: true } : {}),
         },
       }),
     )

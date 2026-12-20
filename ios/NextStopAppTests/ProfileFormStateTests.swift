@@ -15,7 +15,7 @@ final class ProfileFormStateTests: XCTestCase {
       SearchConfiguration.defaultCriteria.minimumChargingPoints
     )
     XCTAssertEqual(state.minimumPower, SearchConfiguration.defaultCriteria.minimumPower)
-    XCTAssertFalse(state.requiresNearbyRestaurant)
+    XCTAssertEqual(state.stopMode, .allParks)
     XCTAssertEqual(state.foodChain, SearchConfiguration.defaultCriteria.foodChain)
   }
 
@@ -105,7 +105,7 @@ final class ProfileFormStateTests: XCTestCase {
     XCTAssertEqual(state.minimumChargingPoints, criteria.minimumChargingPoints)
     XCTAssertEqual(state.minimumAvailableChargingPoints, .four)
     XCTAssertEqual(state.minimumPower, criteria.minimumPower)
-    XCTAssertTrue(state.requiresNearbyRestaurant)
+    XCTAssertEqual(state.stopMode, .restaurant)
     XCTAssertEqual(state.foodChain, criteria.foodChain)
     XCTAssertEqual(savedProfile.destination, destination)
     XCTAssertEqual(savedProfile.criteria, criteria)
@@ -118,7 +118,7 @@ final class ProfileFormStateTests: XCTestCase {
     var state = ProfileFormState()
     state.name = "Pause"
     state.destination = try makeDestination(name: "München")
-    state.requiresNearbyRestaurant = true
+    state.stopMode = .restaurant
 
     XCTAssertThrowsError(try state.makeProfile(now: Date())) { error in
       XCTAssertEqual(error as? ProfileFormValidationError, .restaurantChainRequired)
@@ -130,27 +130,53 @@ final class ProfileFormStateTests: XCTestCase {
     state.name = "Ohne Pause"
     state.destination = try makeDestination(name: "Köln")
     state.foodChain = .subway
-    state.requiresNearbyRestaurant = false
+    state.stopMode = .allParks
 
     let profile = try state.makeProfile(now: Date())
 
     XCTAssertNil(profile.criteria.foodChain)
+    XCTAssertFalse(profile.criteria.nearPreferredOperators)
+  }
+
+  func testPreferredOperatorsReplaceRestaurantWithoutChangingOtherCriteria() throws {
+    var state = ProfileFormState()
+    state.name = "A8"
+    state.destination = try makeDestination(name: "Mönchengladbach")
+    state.minimumPower = .threeHundred
+    state.minimumAvailableChargingPoints = .two
+    state.stopMode = .restaurant
+    state.foodChain = .mcdonalds
+
+    state.stopMode = .preferredOperators
+    let profile = try state.makeProfile(now: Date())
+    XCTAssertTrue(profile.criteria.nearPreferredOperators)
+    XCTAssertNil(profile.criteria.foodChain)
+    XCTAssertEqual(profile.criteria.minimumAvailableChargingPoints, .two)
+    XCTAssertEqual(profile.criteria.minimumPower, .threeHundred)
+
+    var reopened = ProfileFormState(profile: profile)
+    XCTAssertEqual(reopened.stopMode, .preferredOperators)
+    XCTAssertNil(reopened.foodChain)
+    XCTAssertEqual(try reopened.makeProfile(now: Date()).criteria, profile.criteria)
+    reopened.stopMode = .allParks
+    XCTAssertFalse(try reopened.makeProfile(now: Date()).criteria.nearPreferredOperators)
   }
 
   func testRestaurantModeRestoresSelectionWithinTheSameEditSession() throws {
     var state = ProfileFormState()
     state.name = "Kaffeepause"
     state.destination = try makeDestination(name: "Berlin")
-    state.requiresNearbyRestaurant = true
+    state.stopMode = .restaurant
     state.foodChain = .burgerKing
 
-    state.requiresNearbyRestaurant = false
+    state.stopMode = .preferredOperators
     XCTAssertEqual(state.foodChain, .burgerKing)
 
-    state.requiresNearbyRestaurant = true
+    state.stopMode = .restaurant
     let profile = try state.makeProfile(now: Date())
 
     XCTAssertEqual(profile.criteria.foodChain, .burgerKing)
+    XCTAssertFalse(profile.criteria.nearPreferredOperators)
   }
 
   func testChargingPointNavigationUsesOnlyConfiguredOptionsAndStopsAtBounds() {

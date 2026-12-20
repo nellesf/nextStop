@@ -3,11 +3,11 @@ info:
   title: nextStop Candidate Search API
   version: 1.1.0-draft
   description: |
-    Draft architecture-gate contract. The v1 wire shape is unchanged across two
-    candidate modes. With foodChain omitted or null, the backend emits one bounded
-    charging campus candidate per stable campus ID. With foodChain non-null, it emits
-    complete-link fine-park candidates after the exact selected-chain proximity
-    predicate from a pinned OSM projection. The backend performs exact route
+    All three search modes use the same v1 response. The default mode emits one
+    bounded charging campus per stable campus ID. A selected foodChain or
+    nearPreferredOperators set to true selects complete-link fine parks near
+    the requested restaurant chain or a preferred operator respectively.
+    The backend performs exact route
     corridor filtering. MapKit on iOS calculates actual driving distance, applies
     the exact selected distance range, and performs final distance-only ranking.
     Supported physical devices obtain a 15-minute search token through Apple App
@@ -693,6 +693,11 @@ components:
     SearchCriteria:
       type: object
       additionalProperties: false
+      not:
+        required: [nearPreferredOperators, foodChain]
+        properties:
+          nearPreferredOperators: { const: true }
+          foodChain: { type: string }
       required:
         - distanceRangeMeters
         - minimumChargingPoints
@@ -708,9 +713,10 @@ components:
           type: integer
           enum: [2, 4, 6, 8, 10, 12, 16, 20]
           description: >
-            Applied after EVSEs below minimumPowerKW are removed and the remainder
-            is deduplicated across the selected candidate unit: the whole campus
-            when foodChain is omitted or null, otherwise one fine park.
+            Applies to power-qualified, deduplicated EVSEs in the whole campus
+            by default or in each fine park for restaurant searches. For searches
+            near preferred operators, iOS checks the combined minimum across the
+            resulting group after driving distance and operator confirmation.
         minimumPowerKW:
           type: integer
           enum: [11, 22, 50, 100, 150, 200, 250, 300, 350, 400]
@@ -721,10 +727,20 @@ components:
           type: [string, 'null']
           enum: [null, mcdonalds, burger_king, kfc, subway]
           description: >
-            Omitted or null selects bounded no-food campus candidates. A non-null
-            value selects complete-link fine-park candidates and requires a matching
+            A non-null value selects complete-link fine parks and requires a matching
             OSM restaurant within 500 m of the power-filtered fine-park navigation
-            coordinate.
+            coordinate. The default is no restaurant filter.
+        nearPreferredOperators:
+          type: boolean
+          default: false
+          description: >
+            With true, foodChain must be absent or null. Returns each qualifying
+            fine park once if its power-filtered navigation coordinate lies within
+            500 m geodesic distance of a power-qualified EnBW, JET or EWE Go
+            location in an eligible fine park. Both the preferred operator and
+            nearby alternatives must pass the route and direction checks. A park
+            may contribute even one EVSE. The app combines overlapping groups
+            before applying the total and optional available EVSE minimums.
     Range15To50:
       type: object
       additionalProperties: false
@@ -859,12 +875,11 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Compatibility name for the v1 candidate shape. With foodChain omitted or
-        null this is one ChargingCampus (fine-park seeds joined by <=200 m
-        cross-edges while the union diameter remains <=500 m). With foodChain
-        non-null this is one
-        complete-link ChargingPark with maximum diameter <=200 m and an exact food
-        match. The backend chooses this identity before charging filters and paging.
+        By default this is one ChargingCampus (fine-park seeds joined by <=200 m
+        cross-edges while the union diameter remains <=500 m). Both the restaurant
+        and preferred-operator modes use a complete-link ChargingPark with maximum
+        diameter <=200 m. The backend chooses this identity before charging filters
+        and paging.
         coordinate is the power-filtered display coordinate; navigationCoordinate
         is the qualifying member/access point used consistently for corridor,
         origin lower bound, MapKit distance, and handoff. chargingPoints, operator
@@ -893,15 +908,14 @@ components:
           type: string
           format: uuid
           description: >
-            Stable charging-campus-v1 ID when foodChain is omitted or null;
-            otherwise the stable fine-park ID.
+            Stable charging-campus-v1 ID in default mode or the stable fine-park
+            ID in restaurant and preferred-operator modes.
         name:
           type: string
           minLength: 1
           maxLength: 200
           description: >
-            Power-filtered candidate name; campus-wide when foodChain is omitted or
-            null.
+            Power-filtered candidate name, campus-wide in default mode.
         coordinate: { $ref: '#/components/schemas/Coordinate' }
         navigationCoordinate: { $ref: '#/components/schemas/Coordinate' }
         oppositeServiceAreaCoordinate:
@@ -935,8 +949,8 @@ components:
           type: integer
           minimum: 1
           description: >
-            Deduplicated EVSEs meeting minimumPowerKW across the whole campus when
-            foodChain is omitted or null, otherwise across this fine park.
+            Deduplicated EVSEs meeting minimumPowerKW across the whole campus in
+            default mode or across this fine park in the other modes.
         availability: { $ref: '#/components/schemas/ParkAvailability' }
         maximumPowerKW:
           type: integer
@@ -961,7 +975,8 @@ components:
           minItems: 1
           description: >
             Power-filtered authority locations across the whole selected candidate
-            unit, used only for on-device Apple POI matching.
+            unit, used for on-device Apple POI matching and the preferred-operator
+            distance check.
           items:
             $ref: '#/components/schemas/ChargingLocationLookup'
         sources:
@@ -971,8 +986,8 @@ components:
         dataUpdatedAt: { type: string, format: date-time }
         foodPOI:
           description: >
-            Absent or null in campus mode; the exact <=500 m OSM match for this
-            fine park in food mode.
+            Exact <=500 m OSM match for this fine park in restaurant mode.
+            Absent or null in other modes.
           oneOf:
             - $ref: '#/components/schemas/FoodPOI'
             - type: 'null'

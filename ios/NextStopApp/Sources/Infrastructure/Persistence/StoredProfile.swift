@@ -23,6 +23,8 @@ final class StoredProfile {
   var minimumAvailableChargingPointsRawValue: Int?
   var minimumPowerRawValue: Int
   var foodChainRawValue: String?
+  // Profiles from before the operator filter have no value and retain their original mode.
+  var nearPreferredOperators: Bool?
   var createdAt: Date
   var updatedAt: Date
 
@@ -40,6 +42,7 @@ final class StoredProfile {
     minimumAvailableChargingPointsRawValue = profile.criteria.minimumAvailableChargingPoints?.rawValue
     minimumPowerRawValue = profile.criteria.minimumPower.rawValue
     foodChainRawValue = profile.criteria.foodChain?.rawValue
+    nearPreferredOperators = profile.criteria.nearPreferredOperators
     createdAt = profile.createdAt
     updatedAt = profile.updatedAt
   }
@@ -57,6 +60,7 @@ final class StoredProfile {
     minimumAvailableChargingPointsRawValue = profile.criteria.minimumAvailableChargingPoints?.rawValue
     minimumPowerRawValue = profile.criteria.minimumPower.rawValue
     foodChainRawValue = profile.criteria.foodChain?.rawValue
+    nearPreferredOperators = profile.criteria.nearPreferredOperators
     createdAt = profile.createdAt
     updatedAt = profile.updatedAt
   }
@@ -91,6 +95,9 @@ final class StoredProfile {
       return option
     }
     let foodChain = try optionalFoodChain()
+    guard nearPreferredOperators != true || foodChain == nil else {
+      throw ProfilePersistenceError.invalidStoredValue(field: "nearPreferredOperators", value: "true")
+    }
     let coordinate = try Coordinate(
       latitude: destinationLatitude,
       longitude: destinationLongitude
@@ -111,7 +118,8 @@ final class StoredProfile {
         minimumChargingPoints: minimumChargingPoints,
         minimumAvailableChargingPoints: minimumAvailableChargingPoints,
         minimumPower: minimumPower,
-        foodChain: foodChain
+        foodChain: foodChain,
+        nearPreferredOperators: nearPreferredOperators ?? false
       ),
       createdAt: createdAt,
       updatedAt: updatedAt

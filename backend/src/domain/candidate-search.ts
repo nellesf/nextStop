@@ -9,6 +9,14 @@ export const minimumPowerOptions = [
 ] as const;
 export type MinimumPowerKW = (typeof minimumPowerOptions)[number];
 export type FoodChain = "mcdonalds" | "burger_king" | "kfc" | "subway";
+// Match the exact operator key with only lowercase ASCII letters and digits.
+// Preserve the original register name for all counts and availability requests.
+export const preferredOperatorKeys = [
+  "enbw", "enbwag", "enbwmobility", "enbwmobilityagundcokg",
+  "jet", "jetstrom", "jettankstellendeutschlandgmbh",
+  "ewego", "ewegogmbh",
+] as const;
+export const preferredOperatorRadiusMeters = 500;
 export type QualityTier = "operator" | "authority" | "open_data" | "community";
 export type CoverageStatus = "complete" | "degraded" | "stale";
 export type LongitudeLatitude = readonly [longitude: number, latitude: number];
@@ -24,6 +32,7 @@ export interface SearchRequest {
     minimumChargingPoints: MinimumChargingPoints;
     minimumPowerKW: MinimumPowerKW;
     foodChain?: FoodChain | null;
+    nearPreferredOperators?: boolean;
   }>;
   readonly page?: Readonly<{
     snapshotToken?: string;

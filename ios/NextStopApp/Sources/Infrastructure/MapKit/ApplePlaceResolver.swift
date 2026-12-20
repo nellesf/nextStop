@@ -6,6 +6,7 @@ struct AppleChargingPlaceResultGroup: Hashable, Sendable {
   enum Kind: Hashable, Sendable {
     case noFoodCampus
     case restaurant
+    case preferredOperators
   }
 
   let id: String
@@ -14,6 +15,22 @@ struct AppleChargingPlaceResultGroup: Hashable, Sendable {
   let searchCoordinates: [Coordinate]
   let restaurantCoordinate: Coordinate?
   var operatorsInMultipleParks: Set<String> = []
+
+  /// Search and handoff must use exactly the same operator locations for a given group.
+  func relatedLocations(for operatorName: String, park: ChargingPark) -> [ChargingLocationLookup] {
+    switch kind {
+    case .restaurant, .preferredOperators:
+      AppleChargingPlaceLookupScope.restaurantGroupLocations(
+        candidateLocations: evidenceLocations, operatorName: operatorName
+      )
+    case .noFoodCampus:
+      AppleChargingPlaceLookupScope.relatedLocations(
+        primaryLocations: park.locationLookups,
+        candidateLocations: evidenceLocations,
+        operatorName: operatorName
+      )
+    }
+  }
 }
 
 enum AppleChargingPlaceSearchCenterPolicy {

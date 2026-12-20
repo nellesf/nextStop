@@ -205,6 +205,26 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
     XCTAssertEqual(page["cursor"] as? String, "cursor-2")
     XCTAssertEqual(Set(page.keys), ["snapshotToken", "cursor"])
     XCTAssertNil(criteria["foodChain"])
+    XCTAssertNil(criteria["nearPreferredOperators"])
+  }
+
+  func testPreferredOperatorSearchSendsOnlyTheOptInAndExistingStaticFilters() throws {
+    let request = RouteSearchRequest(
+      requestID: UUID(), route: try makeSearchRequest().route,
+      criteria: RideCriteria(
+        distanceRange: .kilometers50To100, minimumChargingPoints: .six,
+        minimumAvailableChargingPoints: .two, minimumPower: .threeHundred,
+        foodChain: nil, nearPreferredOperators: true))
+    let data = try JSONEncoder().encode(CandidateSearchRequestDTO(request: request))
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let criteria = try XCTUnwrap(body["criteria"] as? [String: Any])
+
+    XCTAssertEqual(Set(criteria.keys), [
+      "distanceRangeMeters", "minimumChargingPoints", "minimumPowerKW", "nearPreferredOperators",
+    ])
+    XCTAssertEqual(criteria["nearPreferredOperators"] as? Bool, true)
+    XCTAssertEqual(criteria["minimumChargingPoints"] as? Int, 6)
+    XCTAssertEqual(criteria["minimumPowerKW"] as? Int, 300)
   }
 
   private func makeSearchRequest() throws -> RouteSearchRequest {

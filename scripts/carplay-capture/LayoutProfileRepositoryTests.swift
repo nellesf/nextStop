@@ -152,14 +152,14 @@ final class ProfileRepositoryTests: XCTestCase {
       let criteria = try XCTUnwrap(controller.topTemplate as? CPListTemplate)
       try await phase(
         "carplay-criteria", display: "external", file: "carplay-criteria.png",
-        expected: ["Ladestopp", "mindestens"])
+        expected: ["Fahrstrecke", "mindestens"])
       // Use visible option rows to identify each page. Long navigation headings
       // may truncate; phase() still records every complete template string for audit.
       let optionPhases: [(CarPlayCriteriaField, String, [String])] = [
         (.distanceRange, "carplay-options-distance-range", ["15–50 km", "50–100 km"]),
         (.minimumChargingPoints, "carplay-options-charging-points", ["mindestens 2", "mindestens 4"]),
         (.minimumPower, "carplay-options-power", ["11 kW", "22 kW"]),
-        (.foodChain, "carplay-options-food-chain", ["Kein Restaurant", "McDonald's"]),
+        (.chargingStop, "carplay-options-food-chain", ["Alle Ladeparks", "Meine Ladeanbieter"]),
       ]
       for (field, phaseName, readinessAnchors) in optionPhases {
         let criterion = try XCTUnwrap(presentation.criteria.first { $0.field == field })

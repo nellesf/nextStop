@@ -84,7 +84,7 @@ it can receive reports.
   geodesic distance from the actual route polyline.
 - A fine charging park uses deterministic complete-link clustering: every pair of
   member locations is at most 200 m apart.
-- Without a food filter, fine parks are indivisible seeds of a
+- In **All charging parks**, fine parks are indivisible seeds of a
   `charging-campus-v1` result. Deterministically ordered cross-park edges of at
   most 200 m may merge seeds only while the union diameter remains at most 500 m.
   The backend chooses and aggregates this campus before filtering and pagination.
@@ -92,16 +92,18 @@ it can receive reports.
   are counted.
 - The minimum-power filter is applied to individual EVSEs before candidate-wide
   deduplication, per-operator counts, minimum size, and availability
-  are derived. Counts cover the whole campus without food and one fine park before
+  are derived. Counts cover the whole campus in all-parks mode and one fine park before
   restaurant grouping with food. Before final results, only operators confirmed by
   the existing Apple charger matcher remain visible and count toward the EVSE
-  minimum, which is rechecked per campus or independently per fine park.
+  minimum, which is rechecked per campus, per restaurant-matched fine park
+  or per combined preferred-operator stop.
 - In Germany, a complete operator-confirmed inventory at an unambiguously
   matched site can replace the register count. A point with missing status
   stays in the inventory used by the search and counts as unknown.
 - The optional minimum of free charging points counts EVSEs reported free and EVSEs of unknown status
-  across the confirmed operators of each campus or individual food-matched
-  park. Fully occupied, reserved or out-of-service points cannot satisfy it.
+  across the confirmed operators of each campus, individual food-matched
+  park or preferred-operator stop. Fully occupied, reserved or out-of-service
+  points cannot satisfy it.
   The minimum defaults to off. Each operator with status reports shows
   its reported EVSE count and the number reported free. Operators without
   reports retain their full qualifying count with unknown status. The
@@ -124,10 +126,16 @@ it can receive reports.
   distance determines result order and displayed driving distance. Collect the
   complete original restaurant group before matching; preserve that group's
   power-qualified lookup evidence for matching, ride-local caching and handoff.
+- **My charging operators** looks for a qualifying EnBW, JET or EWE Go
+  location and includes other qualifying fine parks within 500 m. The
+  combined stop can meet both minimum counts through its alternatives
+  even if every preferred operator is occupied. Preferred operators appear
+  first in the stop. This option does not compare tariffs. See
+  [ADR 0023](docs/adr/0023-preferred-operator-stops.md).
 - Opening hours are informational only.
 - Results are sorted only by actual MapKit driving distance from the current
-  location and capped at five campuses without a food filter or five restaurants
-  with one, after every eligibility filter; later candidates replace discarded
+  location and capped at five campuses, restaurant groups or preferred-operator
+  stops after every eligibility filter. Later candidates replace discarded
   results. Filters are never relaxed automatically. Failed or throttled Apple
   searches remain retryable errors, and cancellation never becomes a confirmed
   no-match. Sequential Apple lookups add latency without a promised search SLA.

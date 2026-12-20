@@ -7,6 +7,58 @@ final class ProfileEditorUITests: XCTestCase {
   }
 
   @MainActor
+  func testPreferredOperatorsReplaceRestaurantAndPersistAfterReopening() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-testing", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+    app.launchEnvironment["NEXTSTOP_UI_TEST_SCENARIO"] = "profile-editor"
+    app.launch()
+    defer { app.terminate() }
+
+    let edit = app.buttons["profile-edit"]
+    let save = app.buttons["profile-save"]
+    let allParks = app.buttons["profile-stop-allParks"]
+    let preferred = app.buttons["profile-stop-preferredOperators"]
+    let restaurant = app.buttons["profile-stop-restaurant"]
+    let chain = app.buttons["profile-restaurant-chain"]
+
+    func openEditor() {
+      XCTAssertTrue(edit.waitForExistence(timeout: 10))
+      edit.tap()
+      XCTAssertTrue(save.waitForExistence(timeout: 5))
+      for _ in 0..<4 where !restaurant.isHittable { app.swipeUp() }
+      XCTAssertTrue(restaurant.isHittable)
+    }
+
+    openEditor()
+    XCTAssertTrue(allParks.isSelected)
+    restaurant.tap()
+    XCTAssertTrue(chain.waitForExistence(timeout: 5))
+    for _ in 0..<4 where !chain.isHittable { app.swipeUp() }
+    chain.tap()
+    let mcdonalds = app.buttons["McDonald's"]
+    XCTAssertTrue(mcdonalds.waitForExistence(timeout: 5))
+    mcdonalds.tap()
+    XCTAssertTrue(mcdonalds.waitForNonExistence(timeout: 5))
+    preferred.tap()
+    XCTAssertTrue(chain.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(preferred.isSelected)
+    XCTAssertFalse(restaurant.isSelected)
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+
+    openEditor()
+    XCTAssertTrue(preferred.isSelected)
+    XCTAssertFalse(chain.exists)
+    allParks.tap()
+    XCTAssertTrue(allParks.isSelected)
+    XCTAssertFalse(preferred.isSelected)
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+    openEditor()
+    XCTAssertTrue(allParks.isSelected)
+  }
+
+  @MainActor
   func testAvailableChargingPointPickerPersistsSelectionAndOff() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
