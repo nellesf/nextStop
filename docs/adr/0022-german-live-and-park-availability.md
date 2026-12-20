@@ -73,6 +73,42 @@ following rules replace the monthly German catalogue downloads and their
   the event, not the fetch. The publisher may lag behind the physical site.
   Keep the source's freshness flag on each receipt.
 
+### Optional operator page discovery (owner decision, 2026-12-20)
+
+Test bundled OpenAI discovery with simulated replies first. Preserve existing
+EVSE feeds, Swiss requests, distance ordering, restaurant and preferred-operator
+grouping, power qualification, fallback for unknown status and the final
+park-wide minimum. The experiment is disabled by default and unavailable in
+production. Live use requires a separate Staging opt-in.
+
+- Wait for five distance-qualified groups or the end of the search range.
+  Defer a partially enriched page while a nearer candidate can still appear.
+  Resolve only the missing slots when a park fails. Keep the final search
+  snapshot until the next explicit refresh.
+- The API may add one private research task to a round of at most 20 eligible
+  public operator sites. Require at least one potentially verifiable station
+  page. Rounds without one and larger rounds use the existing feeds. Individual
+  readings take precedence and pending feeds must finish before an aggregate
+  can resolve the operator. Hide route order
+  by sorting per-site hashes. Claim each unseen receipt atomically before
+  reserving one model call, including on partial redelivery. Neither an empty
+  reply nor an error authorizes a second model call for that receipt.
+- Send only the public brand, station address, complete CCS power inventory
+  and request-local labels. No driver data, route, criteria, search token,
+  coordinates, database or register keys. Nearby same-operator installations
+  with conflicting addresses or ambiguous equipment are excluded.
+- Official site URLs are proposals. Allow specific HTTPS station paths only,
+  verify address and equipment against the public register, and count a verified
+  aggregate only for a complete match to the qualified EVSE IDs. Reject a
+  total for the whole site when a power filter selected only a subset. Keep
+  existing independent readings, including occupied outlets. Never sum two
+  sources for the same operator or use generated numbers as status.
+- The pilot uses separate API and worker switches, the existing private site
+  queue and schema 32 receipts. Reserve a durable numbered call slot in the
+  Staging bucket before a paid request. No automatic retries. Keep keys out
+  of app builds and request diagnostics. See the [runbook](../operations/charging-refresh.md#operator-page-pilot)
+  for bounds, evidence and release checks.
+
 ### ViaFrei freshness (owner decision, 2026-12-20)
 
 Use a ViaFrei count only when the site report and any selected power

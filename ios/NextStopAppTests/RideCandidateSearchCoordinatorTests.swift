@@ -785,10 +785,10 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     }
     let pages = CandidatePageSearcherStub(pages: [
       .init(
-        snapshotToken: "snapshot", nextCursor: "second", candidates: Array(parks.prefix(3)),
+        snapshotToken: "snapshot", nextCursor: "second", candidates: Array(parks.prefix(5)),
         coverage: coverage, availabilityContext: "live"),
       .init(
-        snapshotToken: "snapshot", nextCursor: "unused", candidates: Array(parks.dropFirst(3)),
+        snapshotToken: "snapshot", nextCursor: "unused", candidates: Array(parks.dropFirst(5)),
         coverage: coverage, availabilityContext: "live"),
     ])
     let now = Date()
@@ -805,7 +805,78 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
       preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
     XCTAssertEqual(outcome.results.map(\.id), parks[2...6].map(\.id))
     XCTAssertEqual(pages.requests.count, 2)
-    XCTAssertEqual(live.requests.flatMap { $0 }.map(\.id), parks[1...6].map(\.id))
+    XCTAssertEqual(live.requests.map { $0.map(\.id) }, [parks[1...5].map(\.id), [parks[6].id]])
+  }
+
+  func testLiveRoundsCrossEnrichmentAndPageBoundariesWithoutRepeatingWinners() async throws {
+    let bounds = [10, 20, 30, 40, 53, 55, 57, 58, 59, 60]
+    let distances = [51, 52, 53, 54, 55, 56, 58, 59, 60, 61]
+    let parks = try bounds.enumerated().map {
+      try makeBackendCandidate(index: $0.offset + 1, lowerBoundKilometers: $0.element)
+    }
+    let pages = CandidatePageSearcherStub(pages: [
+      .init(snapshotToken: "snapshot", nextCursor: "more", candidates: Array(parks.prefix(7)),
+        coverage: coverage, availabilityContext: "live"),
+      .init(snapshotToken: "snapshot", nextCursor: nil, candidates: Array(parks.dropFirst(7)),
+        coverage: coverage, availabilityContext: "live"),
+    ])
+    let live = FilterAvailabilityStub(now: Date()) { _, selection in
+      [parks[1].id, parks[4].id].contains(selection.id) ? (0, 4) : (2, 2)
+    }
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: pages,
+      enricher: CandidateEnricherStub(distances: Dictionary(
+        uniqueKeysWithValues: zip(parks.map(\.id), distances.map { Meters(1_000 * $0) }))),
+      resultChecker: ChargingResultCheckerStub(), enrichmentBatchSize: 2,
+      availabilityFetcher: live, now: { live.now })
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
+    XCTAssertEqual(outcome.results.map(\.id), [0, 2, 3, 5, 6].map { parks[$0].id })
+    XCTAssertEqual(live.requests.map { $0.map(\.id) }, [parks.prefix(5).map(\.id), parks[5...6].map(\.id)])
+  }
+
+  func testShortLiveRoundStillFiltersAtDistanceLimitBeforeEndOfPage() async throws {
+    let parks = try [50, 80, 100, 101].enumerated().map {
+      try makeBackendCandidate(index: $0.offset + 1, lowerBoundKilometers: $0.element)
+    }
+    let pages = CandidatePageSearcherStub(pages: [
+      .init(snapshotToken: "snapshot", nextCursor: "unneeded", candidates: parks,
+        coverage: coverage, availabilityContext: "live")
+    ])
+    let live = FilterAvailabilityStub(now: Date()) { _, selection in
+      selection.id == parks[0].id ? (0, 4) : (2, 2)
+    }
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: pages, enricher: CandidateEnricherStub(distances: [
+        parks[0].id: Meters(55_000), parks[1].id: Meters(90_000), parks[2].id: Meters(100_000),
+      ]), resultChecker: ChargingResultCheckerStub(), enrichmentBatchSize: 2,
+      availabilityFetcher: live, now: { live.now })
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
+    XCTAssertEqual(outcome.results.map(\.id), parks[1...2].map(\.id))
+    XCTAssertEqual(live.requests.map { $0.map(\.id) }, [parks.prefix(3).map(\.id)])
+    XCTAssertEqual(pages.requests.count, 1)
+  }
+
+  func testLiveRoundWaitsForDistanceTieAtFifthPlace() async throws {
+    let parks = try [1, 2, 3, 4, 6, 5].map {
+      try makeBackendCandidate(index: $0, lowerBoundKilometers: $0 == 5 ? 55 : 50)
+    }
+    let live = FilterAvailabilityStub(now: Date()) { _, _ in (2, 2) }
+    let coordinator = RideCandidateSearchCoordinator(
+      pageSearcher: CandidatePageSearcherStub(pages: [
+        .init(snapshotToken: "snapshot", nextCursor: nil, candidates: parks,
+          coverage: coverage, availabilityContext: "live")
+      ]),
+      enricher: CandidateEnricherStub(distances: Dictionary(
+        uniqueKeysWithValues: zip(parks.map(\.id), [51, 52, 53, 54, 55, 55].map { Meters(1_000 * $0) }))),
+      resultChecker: ChargingResultCheckerStub(), enrichmentBatchSize: 1,
+      availabilityFetcher: live, now: { live.now })
+    let outcome = try await coordinator.search(
+      preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
+    let expected = [0, 1, 2, 3, 5].map { parks[$0].id }
+    XCTAssertEqual(outcome.results.map(\.id), expected)
+    XCTAssertEqual(live.requests.map { $0.map(\.id) }, [expected])
   }
 
   func testRestaurantCannotPoolTwoParksBelowTheAvailabilityMinimum() async throws {

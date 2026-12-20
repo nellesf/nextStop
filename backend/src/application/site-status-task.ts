@@ -22,7 +22,15 @@ export type SiteStatusTarget =
   | { providerId: "german_nearby"; projectionId: string; anchorLocationId: string }
   | { providerId: "ich_tanke_strom"; projectionId: string; locationIds: readonly string[] }
   | ViaFreiRefresh;
-export type SiteStatusTask = SiteStatusTarget & { receiptKey: string; deadline: number };
+interface Reply { receiptKey: string; deadline: number }
+export type SingleSiteTask = SiteStatusTarget & Reply;
+export interface PreferredTask extends Reply {
+  providerId: "preferred_sources";
+  projectionId: string;
+  sites: readonly { anchor: string; key: string }[];
+}
+export const maximumResearchSites = 20;
+export type SiteStatusTask = SingleSiteTask | PreferredTask;
 export interface SiteStatusDispatch {
   enqueueSite(task: SiteStatusTask): Promise<boolean>;
 }
@@ -34,6 +42,10 @@ function task(properties: Record<string, unknown>, ...required: string[]) {
     properties: { ...properties, receiptKey: hash, deadline: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } };
 }
 export const siteTaskSchemas = [
+  task({ providerId: {const:"preferred_sources"}, projectionId:uuid,
+    sites:{type:"array",minItems:1,maxItems:maximumResearchSites,uniqueItems:true,
+      items:{type:"object",additionalProperties:false,required:["anchor","key"],properties:{anchor:uuid,key:hash}}}
+  }, "projectionId", "sites"),
   task({ providerId: { type: "string", enum: germanLiveProviderIds },
     locationId: { type:"string", pattern: "^[1-9][0-9]{0,18}$" }, inventoryHash: hash }, "locationId"),
   task({ providerId: { type: "string", enum: germanLiveProviderIds },

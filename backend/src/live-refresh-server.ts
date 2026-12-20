@@ -1,3 +1,7 @@
+import { createCallBudget } from "./providers/preferred-sources/budget.js";
+import { researchSites } from "./providers/preferred-sources/openai.js";
+import { readVerifiedOperatorPage } from "./providers/preferred-sources/pages.js";
+import type { ResearchSources } from "./jobs/preferred-sites.js";
 import { GermanSiteStatusClient } from "./providers/mobilithek/site-status.js";
 import { publishSiteStatus } from "./jobs/site-status.js";
 import { cloudLiveRefreshConfiguration } from "./application/cloud-tasks-refresh-signal.js";
@@ -45,7 +49,21 @@ const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresL
     ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
   }), parallel ? 2 : 1);
 const viaFrei = new ViaFreiClient();
-const sources = { viaFrei, swiss: swissLiveClient, german: new GermanSiteStatusClient() };
+function researchSources(): ResearchSources | undefined {
+  if (!sitesOnly || process.env.NEXTSTOP_OPENAI_RESEARCH !== "true") return;
+  const key = process.env.OPENAI_API_KEY;
+  if (!key || /\s/u.test(key)) throw new Error("Missing or invalid site research configuration.");
+  return {
+    reserve: createCallBudget(process.env),
+    research: (sites,signal) => researchSites(sites,signal,key,fetch, summary => {
+      process.stdout.write(JSON.stringify({event:"station_model_call",...summary}) + "\n");
+    }),
+    verify: readVerifiedOperatorPage,
+    report: counts => process.stdout.write(JSON.stringify({event:"station_research",...counts}) + "\n"),
+  };
+}
+const preferred = researchSources();
+const sources = { ...(preferred && {preferred}), viaFrei, swiss: swissLiveClient, german: new GermanSiteStatusClient() };
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), (provider, error) => {
   process.stderr.write(JSON.stringify({ event: "live_task_refresh_failed", provider, ...relayFailure(error) }) + "\n");
 }, (site) => refreshViaFreiSite(pool, site, viaFrei),

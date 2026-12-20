@@ -30,6 +30,7 @@ import {
 import { ichTankeStromDescriptor } from "../providers/ich-tanke-strom/descriptor.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanLiveAttributions } from "../providers/mobilithek/sources.js";
+import { operatorPageAttributions } from "../providers/preferred-sources/attributions.js";
 import { viaFreiAttributions } from "../providers/viafrei/attributions.js";
 import { germanLiveProviderIds } from "../domain/live-provider.js";
 import { germanReadingKeySQL } from "../persistence/chargepoint-outlet-identity.js";
@@ -107,6 +108,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
     private readonly availabilityContext?: AvailabilityContextCodec,
     private readonly demandLiveAvailability = availabilityContext !== undefined,
     private readonly nextAvailabilityNonce: () => string = randomUUID,
+    private readonly researchEnabled = false,
   ) {
     if (demandLiveAvailability && availabilityContext === undefined) {
       throw new Error("Demand availability requires a context codec.");
@@ -208,6 +210,8 @@ export class PostGISCandidateSearch implements CandidateSearching {
         ...(request.criteria.foodChain == null ? [] : [openStreetMapAttribution]),
         ...(projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? germanLiveAttributions : []),
         ...(demandLiveAvailability && projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? viaFreiAttributions : []),
+        ...(this.researchEnabled && demandLiveAvailability && projection.activeSources.includes(bundesnetzagenturDescriptor.id)
+          ? operatorPageAttributions : []),
       ],
     };
   }

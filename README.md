@@ -54,7 +54,10 @@ complete verified operator inventories. On Cloud Run staging the monthly
 register import uses existing structural evidence. Searches request fresh
 readings by site ID and can discover an unmapped German site on demand.
 [ADR 0022](docs/adr/0022-german-live-and-park-availability.md#search-scoped-site-reads)
-describes the matching rules and limits. For Switzerland the backend
+describes the matching rules and limits. The optional
+[Staging pilot](deploy/gcp-run/README.md#optional-openai-pilot-on-staging)
+groups public station lookups by search round. Only independently verified
+operator readings can affect a result. For Switzerland the backend
 uses the [BFE OCPI REST API](docs/operations/charging-refresh.md#swiss-ocpi-refresh)
 to join public charging points to their current status. The backend builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned

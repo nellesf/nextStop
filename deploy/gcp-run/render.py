@@ -34,6 +34,7 @@ SERVICES = ("gateway", "api", "auth", "live", "broker")
 STAGING_LIVE_CONCURRENCY = 2
 SITE_CONCURRENCY = 2
 SITE_QUEUE = "nextstop-sites"
+OPENAI_PILOT_MAX_CALLS = 10
 SECRETS = (
     "api-database-url", "auth-database-url", "support-database-url",
     "worker-database-url", "migrator-database-url", "snapshot-signing-key",
@@ -78,11 +79,29 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+def pinned_version(value):
+    return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,8}", value) is not None
+
+
+def validate_openai_research(options):
+    if not isinstance(options, dict) or set(options) != {"secretVersion", "callLimit", "budgetId"}:
+        raise ConfigurationError("Staging OpenAI research requires exactly a secret version, call limit and budget ID.")
+    if not pinned_version(options["secretVersion"]):
+        raise ConfigurationError("OpenAI research requires a pinned numeric secret version.")
+    if type(options["callLimit"]) is not int or not 1 <= options["callLimit"] <= OPENAI_PILOT_MAX_CALLS:
+        raise ConfigurationError(f"OpenAI research requires an integer call limit from 1 to {OPENAI_PILOT_MAX_CALLS}.")
+    if not isinstance(options["budgetId"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", options["budgetId"]):
+        raise ConfigurationError("Invalid OpenAI research budget ID.")
+
+
 def validate(config, expected_environment="staging", *, offline=False):
     required = {"environment", "project", "region", "backendImage", "commit", "cloudSqlConnectionName",
                 "cacheBucket", "backupBucket", "appAttestAppId", "secretVersions", "retainedTraffic", "acceptanceEvidence"}
     if isinstance(config, dict) and config.get("environment") == "production":
         required.add("cloudSqlDiskGb")
+    if isinstance(config, dict) and config.get("environment") == "staging" and "openaiResearch" in config:
+        required.add("openaiResearch")
+        validate_openai_research(config["openaiResearch"])
     if not isinstance(config, dict) or set(config) != required:
         raise ConfigurationError("Configuration keys do not match the Cloud Run schema.")
     target = TARGETS.get(config["environment"]) if isinstance(config["environment"], str) else None
@@ -90,6 +109,8 @@ def validate(config, expected_environment="staging", *, offline=False):
         target.project, REGION, target.connection,
     ):
         raise ConfigurationError("Cloud Run environment, project, region and database must match the approved target.")
+    if "openaiResearch" in config and config["cacheBucket"] != STAGING.project + "-download-cache":
+        raise ConfigurationError("The OpenAI pilot must use the existing Staging download cache bucket.")
     if not isinstance(config["backendImage"], str) or not re.fullmatch(re.escape(REGISTRY) + r"@sha256:[0-9a-f]{64}", config["backendImage"]):
         raise ConfigurationError("A backend digest from the existing approved registry is required.")
     if not isinstance(config["commit"], str) or not re.fullmatch(r"[0-9a-f]{40}", config["commit"]):
@@ -115,8 +136,7 @@ def validate(config, expected_environment="staging", *, offline=False):
         raise ConfigurationError("The exact App Attest application identifier is required.")
     if not isinstance(config["secretVersions"], dict) or set(config["secretVersions"]) != set(SECRETS):
         raise ConfigurationError("Every expected staging secret must have a pinned version.")
-    if any(not isinstance(v, str) or not re.fullmatch(r"[1-9][0-9]{0,8}", v)
-           for v in config["secretVersions"].values()):
+    if not all(pinned_version(v) for v in config["secretVersions"].values()):
         raise ConfigurationError("Secret versions must be numeric, never latest or secret values.")
     retained = config["retainedTraffic"]
     if not isinstance(retained, dict) or any(name not in service_names(target) for name in retained):
@@ -153,9 +173,10 @@ def release_id(config):
     return hashlib.sha256(canonical({k: v for k, v in config.items() if k not in {"retainedTraffic", "acceptanceEvidence"}}).encode()).hexdigest()[:12]
 
 
-def secret(config, variable, name):
+def secret(config, variable, name, *, version=None):
     return {"name": variable, "valueFrom": {"secretKeyRef": {
-        "name": "nextstop-" + config["environment"] + "-" + name, "key": config["secretVersions"][name],
+        "name": "nextstop-" + config["environment"] + "-" + name,
+        "key": config["secretVersions"][name] if version is None else version,
     }}}
 
 
@@ -286,6 +307,8 @@ def render(config):
     validate(config, config.get("environment"), offline=True)
     target = TARGETS[config["environment"]]
     tag = "r-" + release_id(config)
+    research = config.get("openaiResearch")
+    research_flag = {"NEXTSTOP_OPENAI_RESEARCH": "true"} if research else {}
     result = {
         "gateway": service(config, "gateway", environment({"BACKEND_API_ORIGIN": origin("api", tag, target),
                                                            "BACKEND_AUTH_ORIGIN": origin("auth", tag, target),
@@ -295,7 +318,8 @@ def render(config):
                                        secret(config, "SUPPORT_DATABASE_URL", "support-database-url"),
                                        secret(config, "SNAPSHOT_SIGNING_KEY", "snapshot-signing-key"),
                                        secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")]
-                       + environment({"ALLOW_LEGACY_STAGING_BEARER": "false", "DEMAND_LIVE_AVAILABILITY_ENABLED": "true"})
+                       + environment({"ALLOW_LEGACY_STAGING_BEARER": "false", "DEMAND_LIVE_AVAILABILITY_ENABLED": "true",
+                                      **research_flag})
                        + live_environment(target)
                        + (environment(task_destination(target, "sites", "SITE")) if target == STAGING else []), "server"),
         "auth": service(config, "auth", [secret(config, "AUTH_DATABASE_URL", "auth-database-url"),
@@ -311,9 +335,14 @@ def render(config):
                                        "maxBackoff": "660s", "maxDoublings": 0},
                        "stackdriverLoggingConfig": {"samplingRatio": 0}}
     if target == STAGING:
-        result["sites"] = service(config, "sites", [secret(config, "DATABASE_URL", "worker-database-url")]
-                                  + live_environment(target, "sites") + environment({"LIVE_REFRESH_SCOPE": "sites"}),
-                                  "live-refresh-server", role="live")
+        site_env = ([secret(config, "DATABASE_URL", "worker-database-url")] + live_environment(target, "sites")
+                    + environment({"LIVE_REFRESH_SCOPE": "sites", **research_flag}))
+        if research:
+            site_env += environment({"NEXTSTOP_OPENAI_CALL_LIMIT": research["callLimit"],
+                                     "NEXTSTOP_OPENAI_BUDGET_ID": research["budgetId"],
+                                     "NEXTSTOP_OPENAI_BUDGET_BUCKET": config["cacheBucket"]})
+            site_env.append(secret(config, "OPENAI_API_KEY", "openai-api-key", version=research["secretVersion"]))
+        result["sites"] = service(config, "sites", site_env, "live-refresh-server", role="sites" if research else "live")
         result["site-queue"] = {**result["queue"],
                                 "name": f"projects/{target.project}/locations/{REGION}/queues/{SITE_QUEUE}",
                                 "rateLimits": {"maxDispatchesPerSecond": 0.2, "maxConcurrentDispatches": SITE_CONCURRENCY}}

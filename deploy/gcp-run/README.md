@@ -76,7 +76,7 @@ items from all iterations.
 | `nextstop-api` | `dist/src/server.js` | `nextstop-run-api` | Read-only search DSN, restricted support DSN, snapshot and access-token keys |
 | `nextstop-auth` | `dist/src/auth-server.js` | `nextstop-run-auth` | Auth DSN and access-token key |
 | `nextstop-live` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent provider tasks on staging |
-| `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent targeted site tasks on staging |
+| `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` by default, `nextstop-run-sites` for the [OpenAI pilot](#optional-openai-pilot-on-staging) | Worker DSN, up to two concurrent targeted site tasks on staging. Only the pilot identity receives the OpenAI key |
 | `nextstop-broker` | `dist/src/simulator-token-server.js` | `nextstop-run-broker` | Access-token key only; no database |
 
 All identities are service accounts in the isolated staging project. Each service
@@ -147,6 +147,8 @@ public provider downloads, with generation-pinned reads and bounded object
 validation. Use a dedicated cache bucket with uniform access, public access
 prevention, no versioning/soft delete, and a finite lifecycle such as90days. This
 can cause an occasional safe redownload for objects unchanged beyond90days.
+If the OpenAI pilot is active, scope expiry to the download prefixes so it
+cannot remove budget reservations.
 
 The private `nextstop-live` queue permits two concurrent dispatches on staging
 and one on production. Both retain a rate of 0.1 dispatches per second. The
@@ -237,7 +239,8 @@ accepted. Verify the registry manifest/config hashes, `linux/amd64` platform and
 OCI source revision against the complete source commit before applying. A receipt
 is a record of performed checks, not an image-verification mechanism by itself.
 
-The config schema is exact:
+The default config schema is exact. Staging also accepts the optional
+[`openaiResearch` object](#optional-openai-pilot-on-staging).
 
 ```json
 {
@@ -247,7 +250,7 @@ The config schema is exact:
   "backendImage": "europe-west3-docker.pkg.dev/nextstop-tech-staging/nextstop/backend@sha256:REPLACE_WITH_VERIFIED_DIGEST",
   "commit": "REPLACE_WITH_COMPLETE_VERIFIED_COMMIT",
   "cloudSqlConnectionName": "nextstop-tech-testing:europe-west1:nextstop-staging",
-  "cacheBucket": "nextstop-tech-testing-downloads",
+  "cacheBucket": "nextstop-tech-testing-download-cache",
   "backupBucket": "nextstop-tech-testing-backups",
   "appAttestAppId": "REPLACE_WITH_EXACT_TEAM_AND_BUNDLE_ID",
   "secretVersions": {
@@ -276,6 +279,64 @@ secret values are rejected. DSNs use the role's password and
 `DATABASE_TRANSPORT=cloud-sql-socket` replaces localhost with the fixed
 `/cloudsql/<connection>` path. See the database bootstrap/roles/transfer files for
 restricted ownership, required PostGIS/btree_gist extensions and restore order.
+
+### Optional OpenAI pilot on Staging
+
+The pilot is off by default. Production rejects this option. For a manual
+test add one top-level field to the private Staging release config. Leave the
+tracked environment config and its `secretVersions` map unchanged.
+
+```json
+{
+  "openaiResearch": {"secretVersion": "1", "callLimit": 5, "budgetId": "test-2026-12"}
+}
+```
+
+Pin a positive numeric secret version as a string of up to nine digits.
+`callLimit` is an integer from 1 to 10. The budget ID starts with a lowercase
+letter or digit and contains up to 48 lowercase letters, digits or hyphens.
+These settings are bound to the release. A new budget ID starts a separate
+allowance. Preserve the ID across deployments and key rotations.
+Each reservation consumes a slot even if the request fails. Multiple web
+searches may be billed within one request. The limit counts requests and
+cannot guarantee a dollar ceiling. Check the project's usage during the test.
+
+Provision prerequisites separately in `nextstop-tech-testing` before activation.
+
+1. Create a dedicated `nextstop-run-sites` service account. Give the Staging
+   deploy identity `roles/iam.serviceAccountUser` on this account. Grant the
+   account `roles/cloudsql.client` for the Staging connection and
+   `roles/secretmanager.secretAccessor` on the two secrets
+   `nextstop-staging-worker-database-url` and `nextstop-staging-openai-api-key`.
+   Keep the existing worker database role and socket. Store a dedicated project
+   key in Secret Manager through a secure input channel. Keep it out of release
+   files, command lines, logs, app bundles and support records. Deny access
+   to the key for the general live worker, API and gateway.
+2. Verify uniform access and public access prevention on the fixed private
+   `cacheBucket` named `nextstop-tech-testing-download-cache`.
+   Grant the sites identity `roles/storage.objectCreator` on
+   this bucket with the IAM condition
+   `resource.name.startsWith("projects/_/buckets/nextstop-tech-testing-download-cache/objects/openai-research-budget/")`.
+   The worker creates `openai-research-budget/<budgetId>/<slot>.json` with
+   `ifGenerationMatch=0` for slots numbered 1 through `callLimit`.
+   Keep the prefix outside download cleanup and
+   expiry rules and verify that runtime identities cannot delete or replace
+   reservations. Keep budget objects free of search inputs and responses.
+3. Keep the existing private service and queue bindings. The API enqueues
+   tasks and `nextstop-run-tasks` invokes the sites worker. Inspect the plan
+   for `NEXTSTOP_OPENAI_RESEARCH=true` on API and sites alone. Only sites
+   receives `NEXTSTOP_OPENAI_CALL_LIMIT`, `NEXTSTOP_OPENAI_BUDGET_ID`,
+   `NEXTSTOP_OPENAI_BUDGET_BUCKET` and the pinned `OPENAI_API_KEY` reference.
+   Verify the worker identity, key version and bucket permissions before
+   switching traffic. Keep request and response data out of diagnostics.
+4. Follow the [manual feature procedure](#manual-feature-testing-on-staging).
+   Drain affected queues before changing workers. Verify a representative
+   search and its budget reservation. To stop the pilot, restore the previous
+   API, gateway and worker revisions with compatible queues, or release with
+   `openaiResearch` omitted. Verify that pilot revisions can no longer receive
+   tasks, disable the pilot key and preserve the reservations for that budget.
+
+### Rendering and applying the plan
 
 The following commands run from the repository root. Use a private local config
 file and output directory. `plan` and `render.py` perform no cloud calls;

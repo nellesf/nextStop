@@ -133,6 +133,24 @@ one public station from that response to verify its source. ViaFrei sees the pub
 station coordinates and the time of the request. The driver's location, route,
 destination, power filter and device identifiers stay out of provider requests.
 
+### Optional Staging operator page research
+
+Only the private site worker can send a research request to OpenAI. A round
+contains shuffled public station addresses, brands, complete CCS power lists
+and temporary labels. It contains no account or device ID, user coordinate,
+destination, route line, travel distances, selected threshold, persistent
+station ID or search context. The combination of public sites and request
+time can still suggest a travel area. Web search may involve a search partner.
+Use `store: false` and review provider retention separately before broader use.
+Server-side GETs to verified operator domains expose the station and request
+time. No authentication header or app payload accompanies them.
+
+Keep the operator URL, content hash, timestamps and normalized counts in the
+same short-lived, backup-excluded site receipts. Do not retain prompts, model
+output, web documents or search terms. The budget markers are empty JSON
+objects with an administrative batch ID and ordinal. Diagnostics contain
+only coarse outcomes and counts.
+
 ## Retention and logging
 
 - HTTP diagnostics use an explicit field allowlist, excluding bodies, raw URLs,

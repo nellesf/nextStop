@@ -212,7 +212,8 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
           from: enrichedCandidates,
           criteria: request.criteria,
           checkedOperators: &checkedOperators,
-          live: live, context: availabilityContext, nextLowerBound: nextLowerBound
+          live: live, context: availabilityContext,
+          nextLowerBound: nextLowerBound > upperDistance ? nil : nextLowerBound
         )
         if nextLowerBound > upperDistance
           || safeToStop(
@@ -442,7 +443,8 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     let members = groups.enumerated().flatMap { index, group in
       group.candidates.compactMap {
         candidate -> (group: Int, park: EnrichedChargingParkCandidate)? in
-        if let nextLowerBound, candidate.actualDrivingDistance > nextLowerBound { return nil }
+        // A later park at the same distance can win the UUID tie-break.
+        if let nextLowerBound, candidate.actualDrivingDistance >= nextLowerBound { return nil }
         return (index, candidate)
       }
     }.sorted { lhs, rhs in
@@ -454,10 +456,9 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     var winners: Set<Int> = []
     var index = 0
     while index < members.count, winners.count < SearchConfiguration.maximumResultCount {
+      let slots = SearchConfiguration.maximumResultCount - winners.count
       var pending: [(group: Int, unit: RouteSearchResult)] = []
-      while index < members.count,
-        pending.count < SearchConfiguration.maximumResultCount - winners.count
-      {
+      while index < members.count, pending.count < slots {
         try Task.checkCancellation()
         let member = members[index]
         index += 1
@@ -472,6 +473,9 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
         }
       }
       if let context {
+        // Enrichment batches and pages do not define live rounds. Wait until the
+        // nearest remaining slots are settled, unless the search range is exhausted.
+        if nextLowerBound != nil, pending.count < slots { break }
         try await live.resolve(pending.map(\.unit), context: context, minimum: minimum)
       }
       let checkedAt = now()

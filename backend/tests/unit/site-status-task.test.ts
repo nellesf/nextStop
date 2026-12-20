@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { CloudTasksRefreshSignal, cloudLiveRefreshConfiguration } from "../../src/application/cloud-tasks-refresh-signal.js";
-import type { SiteStatusTask } from "../../src/application/site-status-task.js";
+import { maximumResearchSites, type SiteStatusTask } from "../../src/application/site-status-task.js";
 import { createCloudLiveRefreshApp } from "../../src/jobs/cloud-live-refresh.js";
 import { siteAvailabilityQuery } from "../../src/persistence/postgres-candidate-availability.js";
 
@@ -40,6 +40,8 @@ void test("each search and site reaches only the private site worker, once acros
   });
   const deadline=Date.now()+40_000;
   const enbw={providerId:"enbw",locationId:"309434",inventoryHash:"e".repeat(64),deadline,receiptKey:"a".repeat(64)} as const;
+  const batch = {providerId:"preferred_sources",projectionId:randomUUID(),deadline,receiptKey:"1".repeat(64),
+    sites:Array.from({length:maximumResearchSites},(_,i) => ({anchor:randomUUID(),key:i.toString(16).padStart(64,"0")}))} as const;
   const tasks: SiteStatusTask[] = [enbw, {...enbw,receiptKey:"b".repeat(64)},
     {providerId:"ich_tanke_strom",projectionId:randomUUID(),locationIds:Array.from({length:64},()=>randomUUID()),
       deadline,receiptKey:"c".repeat(64)},
@@ -47,14 +49,16 @@ void test("each search and site reaches only the private site worker, once acros
       deadline,receiptKey:"d".repeat(64)},
     {providerId:"german_nearby",projectionId:randomUUID(),anchorLocationId:randomUUID(),
       deadline,receiptKey:"e".repeat(64)},
-    {...enbw,projectionId:randomUUID(),anchorLocationId:randomUUID(),receiptKey:"f".repeat(64)}];
+    {...enbw,projectionId:randomUUID(),anchorLocationId:randomUUID(),receiptKey:"f".repeat(64)},batch];
   for (const task of tasks) {
     assert.deepEqual(await Promise.all([queue.enqueueSite(task),queue.enqueueSite(task)]),[true,true]);
   }
   assert.deepEqual(received,tasks);
   assert.equal(new Set(names).size,tasks.length);
   assert.equal((await app.inject({method:"POST",url:"/refresh",payload:enbw})).statusCode,401);
-  for (const invalid of [{...enbw,locationId:"../../"},{...enbw,route:"private"},{...enbw,receiptKey:"bad"},
+  for (const invalid of [{...batch,sites:[]},{...batch,sites:[{...batch.sites[0],url:"https://example.test/"}]},
+    {...batch,sites:[batch.sites[0],batch.sites[0]]},{...batch,sites:[{...batch.sites[0],key:"fake"}]},
+    {...enbw,locationId:"../../"},{...enbw,route:"private"},{...enbw,receiptKey:"bad"},
     {...enbw,providerId:"ich_tanke_strom"},{...tasks[2],locationIds:[]},{...enbw,deadline:0},
     {...tasks[4],latitude:48},{...tasks[4],anchorLocationId:"not-a-uuid"},{...enbw,projectionId:randomUUID()}]) {
     const response=await app.inject({method:"POST",url:"/refresh",payload:invalid,headers:{authorization:"Bearer test"}});

@@ -92,6 +92,38 @@ all retries and replacement candidates.
 | `viafrei` | [Monta (JET)](https://mobilithek.info/offers/963870983660167168), [Ampeco (EDRI)](https://mobilithek.info/offers/972842599324557312), [vaylens (LEW)](https://mobilithek.info/offers/979364650281549824) and [eRound](https://mobilithek.info/offers/961629419076456448) | One public operator site on demand through the [ViaFrei MCP](https://viafrei.de/de/connect). |
 | `ich_tanke_strom` | [Swiss Federal Office of Energy (BFE)](https://www.bfe.admin.ch/de/ich-tanke-strom-api) | OCPI Locations for the complete Swiss inventory and the EVSE Status API for selected points. |
 
+### Operator page pilot
+
+Use the [Staging-only configuration and isolation procedure](../../deploy/gcp-run/README.md#optional-openai-pilot-on-staging).
+The default release sends zero model requests. Run local tests with
+`cd backend && node --import tsx --test tests/unit/preferred-*.test.ts tests/unit/site-status-task.test.ts`
+and the PostGIS integration suite. No secret is needed for either suite.
+Verify the iOS coordinator tests with simulated responses.
+
+For the owner-approved USD 5 total trial, keep one shared budget ID, start
+with at most three calls, and reconcile actual project usage before increasing
+any allowance. Never reset a budget on release or switch to another key to
+bypass it. Limit each [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
+request to 12 KiB of public input, six web-tool calls, 4,096 output tokens,
+512 KiB of response and 20 seconds. A call reservation is consumed even on
+failure. These technical caps do not enforce a provider-side dollar limit.
+
+The site worker checks official HTTPS pages with no redirects or cookies.
+Allow ten seconds and 1 MiB per document within the existing task deadline.
+Reject stale HTTP snapshots, incomplete equipment, ambiguous addresses and
+conflicting group counts. A known JET detail URL can be derived from its
+address even without model output. In the aggregate `station_research`
+event compare `requested`, `reserved`, `proposed`, `verified` and
+`disagreements`. The separate `station_model_call` event contains a fixed
+outcome, HTTP status and numeric usage when available. It cannot replace
+project billing. A disagreement uses only verified operator evidence.
+A completed web search does not guarantee a current page or a matching site.
+Inspect a successful direct read, an invalid count, a provider outage, a
+repeated poll and a refill. Confirm no key or model output appears in logs.
+Keep full live, billing, licensing, privacy and rollback verification open
+until the corresponding evidence exists. No operator catalogue rebuild is
+needed for this pilot.
+
 ### Swiss OCPI refresh
 
 The [December 16 federal notice](https://www.geo.admin.ch/de/neue-daten-16122026)

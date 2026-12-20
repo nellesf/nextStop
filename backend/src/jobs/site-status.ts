@@ -1,5 +1,6 @@
+import { publishPreferredSites, type ResearchSources } from "./preferred-sites.js";
 import type { Pool } from "pg";
-import { siteStatusLimits, type SiteStatusTask } from "../application/site-status-task.js";
+import { siteStatusLimits, type SingleSiteTask, type SiteStatusTask } from "../application/site-status-task.js";
 import { maximumSwissRefreshEVSEs } from "../application/live-refresh-request.js";
 import { readGermanSite, type GermanSiteReader } from "../persistence/german-site-discovery.js";
 import type { SwissLiveClient } from "../providers/ich-tanke-strom/swiss-live-client.js";
@@ -7,12 +8,13 @@ import type { ViaFreiClient } from "../providers/viafrei/client.js";
 import { readViaFreiSite } from "../persistence/viafrei-cache.js";
 
 interface Sources {
+  readonly preferred?: ResearchSources;
   readonly german: GermanSiteReader;
   readonly swiss: Pick<SwissLiveClient, "readTargeted">;
   readonly viaFrei: Pick<ViaFreiClient, "read">;
 }
 
-async function readSite(pool: Pool, task: SiteStatusTask, sources: Sources, signal: AbortSignal, now: () => Date, report: (error: unknown) => void) {
+async function readSite(pool: Pool, task: SingleSiteTask, sources: Sources, signal: AbortSignal, now: () => Date, report: (error: unknown) => void) {
   if (task.providerId === "viafrei") {
     const observation = await readViaFreiSite(pool, task, { read: site => sources.viaFrei.read(site, signal) }, now);
     return { observation };
@@ -36,6 +38,9 @@ export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, source
   const started = now();
   const admissionLeft = task.deadline - +started;
   if (admissionLeft > siteStatusLimits.queueSeconds * 1_000 + siteStatusLimits.clockSkewMilliseconds) return;
+  if (task.providerId === "preferred_sources") {
+    return publishPreferredSites(pool, task, sources.preferred, started, now, report);
+  }
   // Return a terminal miss for a late first delivery while clients can still
   // be waiting. Acknowledging it silently would leave every poll pending.
   // Never overwrite an earlier claim or revive a long-expired redelivery.

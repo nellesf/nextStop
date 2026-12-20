@@ -6,6 +6,32 @@ German operator availability checked on 2026-12-07.
 “Free/open” here is a technical screening, not legal advice. Re-check terms,
 attribution, caching, and redistribution before enabling a provider.
 
+## Optional Staging operator page research
+
+The 2026-12-20 pilot groups seven German operators into a single
+[Responses API web search request](https://developers.openai.com/api/docs/guides/tools-web-search)
+per eligible search round. Web discovery is a paid experiment. The model
+can suggest a source but cannot authorize a count. These public pages carry
+no inferred reuse license. Confirm access, redistribution, attribution and
+privacy terms before wider use. Open-data feed licenses apply only to their
+respective feed data.
+
+| Brand | Preferred public host | Backend verification |
+| --- | --- | --- |
+| JET | www.jet.de | Station JSON-LD, matching summary and service availability, complete uniform-power group. Monta via ViaFrei remains available. |
+| EWE Go | www.ewe-go.de | Individual finder page with fresh matching address and EVSE records when available. No nationwide finder download. Keep EWE Go via MobiData. |
+| EnBW | www.enbw.com | EnBW via MobiData. A general finder is insufficient. |
+| IONITY | www.ionity.eu, maps.ionity.eu | Verified Eco-Movement records. |
+| Aral pulse | www.aral.de, tankstelle.aral.de | Verified Eco-Movement records. |
+| Shell Recharge | find.shell.com | Station ID, address, unique EVSEs, CCS group and station totals, publication time. Keep Eco-Movement. |
+| Allego | www.allego.eu | Verified Eco-Movement records. |
+
+Public examples for replay are [JET Günzburg](https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39)
+and [Shell Jettingen](https://find.shell.com/de/fuel/10024964-jettingen-scheppach-robert).
+An HTTP 404 on an EWE Go detail link or a dynamic site that exposes no
+verifiable HTML reading cannot improve coverage. Search snippets and
+generated totals never qualify as independent evidence.
+
 ## Regulatory and European access layer
 
 EU Regulation 2023/1804 (AFIR), Article 20, requires operators to expose specified

@@ -52,12 +52,15 @@ const pool =
 // only new searches and the optional refresh endpoint depend on that flag.
 const availabilityCodec = signingKey === undefined ? undefined : new AvailabilityContextCodec(signingKey);
 const refreshTransport = demandLiveEnabled ? await liveRefreshTransport(runtime) : undefined;
+const researchEnabled = runtime === "cloud-run" && process.env.NEXTSTOP_ENVIRONMENT === "staging" &&
+  parseBooleanEnvironmentValue("NEXTSTOP_OPENAI_RESEARCH", false);
 const candidateAvailability = pool !== undefined && availabilityCodec !== undefined && refreshTransport !== undefined
-  ? new CandidateAvailability(availabilityCodec, new PostgresCandidateAvailability(pool, refreshTransport.sites), refreshTransport.signal) : undefined;
+  ? new CandidateAvailability(availabilityCodec, new PostgresCandidateAvailability(pool, refreshTransport.sites,
+researchEnabled), refreshTransport.signal) : undefined;
 const candidateSearch =
   pool === undefined || signingKey === undefined
     ? undefined
-    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey), () => new Date(), availabilityCodec, demandLiveEnabled);
+    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey), () => new Date(), availabilityCodec, demandLiveEnabled, undefined, researchEnabled);
 
 const accessTokenSigningKey = process.env.SEARCH_ACCESS_TOKEN_SIGNING_KEY;
 const accessTokenCodec =

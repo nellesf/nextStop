@@ -1,3 +1,4 @@
+import { dispatchPreferred } from "./preferred-availability.js";
 import { uncertainCableSQL } from "./qualified-inventory.js";
 import { localRequestsSQL, scopedReadingsSQL, sitePlanSQL, withSiteCatalogues } from "./targeted-sources.js";
 import type { SiteStatusDispatch, SiteStatusTarget } from "../application/site-status-task.js";
@@ -16,7 +17,9 @@ import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityC
   type AvailabilityReading, type AvailabilityResponse, type AvailabilitySelection,
   type OperatorRefreshScope } from "../application/candidate-availability.js";
 
-interface Row {
+export interface AvailabilityRow {
+  readonly researchAnchor?: string;
+  readonly researchPoints?: string[];
   readonly targets?: SiteStatusTarget[];
   readonly id: string; readonly operatorName: string; readonly total: number;
   readonly knownAvailable: number; readonly knownUnavailable: number; readonly observedAt: Date | null;
@@ -36,7 +39,7 @@ interface Row {
   readonly unresolvedSitePending: boolean;
 }
 
-function availability(rows: readonly Row[], context: AvailabilityContext): ParkAvailability {
+function availability(rows: readonly AvailabilityRow[], context: AvailabilityContext): ParkAvailability {
   let total = 0, knownAvailable = 0, knownUnavailable = 0;
   let voltage800 = 0, reported800 = 0;
   let observed = Infinity, staleReport = Infinity, validUntil = context.expiresAt;
@@ -63,7 +66,8 @@ function availability(rows: readonly Row[], context: AvailabilityContext): ParkA
 
 /** Read-only, bounded by selected public candidates. Canonical EVSE ownership matches the power projections. */
 export class PostgresCandidateAvailability implements AvailabilityReading {
-  constructor(private readonly pool: Pool, private readonly sites?: SiteStatusDispatch) {}
+  constructor(private readonly pool: Pool, private readonly sites?: SiteStatusDispatch,
+    private readonly research = false) {}
   async read(context: AvailabilityContext, candidates: readonly AvailabilitySelection[], now: Date): ReturnType<AvailabilityReading["read"]> {
     const projection = await this.pool.query(`SELECT id FROM nextstop.projection_versions
       WHERE id = $1 AND status IN ('active','retired') AND search_pruned_at IS NULL`, [context.projectionId]);
@@ -76,9 +80,9 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     if (result.rows.length !== candidates.reduce((n, candidate) => n + candidate.operatorNames.length, 0)) {
       throw new InvalidAvailabilityContextError();
     }
-    const grouped = new Map<string, Map<string, Row>>();
+    const grouped = new Map<string, Map<string, AvailabilityRow>>();
     for (const row of result.rows) {
-      const byOperator = grouped.get(row.id) ?? new Map<string, Row>();
+      const byOperator = grouped.get(row.id) ?? new Map<string, AvailabilityRow>();
       if (byOperator.has(row.operatorName)) throw new InvalidAvailabilityContextError();
       byOperator.set(row.operatorName, row);
       grouped.set(row.id, byOperator);
@@ -88,8 +92,10 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
       throw new InvalidAvailabilityContextError();
     }
     if (this.sites) {
-      const current = await dispatchSiteLookups(this.pool, this.sites, context, now, result.rows,
+      const baseline = await dispatchSiteLookups(this.pool, this.sites, context, now, result.rows,
         tasks => this.readBoundedInventory(valuesForQuery, tasks).then(data => data.rows));
+      const current = this.research
+        ? await dispatchPreferred(this.pool, this.sites, context, now, baseline) : baseline;
       for (const row of current) {
         const operators = grouped.get(row.id);
         if (!operators?.has(row.operatorName)) throw new InvalidAvailabilityContextError();
@@ -137,8 +143,9 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     let discard = false;
     try {
       await client.query("BEGIN READ ONLY; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan");
-      const result = await client.query<Row>(tasks ?
-        { name: "nextstop_site_status_v1", text: siteAvailabilityQuery, values: [...values,JSON.stringify(tasks)] } :
+      const result = await client.query<AvailabilityRow>(tasks ?
+        { name: this.research ? "nextstop_site_research_v1" : "nextstop_site_status_v1",
+          text: this.research ? researchQuery : siteAvailabilityQuery, values: [...values,JSON.stringify(tasks)] } :
         { name: "nextstop_park_availability_v2", text: availabilityQuery, values });
       await client.query("COMMIT");
       return result;
@@ -183,7 +190,7 @@ const legacyProviderDemandSQL = `provider_demand AS (
   FROM provider_demand GROUP BY id, operator_name
 )`;
 
-function buildAvailabilityQuery(scoped: boolean) {
+function buildAvailabilityQuery(scoped: boolean, research = false) {
   const match = (sql: string) => scoped ? withSiteCatalogues(sql) : sql;
   const snapshots = scoped ? "site_sources" : "nextstop.availability_snapshots";
   const readings = scoped ? "site_readings" : "nextstop.availability_observations";
@@ -321,6 +328,10 @@ FROM selected_evses selected GROUP BY selected.id, selected.operator_name
 )
 SELECT ${scoped ? `coalesce((SELECT jsonb_agg(q.target ORDER BY q.target) FROM site_requests q
     WHERE q.id=candidate.id AND q.operator_name=candidate.operator_name),'[]'::jsonb) AS targets,` : ""}
+  ${research ? `(SELECT min(r.location_id::text) FROM register_memberships r
+      WHERE r.id=candidate.id AND r.operator_name=candidate.operator_name) AS "researchAnchor",
+    ARRAY(SELECT DISTINCT r.charging_point_id FROM register_memberships r
+      WHERE r.id=candidate.id AND r.operator_name=candidate.operator_name ORDER BY r.charging_point_id) AS "researchPoints",` : ""}
   candidate.id, candidate.operator_name AS "operatorName", candidate.total, candidate."swissObservedAt", candidate."swissEVSEKey",
   candidate.voltage800 ${scoped ? "+ coalesce(discovered.voltage800,0)" : ""} AS "voltage800",
   candidate.reported800 ${scoped ? "+ coalesce(discovered.reported800,0)" : ""} AS "reported800",
@@ -341,3 +352,4 @@ FROM candidate_totals candidate LEFT JOIN site_totals site USING (id,operator_na
 
 export const availabilityQuery = buildAvailabilityQuery(false);
 export const siteAvailabilityQuery = buildAvailabilityQuery(true);
+const researchQuery = buildAvailabilityQuery(true, true);

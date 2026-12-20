@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
-import type { SiteStatusTask } from "../application/site-status-task.js";
+import type { SingleSiteTask } from "../application/site-status-task.js";
 import { germanLiveSiteMatchRadiusMeters as radius, type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 import { maximumLocalSiteOutlets, provenPowerFloor, uniqueLocalSite, type RegisterOutlet } from "../domain/local-site-proof.js";
 import { partialOutlets, siteReadingKeys } from "../domain/partial-inventory.js";
@@ -20,7 +20,7 @@ function needsRediscovery(error: unknown) {
 
 // Read all the operator's register points, including lower-powered installations.
 // Never forward a user coordinate, candidate ID, power threshold or route.
-async function register(pool: Pool, task: Anchor) {
+export async function registerSiteOutlets(pool: Pool, task: Anchor) {
   return (await pool.query<RegisterOutlet>(`
     SELECT l.operator_name AS operator,l.name,l.location_id AS location,
       ST_Y(l.coordinate::geometry) AS latitude,ST_X(l.coordinate::geometry) AS longitude,
@@ -116,7 +116,7 @@ function response(site: GermanSiteInventory, rows: RegisterOutlet[], readings: r
   return floor===0 ? {localSite:result} : {powerGroup:{...result,excludedMaximumPowerKW:floor}};
 }
 
-type GermanTask = Exclude<SiteStatusTask,{providerId:"viafrei"|"ich_tanke_strom"}>;
+type GermanTask = Exclude<SingleSiteTask,{providerId:"viafrei"|"ich_tanke_strom"}>;
 
 export async function readGermanSite(pool: Pool, task: GermanTask, client: GermanSiteReader,
   signal: AbortSignal, now: ()=>Date, report: (error: unknown)=>void) {
@@ -134,7 +134,7 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
       AND inventory->>'supersedes' IS NOT DISTINCT FROM $2::text AND verified_at<=$3`,
   [anchorLocationId,planned,now()]);
   const prior = cached.rows[0];
-  const rows = prior || task.providerId==="german_nearby" ? await register(pool,scope) : undefined;
+  const rows = prior || task.providerId==="german_nearby" ? await registerSiteOutlets(pool,scope) : undefined;
   const digest = (data:RegisterOutlet[])=>createHash("sha256").update(JSON.stringify(data)).digest("hex");
   let changed = false;
   if (prior && rows && prior.register_hash===digest(rows)) {
@@ -161,7 +161,7 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
   }
   signal.throwIfAborted();
   if (!client.discover) return {};
-  const currentRows = rows ?? await register(pool,scope);
+  const currentRows = rows ?? await registerSiteOutlets(pool,scope);
   const anchor = currentRows.find(row=>row.location===anchorLocationId);
   if (!anchor || currentRows.length>maximumLocalSiteOutlets) return {};
   const nearby = await client.discover({latitude:anchor.latitude,longitude:anchor.longitude},signal);

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext } from "../application/candidate-availability.js";
-import { siteStatusLimits, type SiteStatusDispatch, type SiteStatusTarget, type SiteStatusTask } from "../application/site-status-task.js";
+import { siteStatusLimits, type SiteStatusDispatch, type SiteStatusTarget, type SingleSiteTask } from "../application/site-status-task.js";
 
 interface Plan {
   readonly id: string;
@@ -27,8 +27,8 @@ const operatorKey = (row: Plan) => JSON.stringify([row.id,row.operatorName]);
  * each (signed search, site). Read the current replies again through the exact
  * EVSE aggregation, including fresh negative results and conflicting sources. */
 export async function dispatchSiteLookups<T extends Plan>(pool: Pool, queue: SiteStatusDispatch,
-  context: AvailabilityContext, now: Date, plan: T[], aggregate: (tasks: SiteStatusTask[]) => Promise<T[]>) {
-  const tasks = new Map<string,SiteStatusTask>();
+  context: AvailabilityContext, now: Date, plan: T[], aggregate: (tasks: SingleSiteTask[]) => Promise<T[]>) {
+  const tasks = new Map<string,SingleSiteTask>();
   const byOperator = new Map<string,Set<string>>();
   const deadline = Math.min(+now + siteStatusLimits.queueSeconds * 1_000, context.expiresAt);
   for (const row of plan) {

@@ -1,3 +1,4 @@
+import { verifyPreferredAvailability } from "./preferred-availability.js";
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
 import { verifyTeslaVoltage } from "./tesla-voltage.js";
 import { verifyPartialSiteAvailability } from "./partial-site-availability.js";
@@ -190,6 +191,7 @@ void test(
     });
     await context.test("Tesla voltage hints follow the displayed EVSE selection across both lookup paths", async () => {
       await verifyTeslaVoltage(pool);
+      await verifyPreferredAvailability(pool);
     });
     await context.test("anonymous power groups require complete, unique evidence for each operator", async () => {
       await verifyPowerGroupAvailability(pool);
