@@ -67,14 +67,25 @@ export async function verifyERoundSiteAvailability(pool: Pool): Promise<void> {
     }},() => now);
     assert.deepEqual(externalThresholds,[null,400]);
     const availability = async (minimum: MinimumPowerKW) => (await read(minimum)).candidates[0]!.availability;
+    // The historical site and group both carry explicit stale flags.
+    // Change only those flags to isolate the two checks from the event age.
+    assert.equal((await availability(50)).unknown,8);
+    assert.equal((await availability(300)).unknown,6);
+    await pool.query("UPDATE nextstop.viafrei_site_cache SET observation=jsonb_set(observation,'{stale}','false') WHERE projection_id=$1",
+      [projectionId]);
     const complete = await availability(50);
     assert.deepEqual([complete.knownAvailable,complete.knownUnavailable,complete.unknown],[8,0,0]);
-    assert.equal(complete.staleReportAt,"2026-12-09T13:01:52.577Z");
+    assert.equal(complete.observedAt,"2026-12-09T13:01:52.577Z");
+    assert.equal(complete.staleReportAt,undefined);
+    assert.equal((await availability(400)).unknown,6);
+    await pool.query("UPDATE nextstop.viafrei_site_cache SET observation=jsonb_set(observation,'{powerGroups,0,stale}','false') WHERE projection_id=$1",
+      [projectionId]);
     for (const minimum of [150,300,350,400] as const) {
       const selected = await read(minimum);
       const value = selected.candidates[0]!.availability;
       assert.deepEqual([value.knownAvailable,value.knownUnavailable,value.unknown],[6,0,0]);
-      assert.equal(value.staleReportAt,complete.staleReportAt);
+      assert.equal(value.observedAt,complete.observedAt);
+      assert.equal(value.staleReportAt,undefined);
       assert.equal(selected.refreshSiteIds,undefined);
     }
 

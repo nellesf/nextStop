@@ -75,7 +75,7 @@ export async function verifyERoundPowerGroups(pool: Pool): Promise<void> {
     const row={...original,siteId,siteIds:[siteId],maxPowerKw,lat,lon,
       address:{city:address===wittlich?"Wittlich":address.city,street:address.street.replace("Str.","Straße").replace("str.","straße"),
         number:address.houseNumber,postcode:address.postalCode},
-      connectors:[{type:"CCS2",powerKw:maxPowerKw,count:total}],status:{...original.status,total,free:total-1,occupied:1}};
+      connectors:[{type:"CCS2",powerKw:maxPowerKw,count:total}],status:{...original.status,stale:false,total,free:total-1,occupied:1}};
     return Promise.resolve(Response.json({jsonrpc:"2.0",id,result:{structuredContent:{...raw,sites:[row]},_meta:metadata}}));
   },()=>now);
   const refresh=async(index:number,minimum:MinimumPowerKW)=>{

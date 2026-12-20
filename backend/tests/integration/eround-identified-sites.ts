@@ -42,7 +42,8 @@ export async function verifyIdentifiedERoundSites(pool: Pool): Promise<void> {
     const args = params?.arguments; assert.ok(args && method === "tools/call");
     const from = args.lat < 50 ? rottweil : args.min_power_kw === 400 ? roesrath400 : roesrath;
     requests.push(from.sites[0]!.siteId + "/" + String(args.min_power_kw ?? "whole"));
-    const {metadata,...raw} = from;
+    const {metadata,...raw} = structuredClone(from);
+    for (const site of raw.sites) site.status.stale = false;
     return Promise.resolve(Response.json({jsonrpc:"2.0",id,result:{structuredContent:raw,_meta:metadata}}));
   },() => now);
   let revision = "2026-12-10T00:00:27", body = JSON.stringify(publication);
@@ -67,7 +68,8 @@ export async function verifyIdentifiedERoundSites(pool: Pool): Promise<void> {
     const owner = "Pfalzwerke AG", other = "Comfortcharge GmbH";
     assert.equal((await refresh(owner,300)).knownAvailable,4);
     const full = (await read(owner,150)).candidates[0]!.availability; assert.equal(full.knownAvailable,8); assert.equal(full.unknown,0);
-    assert.equal(full.staleReportAt,"2026-12-10T03:23:33.921Z");
+    assert.equal(full.observedAt,"2026-12-10T03:23:33.921Z");
+    assert.equal(full.staleReportAt,undefined);
     assert.deepEqual(transfers,[]); assert.deepEqual(requests,[roesrath.sites[0]!.siteId+"/whole",roesrath.sites[0]!.siteId+"/400"]);
     // The number 2778 actually claimed in the pinned register must veto reassignment, even outside the area.
     await reset(); requests=[];

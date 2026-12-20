@@ -489,6 +489,11 @@ Ladeservice GmbH. South uses `DE*AUP*E12701*01` through `DE*AUP*E12703*02`
 and north uses `DE*AUP*E13001*01` through `DE*AUP*E13003*02`. An unknown
 ID, changed power or missing source identity must prevent a site request.
 Retain the source's stale marker even after a successful transfer.
+For every ViaFrei publisher check both the site and any selected power
+group. Only explicit `stale: false` on each permits a count. With a flagged
+report, verify that the corresponding EVSEs stay unknown unless covered
+independently. A successful response marked stale ends the lookup for this
+search. Check the source flag separately from the time of the last change.
 
 Migration 0025 creates `nextstop.viafrei_site_cache`, keyed by projection and
 register location. Check `observation` for the source ID, counts, source time,
@@ -551,13 +556,15 @@ record can be checked immediately on first demand. After an unsuccessful group
 check the worker waits five minutes before checking that group again.
 If the transfer of the first power-group response fails while the whole-site
 report is identical, the worker can retain a previously visible group with its
-original source time and hash and mark it stale. A contradictory, incomplete
+original source time and hash and mark it stale. That group stays unknown
+until confirmed again. A contradictory, incomplete
 or differently attributed response withdraws the group.
 
 A completed check with no verified site clears its previous count and has the
 same five-minute cooldown. Conflicting counts at the same source time are
 suppressed until a newer observation resolves them. Inspect `staleReportAt`
-for retained counts flagged by the source or following a failed fetch.
+for retained counts following a failed fetch. Inspect the receipt itself
+for rejected ViaFrei counts.
 iPhone and CarPlay results omit the age notice and timestamp.
 Cleanup runs during requested site reads and removes up to 64 rows
 per read for pruned or missing projections after seven days of inactivity.

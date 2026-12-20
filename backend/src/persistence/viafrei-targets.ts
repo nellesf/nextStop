@@ -171,8 +171,7 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     coalesce((report.value->>'knownAvailable')::int,0) AS known_available,
     coalesce((report.value->>'knownUnavailable')::int,0) AS known_unavailable,
     (report.value->>'observedAt')::timestamptz AS observed_at,
-    (report.value IS NOT NULL AND ((report.value->>'stale')::boolean OR
-      (cache.observation->>'stale')::boolean OR cache.last_attempt_failed)) AS reported_stale,
+    (report.value IS NOT NULL AND cache.last_attempt_failed) AS reported_stale,
     ((cache.lease_token IS NOT NULL AND cache.next_attempt_at > $7) OR report.ready_for_reread) AS refresh_pending,
     CASE WHEN recovery.missing_status AND cache.lease_token IS NULL THEN
       CASE WHEN cache.last_attempt_failed AND cache.next_attempt_at > $7 THEN cache.next_attempt_at
@@ -220,6 +219,10 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
         OR (cache.observation->>'operator'='eround' AND inv.split_hardware
           AND cache.observation->'selectedHardware'->'installations'=inv.selected_installations))
     ELSE (cache.observation->>'total')::integer=inv.total END)
+    -- Keep the receipt and register inventory even when ViaFrei disclaims freshness.
+    -- Exclude both free and blocked counts before combining sites or operators.
+    -- An old status-change timestamp alone does not invalidate a report.
+    AND cache.observation->'stale'='false'::jsonb
     AND cache.observation->>'operator'=${operatorForAnchor}
     AND (NOT cache.observation ? 'accessoryPowerKW' OR (cache.observation->>'accessoryPowerKW')::numeric < $3)
     AND (${meteredPairCacheSQL})
@@ -256,7 +259,8 @@ export const viaFreiTargetsSQL = `${sourceDirectory("$10")}, viafrei_operators A
     OFFSET 0) verified
   CROSS JOIN LATERAL (SELECT CASE WHEN verified.value IS NOT NULL THEN
       CASE WHEN verified.value ? 'selectedHardware' OR (inv.total=scope.total AND (verified.value->>'minimumReportedPowerKW')::numeric >= $3)
-        THEN verified.value ELSE subgroup.value END END AS value) eligible
+        THEN verified.value
+        WHEN subgroup.value->'stale'='false'::jsonb THEN subgroup.value END END AS value) eligible
   CROSS JOIN LATERAL (SELECT CASE WHEN received.fetched_at <= $7 THEN eligible.value END AS value,
     (received.fetched_at > $7 AND cache.lease_token IS NULL AND NOT cache.last_attempt_failed
       AND cache.next_attempt_at > receipt.proof_at AND

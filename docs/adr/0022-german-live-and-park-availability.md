@@ -71,8 +71,21 @@ following rules replace the monthly German catalogue downloads and their
   outage. Respect publisher throttling. Failure, ambiguity and missing
   readings yield unknown. German status-change timestamps still describe
   the event, not the fetch. The publisher may lag behind the physical site.
-  Source-flagged stale reports retain their internal metadata. The
-  park-wide filter and partial display remain unchanged.
+  Keep the source's freshness flag on each receipt.
+
+### ViaFrei freshness (owner decision, 2026-12-20)
+
+Use a ViaFrei count only when the site report and any selected power
+group explicitly carry `stale: false`. Apply this rule to every publisher
+before aggregating by operator and park. A flagged report contributes
+neither free nor unavailable EVSEs. Keep the registered inventory and any
+independently verified readings. Unresolved EVSEs remain unknown and count
+toward the existing park-wide minimum. Partial display stays unchanged.
+
+Preserve the receipt for diagnostics and finish the lookup for that search.
+Do not retry a stale response while polling or substitute a previous count.
+The next search may request a new reading. An old status-change timestamp
+alone does not disqualify an unflagged report.
 
 ### Smaller published inventories (owner decision, 2026-12-19)
 
@@ -669,7 +682,7 @@ details. Elapsed time, returning to the list and resuming the app trigger
 neither a new read nor a change to this snapshot. The driver can refresh the
 search manually to get a new snapshot.
 
-The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. On 2026-12-19 the owner decided to omit the age notice and timestamp from iPhone and CarPlay results. Preserve `staleReportAt` internally, including the source flag or a failed fetch, and keep the existing expiry rules.
+The backend shares provider snapshots and coalesces refreshes. ViaFrei receives the coordinates of a public charging station for a bounded lookup on demand. The driver's position, route, destination, profile, candidate identifiers and filter criteria stay out of upstream requests. On 2026-12-19 the owner decided to omit the age notice and timestamp from iPhone and CarPlay results. Preserve `staleReportAt` internally for contributing observations following a failed fetch. Excluded ViaFrei observations never contribute timestamps.
 
 On Staging a separate private Cloud Run service and queue handle at most two
 site lookups concurrently (owner decision, 2026-12-18). A large catalogue

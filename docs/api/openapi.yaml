@@ -1072,7 +1072,7 @@ components:
         staleReportAt:
           type: string
           format: date-time
-          description: Oldest contributing observation that its source explicitly marks as stale.
+          description: Oldest contributing observation retained after a failed refresh. ViaFrei reports marked stale are excluded from counts and timestamps.
         validUntil:
           type: string
           format: date-time

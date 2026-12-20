@@ -41,7 +41,7 @@ export async function verifyMeteredSiteAvailability(pool: Pool): Promise<void> {
     const original = raw.sites[0]!;
     const site = {...original,lat:location.coordinate.latitude,lon:location.coordinate.longitude,
       siteId:marker.siteId,siteIds:[marker.siteId],address:{street:"Schutterwälder Str.",number:"4A",city:"Offenburg",postcode:"77656"},
-      status:{...original.status,free,total}};
+      status:{...original.status,stale:false,free,total}};
     return Promise.resolve(Response.json({jsonrpc:"2.0",id,result:{structuredContent:{...raw,sites:[site]},_meta:metadata}}));
   },()=>now);
   const empty = () => pool.query("DELETE FROM nextstop.viafrei_site_cache WHERE projection_id=$1",[projectionId]);

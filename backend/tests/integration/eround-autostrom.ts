@@ -76,7 +76,8 @@ export async function verifyAutostromERoundSites(pool: Pool): Promise<void> {
     const args = params.arguments;
     requests.push(args);
     // The sample included both sides. A one-site lookup must hit the exact published pin.
-    const sites = data.sites.filter(s => Math.abs(s.lat - args.lat) < 0.000001 && Math.abs(s.lon - args.lon) < 0.000001);
+    const sites = data.sites.filter(s => Math.abs(s.lat - args.lat) < 0.000001 && Math.abs(s.lon - args.lon) < 0.000001)
+      .map(site => ({ ...site, status: { ...site.status, stale: false } }));
     return Promise.resolve(Response.json({ jsonrpc: "2.0", id, result: { structuredContent: { ...data, sites }, _meta: metadata } }));
   }, () => now);
   const run = (job: ViaFreiRefresh) => refreshViaFreiSite(pool, job, client, () => now, catalogue);
@@ -109,7 +110,8 @@ export async function verifyAutostromERoundSites(pool: Pool): Promise<void> {
     ] as const) {
       const result = await read(park.id), a = result.availability;
       assert.deepEqual([a.total, a.knownAvailable, a.knownUnavailable, a.unknown], [6, free, occupied, 0]);
-      assert.equal(a.staleReportAt, reported);
+      assert.equal(a.observedAt, reported);
+      assert.equal(a.staleReportAt, undefined);
       assert.equal(result.refreshPending, false);
       assert.equal(jobs.length, 0);
     }

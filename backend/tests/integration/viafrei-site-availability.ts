@@ -39,7 +39,7 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
       ...(latest ? {germanStatusPolicy: "lastReported" as const} : {}) },
     [{ id: kind === "park" ? park.id : campus.id,operatorNames }],now);
   const report: ViaFreiObservation = { providerId: "viafrei", operator: "jet", total: 2, knownAvailable: 1,
-    knownUnavailable: 1, unknown: 0, observedAt: "2026-12-08T19:00:00Z", fetchedAt: time, stale: true,
+    knownUnavailable: 1, unknown: 0, observedAt: "2026-12-08T19:00:00Z", fetchedAt: time, stale: false,
     minimumReportedPowerKW: 200, contentHash: hash, sourceRecordId: "site-1246051", attribution: "Monta via ViaFrei",
     sourceUrl: "https://mcp.viafrei.de/mcp" };
   const clock = () => now;
@@ -177,12 +177,13 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
       return [knownAvailable, knownUnavailable, unknown, candidate.refreshPending];
     };
     const unavailable = new TypeError("site offline");
-    const deliver = (task: SiteStatusTask, online: boolean) => publishSiteStatus(pool, task, {
+    const deliver = (task: SiteStatusTask, mode: "current" | "stale" | "offline") => publishSiteStatus(pool, task, {
       german: { read: () => assert.fail("unexpected MobiData request") },
       swiss: { readTargeted: () => assert.fail("unexpected Swiss request") },
       viaFrei: { read: site => {
         upstream.push(site);
-        return online ? Promise.resolve({ ...report, observedAt: time, stale: false, knownAvailable: 0, knownUnavailable: 2 })
+        if (mode === "stale") return Promise.resolve({ ...report, observedAt: time, stale: true });
+        return mode === "current" ? Promise.resolve({ ...report, observedAt: time, knownAvailable: 0, knownUnavailable: 2 })
           : Promise.reject(unavailable);
       } },
     }, error => failures.push(error), clock);
@@ -193,8 +194,8 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
       const job = queued[0]!;
       assert.equal(job.providerId, "viafrei");
       assert.equal(job.anchorLocationId, anchor);
-      await deliver(job, true);
-      await deliver(job, true);
+      await deliver(job, "current");
+      await deliver(job, "current");
       assert.deepEqual(await currentCounts(firstSearch), [0,2,0,false]);
       assert.equal(queued.length, 1);
       assert.deepEqual(upstream.map(site => [site.operator,site.address,site.total]), [["jet","Kässbohrerstraße 2",2]]);
@@ -202,18 +203,34 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
       assert.deepEqual(await currentCounts(secondSearch), [0,0,2,true]);
       assert.equal(queued.length, 2);
       assert.notEqual(queued[1]!.receiptKey, job.receiptKey);
-      await deliver(queued[1]!, false);
+      await deliver(queued[1]!, "offline");
       assert.deepEqual(await currentCounts(secondSearch), [0,0,2,false]);
       assert.deepEqual(await currentCounts(firstSearch), [0,2,0,false]);
       assert.deepEqual([upstream.length,queued.length,legacySignals], [2,2,0]);
       assert.deepEqual(failures, [unavailable]);
+      // An explicit stale flag wins even with a current timestamp. Polls must
+      // finish as unknown, without a second request or a stale fallback.
+      const staleSearch = search();
+      assert.deepEqual(await currentCounts(staleSearch), [0,0,2,true]);
+      await deliver(queued[2]!, "stale");
+      assert.deepEqual(await currentCounts(staleSearch), [0,0,2,false]);
+      const response = (await targeted.read(staleSearch)).candidates[0]!;
+      assert.deepEqual(response.availability, {
+        knownAvailable:0, knownUnavailable:0, unknown:2, total:2, complete:false,
+      });
+      assert.deepEqual([upstream.length,queued.length,legacySignals], [3,3,0]);
+      const nextSearch = search();
+      assert.deepEqual(await currentCounts(nextSearch), [0,0,2,true]);
+      await deliver(queued[3]!, "current");
+      assert.deepEqual(await currentCounts(nextSearch), [0,2,0,false]);
     } finally {
       await pool.query("DELETE FROM nextstop.site_status_receipts WHERE receipt_key=ANY($1::text[])", [queued.map(t => t.receiptKey)]);
     }
     assert.deepEqual(await counts(),[1,1,0], "the site worker must leave legacy readings unchanged");
     const combined = (await read(150,[jet,"Unrelated GmbH"],"campus")).candidates[0]!.availability;
     assert.deepEqual([combined.knownAvailable,combined.knownUnavailable,combined.unknown],[1,1,1]);
-    assert.equal(combined.staleReportAt,new Date(report.observedAt).toISOString());
+    assert.equal(combined.staleReportAt,undefined);
+    assert.equal(combined.observedAt,new Date(report.observedAt).toISOString());
     const ready = (await siteOnly.read(mixedRequest)).candidates[0];
     assert.equal(ready?.refreshPending,false);
     assert.deepEqual(ready.operators?.map(o => [o.availability.knownAvailable, o.availability.knownUnavailable,
@@ -221,7 +238,7 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     [[0,0,1,undefined,false], [1,1,0,combined.staleReportAt,false]]);
     now.setTime(+now+61_000);
     const backgroundOnly = await siteOnly.read(mixedRequest);
-    assert.equal(backgroundOnly.refreshPending,true); // The legacy aggregate acknowledges a stale but complete site.
+    assert.equal(backgroundOnly.refreshPending,true); // The local refresh interval elapsed since a complete reading.
     assert.equal(backgroundOnly.candidates[0]?.refreshPending,false);
     now.setTime(requestClock);
 
@@ -286,7 +303,7 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     // A cached whole-site count cannot be apportioned. Upgrade it on demand using public hardware groups.
     const groupsTarget = { ...target, includePowerGroups: true as const };
     const group = { minimumPowerKW: 400, total: 1, knownAvailable: 1, knownUnavailable: 0, unknown: 0,
-      observedAt: report.observedAt, stale: true, contentHash: hash };
+      observedAt: report.observedAt, stale: false, contentHash: hash };
     const grouped = { ...report, powerGroups: [group] };
     assert.deepEqual(await counts(400),[0,0,1]);
     assert.deepEqual((await read(400)).powerGroupSiteIds,[anchor]);
@@ -301,8 +318,8 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     now.setTime(+now+61_000);
     const noGroupResponse = { ...report, powerGroupsTransportFailed: true as const };
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve(noGroupResponse)},clock);
-    assert.deepEqual(await counts(400),[1,0,0]); assert.equal((await read(400)).powerGroupSiteIds,undefined);
-    assert.equal((await read(400)).siteRetryAt,undefined);
+    assert.deepEqual(await counts(400),[0,0,1]); assert.equal((await read(400)).powerGroupSiteIds,undefined);
+    assert.equal((await read(400)).siteRetryAt?.getTime(),+now+300_000);
     const storedGroup = await pool.query<{group: typeof group}>(`SELECT observation->'powerGroups'->0 AS "group"
       FROM nextstop.viafrei_site_cache WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,anchor]);
     assert.deepEqual(storedGroup.rows[0]?.group,{...group,stale:true});
@@ -364,8 +381,8 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     assert.deepEqual(await counts(400),[1,0,0]);
     now.setTime(+now+61_000);
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve({ ...fresh, powerGroupsTransportFailed:true })},clock);
-    assert.deepEqual(await counts(400),[1,0,0]);
-    assert.equal((await read(400)).candidates[0]!.availability.staleReportAt,newestAt);
+    assert.deepEqual(await counts(400),[0,0,1]);
+    assert.equal((await read(400)).candidates[0]!.availability.staleReportAt,undefined);
     assert.equal((await read(150)).candidates[0]!.availability.staleReportAt,undefined);
     now.setTime(+now+301_000);
     await refreshViaFreiSite(pool,groupsTarget,{read: () => Promise.resolve({ ...fresh, contentHash:"4".repeat(64),
@@ -374,7 +391,8 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     assert.deepEqual(await counts(),[1,1,0]);
     await refresh({ ...fresh, stale: true, contentHash: "e".repeat(64) });
     assert.deepEqual(await counts(400),[0,0,1]);
-    assert.equal((await read(150)).candidates[0]!.availability.staleReportAt,newestAt);
+    assert.deepEqual(await counts(),[0,0,2]);
+    assert.equal((await read(150)).candidates[0]!.availability.observedAt,undefined);
 
     // Two separately identified sites operated by the same CPO can share one signed campus.
     // Their equipment must be disjoint, and the 400 kW selection cannot use the 300 kW site.
@@ -401,6 +419,14 @@ export async function verifyViaFreiSiteAvailability(pool: Pool): Promise<void> {
     }},clock);
     assert.equal((await campusResult(150)).knownUnavailable,1);assert.equal((await campusResult(150)).unknown,0);
     assert.equal((await campusResult(400)).knownUnavailable,0);
+
+    // Exclude the stale site alone. Its fresh neighbour has the same operator.
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=jsonb_set(observation,'{stale}','true')
+      WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,secondId]);
+    const mixedReports = await campusResult(150);
+    assert.deepEqual([mixedReports.knownAvailable,mixedReports.knownUnavailable,mixedReports.unknown],[1,0,1]);
+    await pool.query(`UPDATE nextstop.viafrei_site_cache SET observation=jsonb_set(observation,'{stale}','false')
+      WHERE projection_id=$1 AND anchor_id=$2`,[projectionId,secondId]);
 
     // A duplicated native site at two anchors cannot authorize either group, even when a
     // narrower power filter hides the competing anchor from today's selected rows.
