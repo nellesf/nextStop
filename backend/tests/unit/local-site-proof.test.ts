@@ -71,6 +71,20 @@ void test("Augsburg matches the complete 300/150 kW inventory, reserving exact I
   assert.equal(provesLocalSite([], { ...augsburg, points: [] }), false);
 });
 
+void test("ordinary German inventories accept a standalone final Str in either source", () => {
+  for (const [street,address] of [
+    ["Südtiroler Str", "Südtiroler Straße 1"],
+    ["Südtiroler Str.", "Südtiroler Str 1"],
+    ["Südtiroler Straße", "1 Südtiroler Str"],
+  ] as const) {
+    assert.ok(provesLocalSite(rows.map(row => ({...row,street})),{...augsburg,address}));
+  }
+  for (const address of ["Südtirolerstr 1", "Südtiroler Str 1a", "Südtiroler Str 1-3",
+    "Südtiroler Str Nord 1", "Südtiroler Str 2", "Südtiroler Str 1 / 2"]) {
+    assert.equal(provesLocalSite(rows,{...augsburg,address}),false,address);
+  }
+});
+
 void test("the complete register must agree on address, operator, distance and lower-power equipment", () => {
   for (const change of [
     { postal: "86166" }, { city: "Gersthofen" }, { street: "Andere Straße" }, { number: "2" }, { number: "0" },

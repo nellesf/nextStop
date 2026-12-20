@@ -59,7 +59,8 @@ export async function verifyPreferredAvailability(pool: Pool) {
     field("Leistung","max. 400 kW")+field("Ladepunkte","6/8 frei")+'<span class="service-label">Ladestation (6/8)</span>';
   const payloads:string[] = [];
   const reports:unknown[] = [];
-  let reservations = 0, brokenPage = false;
+  const movedPage = page + "-sued";
+  let reservations = 0, brokenPage = false, moved = false;
   const preferred: ResearchSources = {
     report: counts => reports.push(counts),
     reserve: () => Promise.resolve(++reservations <= 3),
@@ -68,7 +69,7 @@ export async function verifyPreferredAvailability(pool: Pool) {
       payloads.push(typeof init?.body === "string" ? init.body : "");
       const hit = sites.find(s => s.brand === "jet");
       const other = sites.find(s => s.brand === "ewe");
-      const claims = hit ? [{key:hit.key,url:page,free:4,total:8}]
+      const claims = hit ? [{key:hit.key,url:moved ? movedPage : page,free:4,total:8}]
         : other ? [{key:other.key,url:ewePage,free:null,total:null}] : [];
       return Promise.resolve(Response.json({status:"completed",output:[
         {type:"web_search_call",status:"completed",action:{type:"search",sources:claims.map(({url}) => ({type:"url",url}))}},
@@ -76,7 +77,8 @@ export async function verifyPreferredAvailability(pool: Pool) {
       ]}));
     }),
     verify: (site,hint,signal) => readVerifiedOperatorPage(site,hint,signal,url =>
-      Promise.resolve(new Response(brokenPage ? "offline" : url === ewePage ? widget : html,
+      Promise.resolve(new Response(brokenPage || (moved && url === page) ? "offline" :
+        url === ewePage ? widget : moved ? html.replace(page,movedPage) : html,
         {headers:{"content-type":"text/html",date:now.toUTCString()}})),() => now),
   };
   const finishFeeds = () => pool.query(`
@@ -102,31 +104,34 @@ export async function verifyPreferredAvailability(pool: Pool) {
     assert.equal(rounds().length,0);
     const pending = await service.read(first);
     assert.equal(pending.candidates[0]?.refreshPending,true);
-    assert.deepEqual(rounds().map(t => t.sites.length),[2]);
-    const round = rounds()[0]!;
-    await processRound(round);
-    await processRound(round);
-    assert.equal(reservations,1);
-    assert.deepEqual(requests,[["enbw","jet"]]);
-    assert.deepEqual(reports,[{reserved:true,requested:2,proposed:1,verified:1,disagreements:1}]);
-    assert.equal(payloads.length,1);
-    assert.ok(payloads[0]?.includes("Günzburg"));
-    for (const secret of [projectionId, token, campuses[0]!.id, ...locations.map(l => l.id)]) {
-      assert.ok(!payloads[0]!.includes(secret));
-    }
+    assert.equal(rounds().length,0);
+    await finishFeeds();
     const waiting = (await service.read(first)).candidates[0]!;
     assert.equal(waiting.operators?.find(o => o.operatorName === jet)?.refreshPending,true);
     assert.equal(waiting.availability.knownAvailable,0);
-    await finishFeeds();
+    assert.deepEqual(rounds().map(t => t.sites.length),[1]);
+    const round = rounds()[0]!;
+    await processRound(round);
+    await processRound(round);
+    assert.equal(reservations,0);
+    assert.deepEqual(requests,[]);
+    assert.deepEqual(reports,[{reserved:false,requested:1,proposed:0,verified:1,disagreements:0}]);
     const status = (await service.read(first)).candidates[0]!;
     assert.deepEqual([status.availability.knownAvailable,status.availability.knownUnavailable,status.availability.unknown],[6,2,2]);
     assert.equal(status.operators?.find(o => o.operatorName === jet)?.refreshPending,false);
     assert.equal(rounds().length,1);
     await service.read(query([jet,ewe]));
+    await finishFeeds();
+    await service.read(query([jet,ewe]));
     const refill = rounds().at(-1)!;
     assert.equal(refill.sites.length,1);
     await processRound({...refill,sites:[...round.sites,...refill.sites]});
-    assert.deepEqual(requests,[["enbw","jet"],["ewe"]]);
+    assert.deepEqual(requests,[["ewe"]]);
+    assert.equal(payloads.length,1);
+    assert.ok(payloads[0]?.includes("Günzburg"));
+    for (const secret of [projectionId, token, campuses[0]!.id, ...locations.map(l => l.id)]) {
+      assert.ok(!payloads[0]!.includes(secret));
+    }
     // The operator page identified by the model supplies an occupied EVSE
     // even though the model supplied no counts.
     await finishFeeds();
@@ -141,16 +146,29 @@ export async function verifyPreferredAvailability(pool: Pool) {
     const another = query([jet],context());
     await service.read(another);
     await finishFeeds();
+    await service.read(another);
     await processRound(rounds().at(-1)!);
-    assert.equal(requests.length,3);
+    assert.equal(requests.length,2);
     assert.equal((await service.read(another)).candidates[0]?.availability.unknown,8);
     brokenPage = false;
-    const noBudget = query([jet],context());
+    const alternate = query([jet],context());
+    moved = true;
+    await service.read(alternate);
+    await finishFeeds();
+    await service.read(alternate);
+    await processRound(rounds().at(-1)!);
+    assert.equal((await service.read(alternate)).candidates[0]?.availability.knownAvailable,6);
+    assert.deepEqual(reports.at(-1),{reserved:true,requested:1,proposed:1,verified:1,disagreements:1});
+    moved = false;
+    const noBudget = query([jet,ewe],context());
     await service.read(noBudget);
     await finishFeeds();
+    await service.read(noBudget);
     await processRound(rounds().at(-1)!);
     assert.equal(requests.length,3);
-    assert.equal((await service.read(noBudget)).candidates[0]?.availability.knownAvailable,6);
+    assert.equal(reservations,4);
+    const limited = (await service.read(noBudget)).candidates[0]!.availability;
+    assert.deepEqual([limited.knownAvailable,limited.unknown],[6,1]);
   } finally {
     await pool.query("DELETE FROM nextstop.site_status_receipts WHERE receipt_key=ANY($1)",[tasks.flatMap(t => t.providerId === "preferred_sources" ? t.sites.map(s => s.key) : [t.receiptKey])]);
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1",[projectionId]);

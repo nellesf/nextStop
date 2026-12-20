@@ -11,11 +11,11 @@ export function normalizedSiteAddress(sql: string): string {
   return `regexp_replace(${streetFirst}, 'str[.](?= ${houseNumber}$)', 'strasse')`;
 }
 
-// Keep this equivalence local to ordinary inventory matching. Other paths,
-// e.g. comparing serial-numbered cabinets, normalize hyphenation separately.
+// In ordinary inventories a standalone final Str can omit its period.
+// Keep names ending in the letters "str" and house number ranges distinct.
 export function inventoryAddress(sql: string): string {
   const expanded = normalizedSiteAddress(sql);
-  return `regexp_replace(${expanded}, '([[:alpha:]]) strasse(?= [0-9]+[a-z]?$)', '\\1strasse')`;
+  return `regexp_replace(${expanded}, '([[:alpha:]]) (?:strasse|str)(?= [0-9]+[a-z]?$)', '\\1strasse')`;
 }
 // The relay may publish a brand or DE*CPO code instead of the legal business name.
 export const normalizedSiteOperator = (sql: string) => {

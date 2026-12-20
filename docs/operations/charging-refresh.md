@@ -112,8 +112,14 @@ failure. These technical caps do not enforce a provider-side dollar limit.
 The site worker checks official HTTPS pages with no redirects or cookies.
 Allow ten seconds and 1 MiB per document within the existing task deadline.
 Reject stale HTTP snapshots, incomplete equipment, ambiguous addresses and
-conflicting group counts. A known JET detail URL can be derived from its
-address even without model output. In the aggregate `station_research`
+conflicting group counts. After the feeds settle, consider both missing
+and partial readings. A page must describe the entire signed selection
+and its totals must accommodate every known free and unavailable point.
+Never add its counts to another source. A JET address or unambiguous
+Shell station number can supply the URL without model output. Only send
+the remaining sites with a working page reader to discovery. A failed
+JET lookup can use a different verified station URL. Do not retry the
+same document under another Shell slug. In the aggregate `station_research`
 event compare `requested`, `reserved`, `proposed`, `verified` and
 `disagreements`. The separate `station_model_call` event contains a fixed
 outcome, HTTP status and numeric usage when available. For HTTP 429 inspect
@@ -121,13 +127,22 @@ the fixed rejection category. Check API credits or spending limits for
 `quota`, wait for the applicable request window for `rate_limit` and avoid
 inferring either from `unclassified`. No error text or raw provider codes
 are logged. No failed request is retried automatically. The event cannot replace
-project billing. A disagreement uses only verified operator evidence.
+project billing. A direct page verification can succeed without a
+reservation. A disagreement uses only verified operator evidence.
 A completed web search does not guarantee a current page or a matching site.
 Inspect a successful direct read, an invalid count, a provider outage, a
 repeated poll and a refill. Confirm no key or model output appears in logs.
 Keep full live, billing, licensing, privacy and rollback verification open
 until the corresponding evidence exists. No operator catalogue rebuild is
 needed for this pilot.
+
+For a withdrawn MobiData location, check the HTTP result of the **location**
+request separately from the source directory. At Kamen Karree 3 the
+former Citywatt location returned 404. The replacement retained all ten
+300 kW and both 22 kW identities. Only the exact retired proposal can
+be superseded, after checking the new publication, complete equipment,
+address, operator, pin and conflicts. A timeout, missing metadata or a
+new claim for the same keys cannot establish a replacement.
 
 ### Swiss OCPI refresh
 

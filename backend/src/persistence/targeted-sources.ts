@@ -23,8 +23,13 @@ export function withSiteCatalogues(fragment: string, at = "$7"): string {
       sql = sql.replaceAll(`${alias}.observed_at BETWEEN ${since} AND ${alias}.fetched_at`,
         `${alias}.observed_at BETWEEN ${alias}.fetched_at-interval '48 hours' AND ${alias}.fetched_at`);
     }
-    for (const alias of ["s","cat","receipt"]) {
-      sql = sql.replaceAll(`${alias}.fetched_at BETWEEN ${since} AND ${at}`,`${alias}.fetched_at <= ${at}`);
+    // ViaFrei rechecks the same structural evidence at the receipt clock.
+    // Keep source staleness and the separate eRound publication window intact.
+    for (const clock of [at, "receipt.proof_at"]) {
+      for (const alias of ["s","cat","receipt"]) {
+        const window = `${clock}::timestamptz${gap}interval '48 hours' AND ${clock}`;
+        sql = sql.replaceAll(`${alias}.fetched_at BETWEEN ${window}`,`${alias}.fetched_at <= ${clock}`);
+      }
     }
   }
   return sql;

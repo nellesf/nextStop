@@ -27,7 +27,8 @@ export function embeddedJSON(html: string, marker: string): unknown {
 
 export function normalized(value: string): string {
   return value.normalize("NFC").toLowerCase().trim().replace(/\s+/gu, " ")
-    .replaceAll("ß", "ss").replace(/str\.(?= \d)/gu, "strasse");
+    .replaceAll("ß", "ss").replace(/str\.(?= \d)/gu, "strasse")
+    .replace(/([ -])str(?= \d+[a-z]?$)/u, "$1strasse");
 }
 
 export function matchesAddress(site: ResearchSite, city: unknown, postcode: unknown, street: unknown): boolean {

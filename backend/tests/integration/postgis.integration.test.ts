@@ -1,4 +1,5 @@
 import { verifyMerklingen } from "./merklingen.js";
+import { verifyLandsberg } from "./landsberg.js";
 import { verifyPreferredAvailability } from "./preferred-availability.js";
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
 import { verifyTeslaVoltage } from "./tesla-voltage.js";
@@ -165,6 +166,9 @@ void test(
     });
     await context.test("named motorway sites require independent EVSE anchors and a complete local inventory", async () => {
       await verifyAugsburgNamedSite(pool);
+    });
+    await context.test("EnBW in Landsberg recognizes Str without a period and keeps house number suffixes", async () => {
+      await verifyLandsberg(pool);
     });
     await context.test("ViaFrei site requests coalesce and cannot double-count or misapply power groups", async () => {
       await verifyViaFreiSiteAvailability(pool);

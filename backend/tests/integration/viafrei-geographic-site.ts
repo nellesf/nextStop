@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { Pool } from "pg";
 import { importStaticProjection } from "../../src/application/static-projection-importer.js";
+import type { SiteStatusTask } from "../../src/application/site-status-task.js";
+import { publishSiteStatus } from "../../src/jobs/site-status.js";
 import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
 import { eroundDirectoryParameter, viaFreiWorkerSiteSQL } from "../../src/persistence/viafrei-targets.js";
 import { refreshViaFreiSite } from "../../src/persistence/viafrei-cache.js";
@@ -64,6 +66,43 @@ function provider(city: keyof typeof fixtures, now: Date, smallerBerlinReport = 
     },
     () => now,
   );
+}
+
+async function verifyAvusReceipt(pool: Pool, projectionId: string, campusId: string, now: Date) {
+  const jobs: SiteStatusTask[] = [];
+  const api = new PostgresCandidateAvailability(pool, {
+    enqueueSite: task => { jobs.push(task); return Promise.resolve(true); },
+  });
+  const context = { projectionId, candidateKind: "campus", minimumPowerKW: 300, nonce: randomUUID(),
+    expiresAt: +now + 3_600_000, germanStatusPolicy: "lastReported" } as const;
+  const selection = [{ id: campusId, operatorNames: [operator] }];
+  const counts = async (reader = api) => {
+    const result = await reader.read(context, selection, now);
+    const value = result.candidates[0]!.availability;
+    return [value.knownAvailable, value.knownUnavailable, value.unknown];
+  };
+  assert.deepEqual(await counts(), [0, 0, 2]);
+  assert.deepEqual(jobs.map(job => job.providerId), ["viafrei"]);
+  const job = jobs[0]!;
+  try {
+    await publishSiteStatus(pool, job, {
+      viaFrei: provider("Berlin", now),
+      german: { read: () => assert.fail() }, swiss: { readTargeted: () => assert.fail() },
+    }, error => { throw error; }, () => now);
+    assert.deepEqual(await counts(), [2, 0, 0], "AVUS can use a fresh site report with retained neighbourhood evidence");
+    assert.deepEqual(await counts(new PostgresCandidateAvailability(pool)), [0, 0, 2],
+      "the legacy snapshot reader still requires current catalogues");
+    await pool.query(`UPDATE nextstop.site_status_receipts
+      SET payload=jsonb_set(payload,'{observation,stale}','true') WHERE receipt_key=$1`, [job.receiptKey]);
+    assert.deepEqual(await counts(), [0, 0, 2], "a stale publisher report cannot count");
+    await pool.query(`UPDATE nextstop.site_status_receipts
+      SET payload=jsonb_set(jsonb_set(payload,'{observation,stale}','false'),'{observation,geographicSite,latitude}','52.51')
+      WHERE receipt_key=$1`, [job.receiptKey]);
+    assert.deepEqual(await counts(), [0, 0, 2], "an unflagged report still needs the correct pin");
+    assert.equal(jobs.length, 1);
+  } finally {
+    await pool.query("DELETE FROM nextstop.site_status_receipts WHERE receipt_key=$1", [job.receiptKey]);
+  }
 }
 
 /** Production register rows and neutral ViaFrei site replies captured 10 December 2026. */
@@ -143,6 +182,8 @@ export async function verifyViaFreiGeographicSite(pool: Pool): Promise<void> {
       return [v.knownAvailable, v.knownUnavailable, v.unknown];
     };
     assert.deepEqual(await counts(), [2, 0, 0]);
+    await verifyAvusReceipt(pool, projectionId, (await berlin()).candidates[0]!.id,
+      new Date(+now + 72 * 3_600_000));
     // A site with a different postcode needs an explicit proof and a tighter pin check on every read.
     const mapped = await pool.query<{address: Record<string,string>}>(
       `SELECT address FROM nextstop.normalized_charging_locations WHERE projection_id=$1

@@ -7,7 +7,7 @@ import type { ResearchSite, SiteProposal, VerifiedSiteStatus } from "./types.js"
 
 const jetPath = /^https:\/\/www\.jet\.de\/tankstellen\/[a-z0-9-]+\/[a-z0-9-]+$/u;
 const ewePath = /^https:\/\/www\.ewe-go\.de\/laden-unterwegs\/ewe-go-ladestationen\/l\/[a-z0-9-]+\/[a-z0-9-]+\/([1-9]\d{0,9})$/u;
-const shellPath = /^https:\/\/find\.shell\.com\/de\/fuel\/(\d{6,12})-[a-z0-9-]+$/u;
+const shellPath = /^https:\/\/find\.shell\.com\/de\/fuel\/(\d{6,12})(?:-[a-z0-9-]+)?(?:\/de_DE)?$/u;
 const maxPageBytes = 1_048_576;
 const maxURLLength = 320;
 
@@ -28,6 +28,16 @@ export function jetURL(site: ResearchSite): string | undefined {
   if (site.brand !== "jet" || !complete(site) || !site.powerKW.every(power => power === site.powerKW[0])) return;
   const url = "https://www.jet.de/tankstellen/" + slug(site.city) + "/" + slug(site.street + " " + site.houseNumber);
   return url.length <= maxURLLength && jetPath.test(url) ? url : undefined;
+}
+
+// Shell serves the public station number without a slug or redirect. As with
+// JET, a known URL is only a way to locate the document, never a count.
+export function directPageURL(site: ResearchSite): string | undefined {
+  if (site.brand === "shell" && site.stationNumber && /^\d{6,12}$/u.test(site.stationNumber) &&
+      complete(site) && site.powerKW.every(power => power === site.powerKW[0])) {
+    return "https://find.shell.com/de/fuel/" + site.stationNumber;
+  }
+  return jetURL(site);
 }
 
 /** Consume each block once, rejecting truncated documents even when the
@@ -108,7 +118,7 @@ export async function readVerifiedOperatorPage(site: ResearchSite, proposal: Sit
   const isJet = site.brand === "jet" && homogeneous && jetPath.test(url);
   const eweID = site.brand === "ewe" ? ewePath.exec(url)?.[1] : undefined;
   const shellID = site.brand === "shell" && homogeneous ? shellPath.exec(url)?.[1] : undefined;
-  if (!isJet && !eweID && !shellID) return;
+  if ((!isJet && !eweID && !shellID) || (site.stationNumber && site.stationNumber !== shellID)) return;
 
   try {
     const page = await withLiveLookupTimeout(signal, attempt => download(url, fetcher, attempt, now), () => false);

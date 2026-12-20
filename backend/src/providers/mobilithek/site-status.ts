@@ -14,6 +14,12 @@ import { TransferSlot } from "./transfer-slot.js";
 const sourceMetadataLifetimeMs = 60_000;
 const maxBytes = 1_024 * 1_024;
 const maxOutlets = 256;
+/** Only the location endpoint can establish removal. A metadata 404 never can. */
+export class RemovedRelaySite extends RelayError {
+  constructor(readonly locationId: string, readonly status: 404 | 410) {
+    super("http", "Operator location no longer published.", status);
+  }
+}
 const tesla800V = { minimumVolts: 800, maximumVolts: 1_000, legacyMaximumWatts: 250_000, maximumWatts: 500_000 };
 
 function liveRevision(catalogue: unknown, provider: GermanLiveProviderId, checkedAt: string) {
@@ -137,7 +143,12 @@ export class GermanSiteStatusClient {
     const catalogue = await this.sources(signal);
     const revision = liveRevision(catalogue, provider, this.now().toISOString());
     const url = relayBase + "/ocpi/3.0/locations/" + locationId;
-    const site = record(await readLiveJSON(url, this.fetcher, signal, maxBytes));
+    const site = record(await readLiveJSON(url, this.fetcher, signal, maxBytes).catch((error: unknown) => {
+      if (error instanceof RelayError && error.reason === "http" && (error.httpStatus === 404 || error.httpStatus === 410)) {
+        throw new RemovedRelaySite(locationId, error.httpStatus);
+      }
+      throw error;
+    }));
     signal.throwIfAborted();
     if (site.id !== locationId || site.source !== providers[provider].relay || site.publish !== true || site.country !== "DEU") {
       throw new RelayError("invalid_row", "Operator site identity or scope changed.");

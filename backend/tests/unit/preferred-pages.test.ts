@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { jetURL, readVerifiedOperatorPage } from "../../src/providers/preferred-sources/pages.js";
+import { directPageURL, jetURL, readVerifiedOperatorPage } from "../../src/providers/preferred-sources/pages.js";
 import type { ResearchSite } from "../../src/providers/preferred-sources/types.js";
 
 const now = () => new Date("2026-12-20T15:35:39.000Z");
@@ -178,4 +178,28 @@ void test("Shell Jettingen checks station and CCS totals, timestamp and all know
     { evse_ids: [...charging.evse_ids.slice(0, 5), "111"] }]) {
     assert.equal(await shellPage(change), undefined);
   }
+});
+
+void test("Schweitenkirchen matches the Shell spelling STR without losing house number or street", async () => {
+  const local: ResearchSite = { key: "s0", brand: "shell", street: "Robert-Koch-Str.", houseNumber: "1",
+    postalCode: "85301", city: "Schweitenkirchen", powerKW: Array<number>(8).fill(300) };
+  const path = "/de/fuel/10025545";
+  assert.equal(directPageURL({...local,stationNumber:"10025545"}),"https://find.shell.com"+path);
+  assert.equal(directPageURL({...local,stationNumber:"10025545/../12345678"}),undefined);
+  assert.equal(directPageURL(local),undefined);
+  const location = { location_id: "10025545", site_status: "Active", country_code: "DE",
+    formatted_address: "ROBERT-KOCH-STR 1, 85301, SCHWEITENKIRCHEN, DE",
+    ev_charging: { ...charging, available_charging_points: 6, charging_points: 8,
+      connector_data: [{ ...group, available: 6, total: 8 }],
+      evse_ids: Array.from({length:8},(_,i) => String(i+100)),
+      ocpi_evse_ids: Array.from({length:8},(_,i) => "DE*TNM*EGL49*01*2206*0"+(1+Math.floor(i/2))+"*"+(1+i%2)) } };
+  const body = '<script data-page="app" type="application/json">' +
+    JSON.stringify({ component: "pages/LocationPage", url: path, props: { location } }) + "</script>";
+  const check = (site: ResearchSite) => readVerifiedOperatorPage(site,
+    { key: local.key, url: "https://find.shell.com" + path, free: null, total: null },
+    signal, () => Promise.resolve(new Response(body, {headers})), now);
+  assert.equal((await check({...local,stationNumber:"10025545"}))?.free,6);
+  assert.equal(await check({...local,stationNumber:"10025544"}),undefined);
+  assert.equal(await check({...local,houseNumber:"1a"}),undefined);
+  assert.equal(await check({...local,street:"Robert-Koch-Weg"}),undefined);
 });

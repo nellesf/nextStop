@@ -29,8 +29,9 @@ const koeschingWest = "85120 Hepberg Köschinger Forst West 0";
 const koeschingEast = "85120 Hepberg Köschinger Forst Ost 0";
 const streitheim: Site = ["Autostrom plus", "86497 Horgau Herpfenried 0", 6];
 const single = (...site: Site): Stops => ({ parks: [[site]] });
-const oneWay = (address: string, opposite: string): Stops => ({
-  ...single("IONITY", address, 6), exclude: [opposite],
+const landsberg: Site = ["EnBW", "86899 Landsberg am Lech Breslauer Str. 27", 2];
+const oneWay = (address: string, opposite: string, ...also: Site[]): Stops => ({
+  parks: [[["IONITY", address, 6]], ...also.map(site => [site])], exclude: [opposite],
 });
 
 export const expectations: Record<Scenario, Stops> = {
@@ -61,6 +62,7 @@ export const expectations: Record<Scenario, Stops> = {
   Jettingen: { parks: [[["Allego", jettingen + " 10", 4], ["EWE Go", jettingen + " 12", 2],
     ["EnBW", jettingen + " 5", 8], ["IONITY", jettingen + " 10", 18], ["Shell", jettingen + " 10", 6]]] },
   MunichA9: { parks: [
+    [["Shell", "85301 Schweitenkirchen Robert-Koch-Str. 1", 8]],
     [["EWE Go", "85084 Reichertshofen Am Auer Bach 2", 4], ["EnBW", "85084 Reichertshofen Logistikring 10", 6]],
     [["IONITY", koeschingEast, 6]],
   ], exclude: [koeschingWest] },
@@ -75,9 +77,9 @@ export const expectations: Record<Scenario, Stops> = {
     exclude: [eifelWest, "54533 Niederöffingen Autobahn 0"] },
   A1South: { parks: [[["IONITY", eifelWest, 6], ["EnBW", "54533 Niederöffingen Autobahn 0", 2]]],
     exclude: [eifelEast, "54533 Niederöffingen Autobahnraststätte Eifel Ost 0"] },
-  A96East: oneWay(lechSouth, lechNorth),
-  A96West: oneWay(lechNorth, lechSouth),
-  LichtendorfEast300: oneWay(lichtendorfSouth, lichtendorfNorth),
+  A96East: oneWay(lechSouth, lechNorth, landsberg),
+  A96West: oneWay(lechNorth, lechSouth, landsberg),
+  LichtendorfEast300: oneWay(lichtendorfSouth, lichtendorfNorth, ["Citywatt", "59174 Kamen Kamen Karree 3", 10]),
   LichtendorfWest300: oneWay(lichtendorfNorth, lichtendorfSouth),
   IngolstadtJET: single("JET", ingolstadtJet, 4),
   PfalzIngolstadt: { parks: [[["JET", ingolstadtJet, 4], ["Pfalzwerke", pfalz, 6]]] },

@@ -10,6 +10,8 @@ export interface ResearchSite {
   readonly powerKW: readonly number[];
   /** Local cross-check only. Never include these in a model request. */
   readonly registerKeys?: readonly string[];
+  /** Locally checked Shell location number, when supplied by the register. */
+  readonly stationNumber?: string;
 }
 
 /** Untrusted discovery result. Never use these counts to filter a park. */

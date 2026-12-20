@@ -6,6 +6,7 @@ import type { NormalizedLocationObservation } from "../../src/domain/normalized-
 import { AvailabilityContextCodec, CandidateAvailability } from "../../src/application/candidate-availability.js";
 import type { SiteStatusTask } from "../../src/application/site-status-task.js";
 import { RelayError } from "../../src/providers/mobilithek/relay-diagnostics.js";
+import { GermanSiteStatusClient } from "../../src/providers/mobilithek/site-status.js";
 import type { GermanSiteReader } from "../../src/persistence/german-site-discovery.js";
 import { publishSiteStatus } from "../../src/jobs/site-status.js";
 import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
@@ -170,13 +171,14 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
         return readings();
       },
     };
-    const check = async (expected:number[], target="german_nearby")=>{
+    const check = async (expected:number[], target="german_nearby", reader:GermanSiteReader=client)=>{
       const search=request();
       assert.deepEqual(await read(search),[true,2,0,0,2]);
       const job=jobs.at(-1)!;
       assert.equal(job.providerId,target);
-      await publishSiteStatus(pool,job,{german:client,swiss:{readTargeted:()=>assert.fail()},viaFrei:{read:()=>assert.fail()}},
-        error=>{ if (!outage && !(error instanceof RelayError && error.reason==="catalogue_changed")) assert.fail(String(error)); },()=>now);
+      await publishSiteStatus(pool,job,{german:reader,swiss:{readTargeted:()=>assert.fail()},viaFrei:{read:()=>assert.fail()}},
+        error=>{ if (!outage && !(error instanceof RelayError && (error.reason==="catalogue_changed" ||
+          (reader!==client && error.reason==="http" && [404,410].includes(error.httpStatus ?? 0))))) assert.fail(String(error)); },()=>now);
       assert.deepEqual(await read(search),[false,2,...expected]);
       assert.deepEqual(await read(search),[false,2,...expected]);
     };
@@ -221,6 +223,64 @@ export async function verifySearchScopedAvailability(pool: Pool): Promise<void> 
     busy=true;
     await check([0,2,0],"enbw");
     assert.deepEqual([lookups,direct],[5,6]);
+
+    // Kamen pattern: the relay withdrew the old ID and assigned a new one
+    // to the identical installation. Include the points below the filter.
+    await pool.query("DELETE FROM nextstop.verified_site_bindings WHERE anchor_id=$1",[locations[1]!.id]);
+    const unique = (value:boolean)=>pool.query(`UPDATE nextstop.german_site_inventories SET geographic_unique=$1
+      WHERE provider_id='enbw' AND location_id='309434'`,[value]);
+    await unique(true);
+    const replacement = {providerId:"enbw" as const,locationId:"309435",nativeSiteId:"800004940",operatorName:"ENBW",
+      latitude:48.382057,longitude:10.938308,postalCode:"86165",city:"Augsburg",address:"Südtiroler Straße 1",
+      observedAt:timestamp,fetchedAt:timestamp,contentHash:"f".repeat(64),sourceUrl:"https://example.test/locations/309435",
+      points:allPoints};
+    let proposal=replacement, metadataMissing=true, withdrawals=0, replacements=0;
+    const removed = new GermanSiteStatusClient({now:()=>now,fetchImplementation:input=>{
+      const url=input instanceof Request ? input.url : input.toString();
+      if (url.endsWith("/v1/sources")) return Promise.resolve(metadataMissing ? new Response(null,{status:404}) :
+        Response.json({items:[{uid:"datex2_enbw",attribution_license:"cc-by/4.0",attribution_contributor:"EnBW AG",
+          static_status:"ACTIVE",static_error_count:0,realtime_status:"ACTIVE",realtime_error_count:0,
+          static_data_updated_at:timestamp,realtime_data_updated_at:timestamp}]}));
+      assert.match(url,/\/locations\/309434$/u);
+      withdrawals++;
+      return Promise.resolve(new Response(null,{status:withdrawals===1 ? 410:404}));
+    }});
+    const rotated:GermanSiteReader={
+      read(provider,id,signal,digest) {
+        if (id==="309434") return removed.read(provider,id,signal,digest);
+        assert.deepEqual([id,digest],[replacement.locationId,replacement.contentHash]);
+        replacements++;
+        return readings();
+      },
+      discover:()=>Promise.resolve({siteInventories:[proposal],fetchedAt:timestamp,geographicClaims:[],observations:readings,
+        sourceRevisions:{enbw:timestamp,chargecloud:timestamp,tesla_de:timestamp,ionity_ecomovement:timestamp,ewe_go:timestamp}}),
+    };
+    busy=false;
+    await check([0,0,2],"enbw",rotated); // Metadata 404 is not a withdrawal.
+    assert.equal(withdrawals,0);
+    metadataMissing=false;
+    for (const change of [{latitude:48.382058},{address:"Südtiroler Str. 1"},{observedAt:catalogueAt.toISOString()},
+      {points:allPoints.map((point,i)=>i===0 ? {...point,evseKey:"DEEBWE9054853"} : point)}]) {
+      proposal={...replacement,...change};
+      await check([0,0,2],"enbw",rotated);
+    }
+    proposal=replacement;
+    await check([1,1,0],"enbw",rotated);
+    busy=true;
+    await check([0,2,0],"enbw",rotated);
+    // The pinned catalogue can change after the queue admitted this job.
+    const queued=request();
+    assert.deepEqual(await read(queued),[true,2,0,0,2]);
+    const replaceHash=(value:string)=>pool.query(`UPDATE nextstop.german_site_inventories SET content_hash=$1
+      WHERE provider_id='enbw' AND location_id='309434'`,[value]);
+    await replaceHash("a".repeat(64));
+    await publishSiteStatus(pool,jobs.at(-1)!,{german:rotated,swiss:{readTargeted:()=>assert.fail()},
+      viaFrei:{read:()=>assert.fail()}},error=>assert.fail(String(error)),()=>now);
+    await replaceHash(hash);
+    assert.deepEqual(await read(queued),[false,2,0,0,2]);
+    await unique(false);
+    await check([0,0,2],"enbw",rotated);
+    assert.deepEqual([withdrawals,replacements],[5,1]);
     await pool.query("DELETE FROM nextstop.german_site_inventories WHERE provider_id='enbw' AND location_id='309434'");
     await check([0,2,0]);
     assert.deepEqual([lookups,direct],[6,6]);

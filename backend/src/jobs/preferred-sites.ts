@@ -6,7 +6,7 @@ import { maximumLocalSiteOutlets } from "../domain/local-site-proof.js";
 import { near } from "../domain/motorway-operator-neighbours.js";
 import { hasStationPageReader, researchBrand } from "../domain/research-brands.js";
 import { registerSiteOutlets } from "../persistence/german-site-discovery.js";
-import { jetURL } from "../providers/preferred-sources/pages.js";
+import { directPageURL } from "../providers/preferred-sources/pages.js";
 import type { ResearchSite, SiteProposal, VerifiedSiteStatus } from "../providers/preferred-sources/types.js";
 
 export interface ResearchSources {
@@ -31,11 +31,14 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
       !first.number || first.number === "0" || !/^\d{5}$/u.test(first.postal)) return;
   const brand = researchBrand(first.operator);
   const keys = rows.flatMap(row => row.key ? [row.key] : []);
+  const numbers = new Set(brand === "shell" ? rows.flatMap(row => /^(\d{6,12})_/u.exec(row.name)?.[1] ?? []) : []);
+  if (numbers.size > 1) return;
   if (!brand || new Set(keys).size !== keys.length || rows.some(row =>
     row.street !== first.street || row.number !== first.number || row.postal !== first.postal ||
     row.city !== first.city || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
     !row.connectors.some(c => c.sourceValue === registerCCS && c.maximumPowerKW === row.power))) return;
   const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number,
+    ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, registerKeys: keys, powerKW: rows.map(row => row.power).sort((a,b) => a-b) };
   return {key,site,pointIds:rows.map(row => row.id)};
 }
@@ -47,22 +50,36 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     if (!keys.has(key)) continue;
     signal.throwIfAborted();
     const item = await candidate(pool, task.projectionId, anchor, key, candidates.length);
-    if (item) candidates.push(item);
+    if (item && hasStationPageReader(item.site.brand) &&
+      (item.site.brand === "ewe" || item.site.powerKW.every(power => power === item.site.powerKW[0]))) {
+      candidates.push(item);
+    }
   }
-  // A batch that could only return uncheckable counts cannot improve a search.
-  if (!candidates.some(({site}) => hasStationPageReader(site.brand) &&
-    (site.brand === "ewe" || site.powerKW.every(power => power === site.powerKW[0])))) return;
-  signal.throwIfAborted();
-  const reserved = await sources.reserve(signal).catch(() => false);
-  const proposals = reserved ? await sources.research(candidates.map(item => item.site),signal).catch(() => []) : [];
+  if (!candidates.length) return;
+  // Avoid paid discovery for known station paths. Only JET slugs can change.
+  // A second Shell URL for the same station number returns the same document.
+  const missing: Candidate[] = [];
   let verified = 0, disagreements = 0;
-  for (const {key,site,pointIds} of candidates) {
+  for (const candidate of candidates) {
+    signal.throwIfAborted();
+    const {site,key,pointIds} = candidate;
+    const url = directPageURL(site);
+    const status = url && await sources.verify(site,{key:site.key,url,free:null,total:null},signal).catch(() => undefined);
+    if (!status || signal.aborted) {
+      if (!url || site.brand !== "shell") missing.push(candidate);
+      continue;
+    }
+    replies.set(key, { pointIds, status, source:site.brand, qualityTier:"operator" });
+    verified++;
+  }
+  signal.throwIfAborted();
+  const reserved = missing.length > 0 && await sources.reserve(signal).catch(() => false);
+  const proposals = reserved ? await sources.research(missing.map(item => item.site),signal).catch(() => []) : [];
+  for (const {key,site,pointIds} of missing) {
     if (signal.aborted) break;
     const hint = proposals.find(p => p.key === site.key);
-    // A deterministic JET link also works during a research outage or
-    // exhausted budget. The model's numbers never enter a receipt.
-    const url = jetURL(site) ?? hint?.url;
-    if (!url || !hasStationPageReader(site.brand)) continue;
+    const url = hint?.url;
+    if (!url || url === directPageURL(site)) continue;
     const status = await sources.verify(site, {key:site.key,url,free:null,total:null},signal).catch(() => undefined);
     if (status && !signal.aborted) {
       replies.set(key, { pointIds, status, source:site.brand, qualityTier:"operator" });
