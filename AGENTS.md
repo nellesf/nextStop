@@ -38,6 +38,16 @@ The website harness lives on `codex/app-explainer-website`; the resolution audit
 lives on `codex/carplay-text-fit` under `scripts/carplay-capture/`. Select the
 documented harness and preserve the requested main app source.
 
+## Live availability regressions
+
+For charging search and availability changes, always include both Munich West
+to Mönchengladbach profiles in the Staging simulator run. Use the
+[historical regression runner](docs/operations/historical-availability.md).
+Test preferred operators at 250 kW, 100–150 km, four EVSEs and no free minimum,
+and McDonald's at 300 kW, 50–100 km, two EVSEs and at least four free. Compare
+the app counts with the underlying results. Report unknown states to the owner
+and ask how to proceed. Keep paid requests within the authorized test budget.
+
 ## Critical domain rules
 
 1. Use the actual route geometry. Corridor membership is geodesic distance to the

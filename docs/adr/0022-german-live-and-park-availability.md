@@ -177,6 +177,30 @@ allows ten additional seconds for transport. These are failure safeguards.
 A complete answer ends polling
 immediately, including when a source cannot resolve a status.
 
+### Anonymous CCS power groups (owner decision, 2026-12-20)
+
+In addition to the individual rule below, prefer higher or lower operator
+ratings for a complete, isolated German CCS site. Use the existing verified
+equipment catalogue during the projection build, before applying any power
+threshold. No new bulk download or anonymous EVSE identity is required.
+
+- Require an unambiguous operator, town, postcode, house number and street.
+  Treat a space before a final German street suffix as optional for ordinary
+  inventories (e.g. Nellingerstr. and Nellinger Str.). Preserve number suffixes,
+  neighbouring sites, shared-cable evidence and motorway-side exclusions.
+- Require the complete neighbourhood receipt, unique source IDs, pins within
+  50 m, equal EVSE counts, one CCS plug per position and no competing claim
+  within 200 m of either pin. Check quarantined, conflicting, stale and
+  duplicate evidence. A publication must cover the register edition.
+- Reserve identified EVSEs first. Retain complete equal groups. Only replace
+  remaining anonymous groups if one new rating covers all their positions.
+  Never split an anonymous rating group by record order. Preserve the original
+  rating, connector and source evidence as well as the new site proof.
+- Recheck actual membership and read status on demand. A projection correction
+  alone establishes no free or occupied state. In Merklingen this makes the
+  16 × 350 kW and 8 × 400 kW group selectable without transferring individual
+  identifiers. A 400 kW search must use only the latter eight readings.
+
 ### Operator ratings for identified EVSEs (2026-12-19)
 
 The owner approved an exception to register power precedence in both

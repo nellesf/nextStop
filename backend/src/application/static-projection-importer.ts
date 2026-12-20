@@ -30,7 +30,7 @@ import { staticInputFingerprint, type ParsedStaticProviderDataset } from "./stat
 const writeBatchSize = 250;
 const reviewedRoadsHash = createHash("sha256").update(JSON.stringify(reviewedMotorwaySites)).digest("hex");
 const projectionPolicyVersion =
-  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v6-operator-power-v1-${reviewedRoadsHash}`;
+  `conditional-charging-campus-v1-${passengerCarAccessPolicyVersion}-operator-inventory-v1-plenitude-cables-v1-motorway-sides-v6-operator-power-v2-${reviewedRoadsHash}`;
 
 export type StaticProviderRecordResult =
   | Readonly<{ kind: "observation"; observation: NormalizedLocationObservation }>
@@ -156,9 +156,6 @@ export async function importStaticProjection(
         if (point.canonicalEVSEIdentity) blockedKeys.add(point.canonicalEVSEIdentity);
       }
     }
-    const effectiveLocations = sites.length || eround.length
-      ? await applyOperatorPower(pool, projectionId, reconciledLocations, [...sites,...eround], blockedKeys, asOf)
-      : reconciledLocations;
     if (register && quarantineCount > 0) {
       const { rows } = await pool.query<{ operator_name: string | null; latitude: number | null; longitude: number | null }>(
         "SELECT operator_name, latitude, longitude FROM nextstop.register_quarantine_locations($1)", [projectionId],
@@ -173,6 +170,9 @@ export async function importStaticProjection(
         });
       }
     }
+    const effectiveLocations = sites.length || eround.length
+      ? await applyOperatorPower(pool, projectionId, reconciledLocations, [...sites,...eround], blockedKeys, asOf, claims)
+      : reconciledLocations;
     const { parks, campuses, conflicts } = buildPassengerCarChargingProjection(
       assignMotorwayServiceAreas(effectiveLocations, sites, bundesnetzagenturDescriptor.id, claims, reviewedMotorwaySites),
     );

@@ -30,7 +30,8 @@ export interface RegisterOutlet extends GeographicCoordinate {
 
 const text = (value: string) => value.toLowerCase().replaceAll("ß","ss").trim().replace(/\s+/gu," ");
 const address = (value: string) => text(value).replace(/^(\d+[a-z]?) ([^\d].*)$/u,"$2 $1")
-  .replace(/str\.(?= \d)/u,"strasse").replace(/ (\d+) ([a-z])$/u," $1$2");
+  .replace(/ (\d+) ([a-z])$/u," $1$2")
+  .replace(/str\.(?= \d)/u,"strasse").replace(/(\p{L}) strasse(?= \d+[a-z]?$)/u,"$1strasse");
 
 const legalName = (name:string) => party(name).replace(/ (deutschland|germany)$/u,"");
 const registerAddress = (row:RegisterOutlet) => address(row.street+" "+row.number);

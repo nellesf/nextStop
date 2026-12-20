@@ -1,3 +1,4 @@
+import { verifyMerklingen } from "./merklingen.js";
 import { verifyPreferredAvailability } from "./preferred-availability.js";
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
 import { verifyTeslaVoltage } from "./tesla-voltage.js";
@@ -151,6 +152,7 @@ void test(
       await verifyLichtendorf(pool);
       await verifyPowerGroup(pool);
       await verifyOperatorPower(pool);
+      await verifyMerklingen(pool);
     });
     await context.test("reviewed carriageways cannot be joined by a lower-power installation", async () => {
       await verifyReviewedMotorway(pool);

@@ -10,6 +10,13 @@ export function normalizedSiteAddress(sql: string): string {
   const streetFirst = `regexp_replace(${joinedSuffix}, '^(${houseNumber}) ([^0-9 ].*[^0-9 ])$', '\\2 \\1')`;
   return `regexp_replace(${streetFirst}, 'str[.](?= ${houseNumber}$)', 'strasse')`;
 }
+
+// Keep this equivalence local to ordinary inventory matching. Other paths,
+// e.g. comparing serial-numbered cabinets, normalize hyphenation separately.
+export function inventoryAddress(sql: string): string {
+  const expanded = normalizedSiteAddress(sql);
+  return `regexp_replace(${expanded}, '([[:alpha:]]) strasse(?= [0-9]+[a-z]?$)', '\\1strasse')`;
+}
 // The relay may publish a brand or DE*CPO code instead of the legal business name.
 export const normalizedSiteOperator = (sql: string) => {
   const words = `trim(regexp_replace(regexp_replace(lower(${sql}), '^de[*]([a-z0-9]{3})$', '\\1'),

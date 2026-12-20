@@ -36,6 +36,20 @@ export interface ConfirmedOperatorInventory {
 }
 
 export interface SourceReference {
+  /** Group evidence only. No individual EVSE identifier or occupancy is inferred. */
+  readonly operatorSitePower?: Readonly<{
+    providerId: string;
+    sourceRecordId: string;
+    sourceUrl: string;
+    observedAt: string;
+    fetchedAt: string;
+    qualityTier: "operator";
+    contentHash: string;
+    siteCount: number;
+    originalPowerKW: number;
+    originalConnectors: readonly NormalizedChargingConnector[];
+    maximumPowerKW: number;
+  }>;
   /** The register remains the identity authority. Preserve the superseded rating and its evidence. */
   readonly operatorPower?: Readonly<{
     providerId: string;

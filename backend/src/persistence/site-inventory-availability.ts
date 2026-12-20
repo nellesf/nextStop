@@ -4,7 +4,7 @@ import { germanLiveProviderIds, germanLiveSiteMatchRadiusMeters, unconfirmedCata
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanRetailBrands, sharedRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
 
-import { normalizedSiteAddress, normalizedSiteText as normalized, normalizedSiteOperator as operator, sameSiteOperator as sameOperator } from "./german-site-matching.js";
+import { inventoryAddress as normalizedSiteAddress, normalizedSiteText as normalized, normalizedSiteOperator as operator, sameSiteOperator as sameOperator } from "./german-site-matching.js";
 import { exactGermanPointSQL } from "./point-live-providers.js";
 import { geographicSiteAnchorsSQL, matchesGeographicRegisterSQL, equivalentPublisher } from "./geographic-site-availability.js";
 import { formerEweIdSQL, formerEweInventorySQL } from "./ewe-site-availability.js";
