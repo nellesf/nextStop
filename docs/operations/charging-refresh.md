@@ -100,10 +100,11 @@ The default release sends zero model requests. Run local tests with
 and the PostGIS integration suite. No secret is needed for either suite.
 Verify the iOS coordinator tests with simulated responses.
 
-For the owner-approved USD 5 total trial, keep one shared budget ID, start
-with at most three calls, and reconcile actual project usage before increasing
-any allowance. The Staging pilot accepts up to 20 cumulative calls across
-all releases under that ID. Never reset a budget on release or switch to another key to
+Keep one shared budget ID and reconcile its reservations before increasing
+any allowance. The owner-approved Staging pilot accepts up to 100 cumulative
+calls across all releases under that ID. The owner manages spending separately.
+Stop the live replay and notify the owner when the call allowance is exhausted
+or the API reports a limit. Never reset a budget on release or switch to another key to
 bypass it. Limit each [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
 request to 12 KiB of public input, six web-tool calls, 4,096 output tokens,
 512 KiB of response and 20 seconds. A call reservation is consumed even on
