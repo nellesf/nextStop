@@ -84,12 +84,15 @@ def pinned_version(value):
 
 
 def validate_openai_research(options):
-    if not isinstance(options, dict) or set(options) != {"secretVersion", "callLimit", "budgetId"}:
-        raise ConfigurationError("Staging OpenAI research requires exactly a secret version, call limit and budget ID.")
+    if not isinstance(options, dict) or set(options) - {"reservedThrough"} != {"secretVersion", "callLimit", "budgetId"}:
+        raise ConfigurationError("Staging OpenAI research requires a secret version, call limit and budget ID.")
     if not pinned_version(options["secretVersion"]):
         raise ConfigurationError("OpenAI research requires a pinned numeric secret version.")
     if type(options["callLimit"]) is not int or not 1 <= options["callLimit"] <= OPENAI_PILOT_MAX_CALLS:
         raise ConfigurationError(f"OpenAI research requires an integer call limit from 1 to {OPENAI_PILOT_MAX_CALLS}.")
+    reserved = options.get("reservedThrough", 0)
+    if type(reserved) is not int or not 0 <= reserved <= options["callLimit"]:
+        raise ConfigurationError("Invalid number of previously verified OpenAI reservations.")
     if not isinstance(options["budgetId"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", options["budgetId"]):
         raise ConfigurationError("Invalid OpenAI research budget ID.")
 
@@ -341,6 +344,8 @@ def render(config):
             site_env += environment({"NEXTSTOP_OPENAI_CALL_LIMIT": research["callLimit"],
                                      "NEXTSTOP_OPENAI_BUDGET_ID": research["budgetId"],
                                      "NEXTSTOP_OPENAI_BUDGET_BUCKET": config["cacheBucket"]})
+            if "reservedThrough" in research:
+                site_env += environment({"NEXTSTOP_OPENAI_RESERVED_THROUGH": research["reservedThrough"]})
             site_env.append(secret(config, "OPENAI_API_KEY", "openai-api-key", version=research["secretVersion"]))
         result["sites"] = service(config, "sites", site_env, "live-refresh-server", role="sites" if research else "live")
         result["site-queue"] = {**result["queue"],

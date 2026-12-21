@@ -55,16 +55,29 @@ function researchSources(): ResearchSources | undefined {
   const key = process.env.OPENAI_API_KEY;
   if (!key || /\s/u.test(key)) throw new Error("Missing or invalid site research configuration.");
   return {
-    reserve: createCallBudget(process.env),
+    reserve: createCallBudget(process.env, undefined, summary => {
+      process.stdout.write(JSON.stringify({event:"station_reservation_denied", ...summary}) + "\n");
+    }),
     research: (sites,signal) => researchSites(sites,signal,key,fetch, summary => {
       process.stdout.write(JSON.stringify({event:"station_model_call",...summary}) + "\n");
     }),
     alternatives: async (rows,brand,signal) => {
       const center = rows[0];
-      if (!center || signal.aborted) return [];
-      const nearby=await german.discover(center,signal);
-      const options=await alternatives(rows,brand,nearby);
-      return { options, evidence:options.length ? [] : await identityEvidence(rows,brand,nearby) };
+      if (!center) return [];
+      try {
+        signal.throwIfAborted();
+        const nearby = await german.discover(center, signal);
+        const options = await alternatives(rows, brand, nearby);
+        const evidence = options.length ? [] : await identityEvidence(rows, brand, nearby);
+        if (!options.length) {
+          process.stdout.write(JSON.stringify({event:"station_inventory_lookup", reason:"no_match",
+            identities:evidence.reduce((sum, item) => sum + item.outlets.length, 0)}) + "\n");
+        }
+        return { options, evidence };
+      } catch (error) {
+        process.stdout.write(JSON.stringify({event:"station_inventory_lookup", reason:relayFailure(error).reason}) + "\n");
+        return [];
+      }
     },
     report: counts => process.stdout.write(JSON.stringify({event:"station_research",...counts}) + "\n"),
   };

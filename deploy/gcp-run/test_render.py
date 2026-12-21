@@ -83,11 +83,27 @@ class RenderTests(unittest.TestCase):
         invalid = [None, False, [], {}, {"secretVersion": "1"}, {**options, "apiKey": "forbidden"}]
         for key, values in {"secretVersion": ["latest", "1\n", "0001", "0", "1234567890", 1, None],
                             "callLimit": [0, -1, 101, 1.0, "1", True, None],
+                            "reservedThrough": [-1, 6, 1.0, "1", True, None],
                             "budgetId": ["", "-abc", "A", "two words", "a/b", "a" * 49, 1, None]}.items():
             invalid.extend({**options, key: value} for value in values)
         for value in invalid:
             with self.subTest(options=value), self.assertRaises(render.ConfigurationError):
                 render.render({**config, "openaiResearch": value})
+
+    def test_verified_reservations_only_advance_the_sites_worker_in_the_same_budget(self):
+        config = {**configuration(), "openaiResearch": research_options()}
+        key = "NEXTSTOP_OPENAI_RESERVED_THROUGH"
+        original = env(render.render(config)["sites"])
+        self.assertNotIn(key, original)
+        for used in (0, 3, 5):
+            candidate = {**config, "openaiResearch": {**research_options(), "reservedThrough": used}}
+            self.assertNotEqual(render.release_id(config), render.release_id(candidate))
+            manifests = render.render(candidate)
+            self.assertNotIn(key, env(manifests["api"]))
+            sites = env(manifests["sites"])
+            self.assertEqual(sites[key]["value"], str(used))
+            for name in ("NEXTSTOP_OPENAI_CALL_LIMIT", "NEXTSTOP_OPENAI_BUDGET_ID", "NEXTSTOP_OPENAI_BUDGET_BUCKET"):
+                self.assertEqual(sites[name], original[name])
 
     def test_openai_staging_limit_keeps_the_same_reservation_namespace(self):
         config, options = configuration(), research_options()

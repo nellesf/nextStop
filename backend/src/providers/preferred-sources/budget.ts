@@ -8,6 +8,20 @@ const maximumPilotCalls = 100;
 
 type SlotWriter = (name: string, options: CreateWriteStreamOptions) => Writable;
 
+export interface BudgetDenial {
+  readonly reason: "invalid_config" | "exhausted" | "timeout" | "aborted" | "permission" | "throttled" | "storage";
+  readonly attempts: number;
+  readonly collisions: number;
+  readonly elapsedMs: number;
+}
+
+function storageFailure(code: unknown): BudgetDenial["reason"] {
+  if (code === 401 || code === 403) return "permission";
+  if (code === 429) return "throttled";
+  if (code === 408 || code === "ETIMEDOUT") return "timeout";
+  return "storage";
+}
+
 function storageWriter(): SlotWriter {
   const bucket = new Storage({ retryOptions: { autoRetry: false, maxRetries: 0 } }).bucket(stagingBucket);
   return (name, options) => bucket.file(name).createWriteStream(options);
@@ -15,38 +29,56 @@ function storageWriter(): SlotWriter {
 
 /** Reserve before contacting OpenAI. Slots stay spent across retries, releases
  * and worker restarts, including when a request fails after the reservation. */
-export function createCallBudget(env: NodeJS.ProcessEnv, writer?: SlotWriter): (signal: AbortSignal) => Promise<boolean> {
+export function createCallBudget(env: NodeJS.ProcessEnv, writer?: SlotWriter,
+  report?: (denial: BudgetDenial) => void): (signal: AbortSignal) => Promise<boolean> {
   const id = env.NEXTSTOP_OPENAI_BUDGET_ID, limit = env.NEXTSTOP_OPENAI_CALL_LIMIT;
+  const reservedThrough = env.NEXTSTOP_OPENAI_RESERVED_THROUGH ?? "0";
   if (env.NEXTSTOP_RUNTIME !== "cloud-run" || env.NEXTSTOP_ENVIRONMENT !== "staging" ||
       env.LIVE_REFRESH_SCOPE !== "sites" || env.NEXTSTOP_OPENAI_RESEARCH !== "true" ||
       env.NEXTSTOP_OPENAI_BUDGET_BUCKET !== stagingBucket ||
       !id || !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(id) || !limit || !/^[1-9][0-9]*$/u.test(limit) ||
-      Number(limit) > maximumPilotCalls) {
-    return () => Promise.resolve(false);
+      Number(limit) > maximumPilotCalls || !/^(?:0|[1-9][0-9]{0,2})$/u.test(reservedThrough) ||
+      Number(reservedThrough) > Number(limit)) {
+    return () => {
+      report?.({ reason: "invalid_config", attempts: 0, collisions: 0, elapsedMs: 0 });
+      return Promise.resolve(false);
+    };
   }
 
   const maximum = Number(limit);
-  // Skip proven reservations on a warm worker. Only GCS can grant a slot.
-  let firstCandidate = 1;
+  // Deployment verifies the contiguous prefix for this budget. A stale
+  // prefix can cost extra probes but only GCS can grant a slot.
+  let firstCandidate = Number(reservedThrough) + 1;
   return async signal => {
+    const started = performance.now();
+    let attempts = 0, collisions = 0;
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(reservationTimeoutMs)]);
+    const deny = (reason: BudgetDenial["reason"]) => {
+      report?.({ reason: signal.aborted ? "aborted" : deadline.aborted ? "timeout" : reason,
+        attempts, collisions, elapsedMs: Math.round(performance.now() - started) });
+      return false;
+    };
     for (let slot = firstCandidate; slot <= maximum && !deadline.aborted; slot++) {
       try {
         writer ??= storageWriter();
+        attempts++;
         const stream = writer(`openai-research-budget/${id}/${slot}.json`, {
           preconditionOpts: { ifGenerationMatch: 0 }, resumable: false, validation: "crc32c",
           timeout: reservationTimeoutMs, metadata: { contentType: "application/json", cacheControl: "no-store" },
         });
         await pipeline(Readable.from(["{}"]), stream, { signal: deadline });
-        firstCandidate = Math.max(firstCandidate, slot + 1);
-        return !deadline.aborted;
       } catch (error) {
         // A precondition failure proves the slot already exists. Ambiguous
         // writes, unavailable storage and authorization errors deny this call.
-        if (!error || typeof error !== "object" || !("code" in error) || error.code !== 412) return false;
+        const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+        if (code !== 412) return deny(storageFailure(code));
+        collisions++;
         firstCandidate = Math.max(firstCandidate, slot + 1);
+        continue;
       }
+      firstCandidate = Math.max(firstCandidate, slot + 1);
+      return deadline.aborted ? deny("timeout") : true;
     }
-    return false;
+    return deny("exhausted");
   };
 }

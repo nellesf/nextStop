@@ -111,6 +111,13 @@ tokens, 768 KiB of response and 32 seconds. All sites share those limits.
 The parent task deadline may shorten the request. A reservation is consumed
 even on failure. These caps do not enforce a provider-side dollar limit.
 
+On cold starts the sites worker can skip a contiguous prefix of reservations
+verified at deployment. A `station_reservation_denied` event records a closed
+reason code, attempt count, collisions and elapsed milliseconds. Check those
+fields before attributing a missing call to the model. The separate
+`station_inventory_lookup` event distinguishes an unavailable local lookup
+from an unmatched inventory. Neither includes station or user identifiers.
+
 Wait for the feeds to settle. For gaps at [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
 the worker shares ten seconds across nearby MobiData lookups. A unique
 verified inventory resolves the site before a paid reservation. Only

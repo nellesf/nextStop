@@ -324,6 +324,14 @@ Provision prerequisites separately in `nextstop-tech-testing` before activation.
    Keep the prefix outside download cleanup and
    expiry rules and verify that runtime identities cannot delete or replace
    reservations. Keep budget objects free of search inputs and responses.
+   At deployment, use the existing operator account to verify the contiguous
+   sequence of reservations starting at 1 for the same bucket and budget ID.
+   Set the optional `openaiResearch.reservedThrough` to the last verified
+   number to avoid replaying those writes during cold starts. Omit it for a
+   new budget. Stop on gaps or unexpected objects. Only the sites worker
+   receives `NEXTSTOP_OPENAI_RESERVED_THROUGH`. Every new call still needs
+   a successful conditional write within the original limit. The worker
+   needs no additional read or list permissions.
 3. Keep the existing private service and queue bindings. The API enqueues
    tasks and `nextstop-run-tasks` invokes the sites worker. Inspect the plan
    for `NEXTSTOP_OPENAI_RESEARCH=true` on API and sites alone. Only sites

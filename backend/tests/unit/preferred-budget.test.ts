@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Writable } from "node:stream";
 import test from "node:test";
-import { createCallBudget } from "../../src/providers/preferred-sources/budget.js";
+import { createCallBudget, type BudgetDenial } from "../../src/providers/preferred-sources/budget.js";
 
 const settings = {
   NEXTSTOP_RUNTIME: "cloud-run", NEXTSTOP_ENVIRONMENT: "staging", LIVE_REFRESH_SCOPE: "sites",
@@ -60,6 +60,62 @@ void test("raising the shared limit from 20 to 100 grants exactly 80 more calls 
   assert.deepEqual([...slots], Array.from({ length: 100 }, (_, i) => `openai-research-budget/test-2026-12/${i + 1}.json`));
 });
 
+void test("a verified 59-slot prefix skips cold probes while GCS still arbitrates every remaining slot", async () => {
+  const config = { ...settings, NEXTSTOP_OPENAI_CALL_LIMIT: "100", NEXTSTOP_OPENAI_RESERVED_THROUGH: "59" };
+  const path = (n: number) => `openai-research-budget/test-2026-12/${n}.json`;
+  const slots = new Set(Array.from({ length: 59 }, (_,i) => path(i+1)));
+  const attempts: string[] = [];
+  const denials: BudgetDenial[] = [];
+  const write: SlotWriter = (name, options) => {
+    attempts.push(name);
+    assert.deepEqual(options.preconditionOpts, { ifGenerationMatch: 0 });
+    return new Writable({ write(_chunk, _encoding, done) {
+      if (slots.has(name)) return done(Object.assign(new Error("exists"), { code: 412 }));
+      slots.add(name);
+      done();
+    } });
+  };
+  const worker = () => createCallBudget(config, write, event => denials.push(event));
+  const first = worker();
+  assert.equal(await first(signal), true);
+  assert.deepEqual(attempts, [path(60)]);
+  // Another instance starts from the same rollout hint after slot 60 was taken.
+  const second = worker();
+  assert.deepEqual(await Promise.all([first(signal), second(signal)]), [true, true]);
+  assert.equal(slots.size, 62);
+  assert.equal(attempts.filter(name => name === path(60)).length, 2);
+  for (let n = 63; n < 100; n++) assert.equal(await first(signal), true);
+  const last = await Promise.all([first(signal), second(signal)]);
+  assert.equal(last.filter(Boolean).length, 1);
+  assert.deepEqual([...slots], Array.from({ length: 100 }, (_,i) => path(i+1)));
+  const allowed = new Set(Array.from({ length: 41 }, (_,i) => path(i+60)));
+  assert.deepEqual(new Set(attempts), allowed);
+  assert.equal(denials.length, 1);
+  assert.equal(denials[0]?.reason, "exhausted");
+  assert.ok(denials[0].attempts > 0);
+  assert.equal(denials[0]?.attempts, denials[0]?.collisions);
+});
+
+void test("the prefix is optional, canonical and bounded by the current call limit", async () => {
+  const attempts: string[] = [];
+  const denials: BudgetDenial[] = [];
+  const reserve = (prefix: string) => createCallBudget({ ...settings, NEXTSTOP_OPENAI_RESERVED_THROUGH: prefix },
+    name => {
+      attempts.push(name);
+      return new Writable({ write(_chunk, _encoding, done) { done(); } });
+    }, event => denials.push(event))(signal);
+  for (const prefix of ["", "3", "100", "-1", "00", "01", " 1", "1\n", "1e0", "1.0", "NaN", "Infinity"]) {
+    assert.equal(await reserve(prefix), false);
+    assert.deepEqual(denials.pop(), { reason:"invalid_config", attempts:0, collisions:0, elapsedMs:0 });
+  }
+  assert.equal(await reserve("2"), false);
+  assert.equal(denials.pop()?.reason, "exhausted");
+  assert.deepEqual(attempts, []);
+  assert.equal(await reserve("0"), true);
+  assert.deepEqual(attempts, ["openai-research-budget/test-2026-12/1.json"]);
+  assert.deepEqual(denials, []);
+});
+
 void test("the pilot rejects invalid configuration and any runtime outside the opted-in staging sites worker", async () => {
   let attempts = 0;
   const write = () => { attempts++; throw new Error("unexpected storage access"); };
@@ -90,14 +146,30 @@ void test("only a numeric GCS 412 advances to another slot, and only up to the c
   }
 });
 
+void test("denials report only fixed reason codes, attempt counts, collisions and elapsed time", async () => {
+  for (const [code,reason] of [[403,"permission"],[429,"throttled"],["ETIMEDOUT","timeout"],
+    [500,"storage"],["secret","storage"]] as const) {
+    const reports: BudgetDenial[] = [];
+    const reserve = createCallBudget(settings, name => {
+      throw Object.assign(new Error("sensitive storage error"), { code:name.endsWith("/1.json") ? 412 : code });
+    }, event => reports.push(event));
+    assert.equal(await reserve(signal), false);
+    const elapsedMs = reports[0]!.elapsedMs;
+    assert.ok(Number.isSafeInteger(elapsedMs) && elapsedMs >= 0);
+    assert.deepEqual(reports, [{reason, attempts:2, collisions:1, elapsedMs}]);
+  }
+});
+
 void test("cancellation prevents new writes and interrupts an outstanding reservation", async () => {
   const controller = new AbortController();
   const stream = new Writable({ write() { controller.abort(); } });
   let attempts = 0;
-  const reserve = createCallBudget(settings, () => { attempts++; return stream; });
+  const reports: BudgetDenial[] = [];
+  const reserve = createCallBudget(settings, () => { attempts++; return stream; }, event => reports.push(event));
   assert.equal(await reserve(AbortSignal.abort()), false);
   assert.equal(attempts, 0);
   assert.equal(await reserve(controller.signal), false);
   assert.equal(attempts, 1);
   assert.equal(stream.destroyed, true);
+  assert.deepEqual(reports.map(r=>[r.reason,r.attempts]), [["aborted",0],["aborted",1]]);
 });
