@@ -8,6 +8,7 @@ export interface ResearchSite {
   readonly key: string;
   readonly brand: "jet" | "ewe" | "enbw" | "ionity" | "aral" | "shell" | "allego" | "lew" | "plenitude" | "other";
   readonly operator?: string;
+  readonly coLocatedAddresses?: readonly string[];
   readonly register?: readonly PublicOutlet[];
   readonly evidence?: readonly PublicOutlet[];
   readonly street: string;

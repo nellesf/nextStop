@@ -27,6 +27,7 @@
   "SieverstedtSouth": {"from":[54.798,9.3681],"to":[54.5095,9.4932],"power":300,"points":6,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "EONKarlsfeld": {"from":[48.3367,11.7433],"to":[48.225324,11.480175],"power":150,"points":8,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "EONAvus": {"from":[52.3918,13.0657],"to":[52.501791,13.277195],"power":300,"points":2,"available":null,"food":null,"range":"15_50_km","preferred":false},
+  "ShellKaiserdamm": {"from":[52.3918,13.0657],"to":[52.501791,13.277195],"power":300,"points":4,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "PfalzRoessrath": {"from":[50.8441,7.4964],"to":[50.882848,7.188756],"power":150,"points":8,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "CCOffenburg": {"from":[48.5914,8.0186],"to":[48.46356,7.9298],"power":200,"points":2,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "CCStadthagen": {"from":[52.368,9.4783],"to":[52.32591,9.19949],"power":200,"points":2,"available":null,"food":null,"range":"15_50_km","preferred":false},

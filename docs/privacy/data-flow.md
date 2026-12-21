@@ -138,7 +138,8 @@ destination, power filter and device identifiers stay out of provider requests.
 Only the private site worker sends requests to OpenAI. A round bundles up
 to 20 [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
 with gaps in their availability. Each site has a temporary label in hash
-order. The input includes the public operator and brand, station address,
+order. The input includes the public operator and brand, station address
+(including alternate public address labels at the same pin),
 full CCS power list and preferred domains. A URL hint can include a public
 Shell station number or a JET address.
 

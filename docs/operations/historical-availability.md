@@ -19,7 +19,10 @@ Merklingen at four thresholds, Friedberg, Augsburg, Gersthofen, Nersingen,
 Seligweiler, Jettingen, the two A8 Autostrom sides, the A9 stops and
 Ingolstadt. Separate positive and negative checks cover the equipment
 correction at Aral in Fauststraße. Opposite routes test the Eifel,
-Lechwiesen, Lichtendorf and Köschinger Forst service areas.
+Lechwiesen, Lichtendorf and Köschinger Forst service areas. The Berlin
+AVUS route has a separate four-point profile for Shell Kaiserdamm 34.
+It preserves the original two-point E.ON case if nearer parks displace
+Shell from the first five results.
 
 ## Reproduction
 
@@ -66,6 +69,13 @@ every additional recorded search are still checked. A focused pass covers
 only that selection.
 
 ## Reading failures
+
+For the owner's German availability acceptance report, evaluate IONITY,
+Aral pulse (including BP Europa), Shell Recharge, JET, Allego and EnBW
+at the 65 comparison sites. Include a separate EWE Go breakdown. Keep
+observations for other operators in the raw run, including any LEW gaps.
+Report them separately from the acceptance figures. The detailed runner
+still checks every displayed operator, including partially hidden gaps.
 
 - A missing scenario, missing expected site, empty list, interrupted
   search, transport failure, timeout or changed snapshot fails acceptance.

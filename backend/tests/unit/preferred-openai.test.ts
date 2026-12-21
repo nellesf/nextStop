@@ -63,6 +63,9 @@ void test("one bounded web search request for all seven operators, public statio
     type: "web_search", search_context_size: "medium", external_web_access: true,
   }]);
   assert.match(body.input,/www\.ionity\.eu/u);
+  assert.match(text,/open_page/u);
+  assert.match(text,/Open every supplied hint URL first/u);
+  assert.match(text,/Never estimate/u);
   assert.doesNotMatch(text,/allowed_domains/u);
   assert.deepEqual((JSON.parse(body.input) as { sites: unknown[] }).sites,
     brands.map((brand, i) => ({ ...jet, brand, key: "s" + i, ...(brand==="jet" && {hint:page}) })));
@@ -173,10 +176,88 @@ void test("pilot diagnostics disclose only fixed outcomes and numeric usage even
   await attempt(() => Promise.resolve(Response.json({error:testKey},{status:401})));
   await attempt(() => Promise.reject(new Error(testKey)));
   assert.deepEqual(events, [
-    {outcome:"completed",httpStatus:200,webCalls:1,inputTokens:1250,outputTokens:42},
+    {outcome:"completed",httpStatus:200,webCalls:1,inputTokens:1250,outputTokens:42,
+      searchCalls:0,openCalls:1,findCalls:0,commentaryMessages:0,answerMessages:1,
+      rawRows:1,invalidOutput:0,rejectedChoice:0,rejectedCitation:0,rejectedFreshness:0,
+      rejectedAddress:0,rejectedStation:0,rejectedUpdates:0,rejectedConflict:0},
     {outcome:"rejected",httpStatus:401},
     {outcome:"failed"},
   ]);
+});
+
+async function diagnose(payload: unknown) {
+  const events: unknown[] = [];
+  const result = await researchSites([jet],new AbortController().signal,testKey,
+    () => Promise.resolve(Response.json(payload)), event => events.push(event));
+  assert.equal(events.length,1);
+  assert.doesNotMatch(JSON.stringify(events),/guenzburg|Lochfelben|test-key|https:|private-text/u);
+  return {result, event:events[0] as Record<string,unknown>};
+}
+
+void test("only explicit interim commentary is ignored and exactly one final answer is required", async () => {
+  const [opened,answer] = envelope([claim]).output;
+  const interim = {type:"message",role:"assistant",status:"completed",phase:"commentary",
+    content:[{type:"output_text",text:"private-text"}]};
+  const final = {...answer,phase:"final_answer"};
+  const attempt = (...output:unknown[]) => diagnose({status:"completed",output});
+  const valid = await attempt(interim,opened,interim,final);
+  assert.equal(valid.result[0]?.web?.free,6);
+  assert.equal(valid.event.commentaryMessages,2);
+  assert.equal(valid.event.answerMessages,1);
+  assert.equal(valid.event.openCalls,1);
+  assert.equal(valid.event.rawRows,1);
+  for (const items of [
+    [opened,interim], [opened,final,final], [opened,answer,final],
+    [{...interim,phase:undefined},opened,final], [opened,{...final,phase:"commentary"}],
+    [opened,{...final,content:[{type:"refusal"}]}], [opened,{...final,content:interim.content}],
+  ]) {
+    const bad=await attempt(...items);
+    assert.deepEqual(bad.result,[]);
+    assert.equal(bad.event.invalidOutput,1);
+  }
+});
+
+void test("diagnostics distinguish search hits, page opens, find actions and empty decisions",async()=>{
+  const [,answer]=envelope([claim],[page],[page]).output;
+  const query={type:"web_search_call",status:"completed",action:{type:"search",sources:[{url:page}]}};
+  const find={type:"web_search_call",status:"completed",action:{type:"find_in_page",url:page}};
+  const hit=await diagnose({status:"completed",output:[query,answer]});
+  assert.deepEqual(hit.result,[]);
+  assert.equal(hit.event.searchCalls,1);
+  assert.equal(hit.event.openCalls,0);
+  assert.equal(hit.event.findCalls,0);
+  assert.equal(hit.event.rawRows,1);
+  assert.equal(hit.event.rejectedCitation,1);
+  const valid=await diagnose({status:"completed",output:[query,find,answer]});
+  assert.equal(valid.result[0]?.web?.url,page);
+  assert.equal(valid.event.findCalls,1);
+  assert.equal(valid.event.rejectedCitation,0);
+  const empty=await diagnose(envelope([]));
+  assert.equal(empty.event.rawRows,0);
+  assert.equal(empty.event.invalidOutput,0);
+  assert.equal(empty.event.outcome,"unresolved");
+});
+
+void test("rejection counters distinguish failed checks without exposing response content",async()=>{
+  const cases:[string,unknown[]][]=[
+    ["rejectedChoice",[{...claim,choice:23}]],
+    ["rejectedConflict",[claim,claim]],
+    ["rejectedStation",[{...claim,web:{...web,label:"5/8 frei"}}]],
+    ["rejectedUpdates",[{...claim,web:null,updates:[{...web,evseId:"unknown"}]}]],
+    ["rejectedCitation",[{...claim,web:{...web,url:page+"0"}}]],
+    ["rejectedFreshness",[{...claim,web:{...web,live:false}}]],
+    ["rejectedAddress",[{...claim,web:{...web,streetAddress:"private-text"}}]],
+  ];
+  for (const [field,rows] of cases) {
+    const {result,event}=await diagnose(envelope(rows));
+    assert.deepEqual(result,[]);
+    assert.equal(event[field],1,field);
+    assert.equal(event.rawRows,rows.length);
+    assert.equal(event.invalidOutput,0);
+    for(const [key,value] of Object.entries(event)) {
+      if(key!=="outcome") assert.equal(typeof value,"number",key);
+    }
+  }
 });
 
 void test("HTTP 429 distinguishes billing from throttling without logging provider messages or retrying", async () => {

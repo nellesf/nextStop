@@ -155,6 +155,8 @@ export async function verifyPreferredAvailability(pool: Pool) {
     assert.equal(status.operators?.find(o => o.operatorName === enbw)?.availability.knownUnavailable,1);
     assert.equal(rounds().length,1);
     assert.equal(reports.length,1);
+    assert.deepEqual(reports[0],{reserved:true,requested:2,proposed:2,verified:2,disagreements:0,
+      completeOptions:1,partialOptions:0});
 
     // Refill in the same search. Partial redelivery must not reserve or research the first two sites again.
     const extended = query([jet,enbw,ewe,shell,ionity,aral,allego],fresh.context);

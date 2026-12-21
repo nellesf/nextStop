@@ -95,6 +95,7 @@ export const expectations: Record<Scenario, Stops> = {
   SieverstedtSouth: single("Fastned", "24885 Sieverstedt Angelboweg 20", 6),
   EONKarlsfeld: single("E.ON", "85757 Karlsfeld Dr.-Ernst-Zimmermann-Allee 5", 8),
   EONAvus: single("E.ON", "14055 Berlin Alte Allee 0", 2),
+  ShellKaiserdamm: single("Shell", "14057 Berlin Kaiserdamm 34", 4),
   EONFuerstenwalde: single("E.ON", "15517 Fürstenwalde/Spree-Nord Rebstockstraße 2 2", 4),
   CCOffenburg: single("Comfortcharge", "77656 Offenburg Schutterwälder Str. 4-6", 2),
   CCStadthagen: single("Comfortcharge", "31655 Stadthagen Bahnhofstr. 15b", 2),

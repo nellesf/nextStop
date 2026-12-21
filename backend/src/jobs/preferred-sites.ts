@@ -16,7 +16,8 @@ export interface ResearchSources {
   reserve(signal: AbortSignal): Promise<boolean>;
   research(sites: readonly ResearchSite[], signal: AbortSignal): Promise<readonly SiteProposal[]>;
   alternatives(rows: readonly PowerRegisterOutlet[], brand:ResearchSite["brand"], signal:AbortSignal): Promise<readonly Alternative[] | {options:readonly Alternative[]; evidence:readonly IdentityEvidence[]}>;
-  report?(counts: { reserved: boolean; requested: number; proposed: number; verified: number; disagreements: number }): void;
+  report?(counts: { reserved: boolean; requested: number; proposed: number; verified: number; disagreements: number;
+    completeOptions: number; partialOptions: number }): void;
 }
 
 interface Candidate {
@@ -33,7 +34,8 @@ interface Candidate {
 async function candidate(pool: Pool, projectionId: string, anchor: string, key: string, index: number,
   sources:ResearchSources, signal:AbortSignal, now:()=>Date): Promise<Candidate | undefined> {
   const local = await registerSiteOutlets(pool, { projectionId, anchorLocationId: anchor });
-  const first = local.find(row => row.location === anchor);
+  const first = local.find(row => row.location === anchor &&
+    row.connectors.some(c => c.sourceValue === registerCCS && c.maximumPowerKW === row.power));
   if (!first || local.length > maximumLocalSiteOutlets || !first.street || !first.city ||
       !/^\d{5}$/u.test(first.postal)) return;
   const brand = researchBrand(first.operator);
@@ -60,6 +62,7 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   }));
   const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number ?? "",
     operator:first.operator,register:registerEVSEs(rows),
+    ...(!sameAddress && {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
     evidence:evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
     ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, powerKW: rows.map(row => row.power).sort((a,b) => a-b), options };
@@ -122,7 +125,9 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
         observedAt:new Date(Math.max(...item.outlets.map(o=>Date.parse(o.observedAt)))).toISOString()}});
     }
   }
-  sources.report?.({reserved,requested:candidates.length,proposed:proposals.length,verified:replies.size,disagreements});
+  const options=candidates.flatMap(c=>c.site.options);
+  sources.report?.({reserved,requested:candidates.length,proposed:proposals.length,verified:replies.size,disagreements,
+    completeOptions:options.filter(o=>o.unknown===0).length,partialOptions:options.filter(o=>o.unknown>0).length});
 }
 
 /** One atomic claim per unseen site, even when two partially overlapping

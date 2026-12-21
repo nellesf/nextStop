@@ -122,8 +122,15 @@ See [ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging
 for identity, timing and power checks.
 
 In the aggregate `station_research` event, compare `requested`, `reserved`, `proposed`, `verified` and
-`disagreements`. The separate `station_model_call` event contains a fixed
-outcome, HTTP status and numeric usage when available. For HTTP 429 inspect
+`disagreements`. Check `completeOptions` and `partialOptions` for the
+number of validated API inventories offered to the model. The separate
+`station_model_call` event contains a fixed
+outcome, HTTP status and numeric usage when available. For completed responses,
+compare search, open and find actions with the raw decision count. An empty
+answer differs from a rejected citation, address, timestamp, count or point.
+Only numeric diagnostics are retained. The parser skips assistant messages
+explicitly marked as commentary and requires exactly one final JSON answer.
+For HTTP 429 inspect
 the fixed rejection category. Check API credits or spending limits for
 `quota`, wait for the applicable request window for `rate_limit` and avoid
 inferring either from `unclassified`. No error text or raw provider codes
