@@ -10,7 +10,14 @@ export const availabilityLimits = {
   contextLifetimeSeconds: 3_600, maximumAgeSeconds: 300, refreshAfterSeconds: 60,
 } as const;
 
+export function isPowerAnchors(value:unknown):value is readonly string[] {
+  return Array.isArray(value) && value.length>0 && value.length<=availabilityLimits.maximumSiteRefreshesPerRead &&
+    new Set(value).size===value.length && value.every(id=>typeof id==="string" &&
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(id));
+}
+
 export interface AvailabilityContext {
+  readonly powerAnchors?: readonly string[];
   readonly nonce?: string;
   readonly germanStatusPolicy?: "lastReported";
   readonly projectionId: string;
@@ -94,13 +101,15 @@ export class AvailabilityContextCodec {
           typeof value.projectionId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(value.projectionId) ||
           !("candidateKind" in value) || (value.candidateKind !== "park" && value.candidateKind !== "campus") ||
           !("minimumPowerKW" in value) || !minimumPowerOptions.includes(value.minimumPowerKW as MinimumPowerKW) ||
+          ("powerAnchors" in value && (!isPowerAnchors(value.powerAnchors) || !("nonce" in value))) ||
           ("nonce" in value && (typeof value.nonce !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(value.nonce))) ||
           ("germanStatusPolicy" in value && value.germanStatusPolicy !== "lastReported") ||
           !("expiresAt" in value) || typeof value.expiresAt !== "number" || !Number.isSafeInteger(value.expiresAt) ||
           value.expiresAt <= now.getTime() || value.expiresAt > now.getTime() + availabilityLimits.contextLifetimeSeconds * 1_000) {
         throw new InvalidAvailabilityContextError();
       }
-      return { ...("nonce" in value && typeof value.nonce === "string" ? { nonce: value.nonce } : {}), projectionId: value.projectionId, candidateKind: value.candidateKind,
+      return { ...("powerAnchors" in value && isPowerAnchors(value.powerAnchors) ? { powerAnchors:value.powerAnchors } : {}),
+        ...("nonce" in value && typeof value.nonce === "string" ? { nonce: value.nonce } : {}), projectionId: value.projectionId, candidateKind: value.candidateKind,
         ...("germanStatusPolicy" in value ? { germanStatusPolicy: "lastReported" as const } : {}),
         minimumPowerKW: value.minimumPowerKW as MinimumPowerKW, expiresAt: value.expiresAt };
     } catch { throw new InvalidAvailabilityContextError(); }

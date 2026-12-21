@@ -177,6 +177,39 @@ allows ten additional seconds for transport. These are failure safeguards.
 A complete answer ends polling
 immediately, including when a source cannot resolve a status.
 
+### Local power evidence during search (owner decision, 2026-12-21)
+
+A complete local MobiData publication can now establish an upward or
+downward power correction during the search. This supersedes the requirement
+to have the operator's national catalogue at projection build time for
+these corrections. Do not fetch a national directory to qualify a site.
+Keep the published physical count, register identities and original ratings.
+
+- Reuse the geographic, food, preferred operator and carriageway predicates
+  at the lowest indexed rating before final power and count qualification.
+  Review CCS groups spanning the requested threshold without matching
+  retained equipment, or with a relevant conflicting equipment publication.
+  Use at most one bounded batch of five public anchors, prioritizing split
+  groups near the start of the distance window. This order controls requests
+  only. It never ranks results. ViaFrei, special wiring, capacity adjustments
+  and directional evidence keep their own rules.
+- A complete 400 m discovery, current register, retained claims, conflicts,
+  quarantines and verified neighbouring bindings must pass the local checks.
+  Require the individual or full-group evidence below. A nearby pin, a
+  total or a missing key alone cannot change a rating. Persist only the
+  equipment binding and its fingerprint, then verify it on the next search.
+- Budget up to 12 seconds inside the 20-second candidate transport for this
+  optional step. Keep the 40-second worker limit. Without timely proof keep
+  the published projection. A late reply cannot retroactively change the
+  selection. Recompute the affected threshold rows, qualifying locations,
+  counts and navigation pins before pagination and the client-side filters.
+- Reuse the same per-search site reply for occupancy. The signed snapshot
+  and availability context pin public anchors. Keep a separate unlogged
+  structural copy of the approved register IDs and original and effective
+  ratings for up to the one-hour context lifetime. Status expires after
+  140 seconds as before. Reject a missing pinned proof instead of silently
+  changing membership between pages. Every new search uses a new reply key.
+
 ### Anonymous CCS power groups (owner decision, 2026-12-20)
 
 In addition to the individual rule below, prefer higher or lower operator
@@ -222,8 +255,8 @@ apart when all of the following additional conditions hold.
 
 At Seligweiler, the two positions differ by about 76 m. The 16 register
 positions rated at 150 kW and the 20 rated at 250 kW correspond to 36
-published 250 kW EVSEs. A 250 kW search must select all 36 before asking
-for their current statuses. A 300 kW search must select none.
+published 250 kW EVSEs. A 250 kW search must select all 36 before counting
+their current statuses. A 300 kW search must select none.
 
 ### Operator ratings for identified EVSEs (2026-12-19)
 

@@ -1,6 +1,7 @@
 import { publishPreferredSites, type ResearchSources } from "./preferred-sites.js";
 import type { Pool } from "pg";
-import { siteStatusLimits, type SingleSiteTask, type SiteStatusTask } from "../application/site-status-task.js";
+import { availabilityLimits } from "../application/candidate-availability.js";
+import { powerProofKey, siteStatusLimits, type SingleSiteTask, type SiteStatusTask } from "../application/site-status-task.js";
 import { maximumSwissRefreshEVSEs } from "../application/live-refresh-request.js";
 import { readGermanSite, type GermanSiteReader } from "../persistence/german-site-discovery.js";
 import type { SwissLiveClient } from "../providers/ich-tanke-strom/swiss-live-client.js";
@@ -70,6 +71,20 @@ export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, source
   } catch (error) {
     report(error);
   }
+  const result = +now() <= finishBy ? payload : {};
+  if ("localSite" in result && result.localSite && typeof result.localSite==="object" &&
+      "powerCorrected" in result.localSite && result.localSite.powerCorrected===true) {
+    // Atomically pin the equipment through pagination. The separate row
+    // contains no live states, which still expire after 140 seconds.
+    await pool.query(`WITH published AS (
+        UPDATE nextstop.site_status_receipts SET payload=$2 WHERE receipt_key=$1 AND payload ? 'pending'
+        RETURNING payload
+      ) INSERT INTO nextstop.site_status_receipts(receipt_key,expires_at,payload)
+        SELECT $3,$4,jsonb_build_object('register',payload#>'{localSite,register}') FROM published
+        ON CONFLICT DO NOTHING`,[task.receiptKey,JSON.stringify(result),powerProofKey(task.receiptKey),
+      new Date(+started+availabilityLimits.contextLifetimeSeconds*1000)]);
+    return;
+  }
   await pool.query(`UPDATE nextstop.site_status_receipts SET payload=$2 WHERE receipt_key=$1 AND payload ? 'pending'`,
-    [task.receiptKey, JSON.stringify(+now() <= finishBy ? payload : {})]);
+    [task.receiptKey, JSON.stringify(result)]);
 }

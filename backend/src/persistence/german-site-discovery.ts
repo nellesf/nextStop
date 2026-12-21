@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import type { SingleSiteTask } from "../application/site-status-task.js";
 import { germanLiveSiteMatchRadiusMeters as radius, type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 import { maximumLocalSiteOutlets, provenPowerFloor, provesLocalSite, uniqueLocalSite, type RegisterOutlet } from "../domain/local-site-proof.js";
+import { correctedLocalRegister, type PowerRegisterOutlet } from "../domain/local-site-power.js";
 import { partialOutlets, siteReadingKeys } from "../domain/partial-inventory.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
@@ -23,12 +24,17 @@ function needsRediscovery(error: unknown) {
 // Read all the operator's register points, including lower-powered installations.
 // Never forward a user coordinate, candidate ID, power threshold or route.
 export async function registerSiteOutlets(pool: Pool, task: Anchor) {
-  return (await pool.query<RegisterOutlet>(`
+  return (await pool.query<PowerRegisterOutlet>(`
     SELECT l.operator_name AS operator,l.name,l.location_id AS location,
       ST_Y(l.coordinate::geometry) AS latitude,ST_X(l.coordinate::geometry) AS longitude,
       l.address->>'postalCode' AS postal,l.address->>'city' AS city,l.address->>'street' AS street,
       l.address->>'houseNumber' AS number,p.charging_point_id AS id,p.maximum_power_kw AS power,p.connectors,
-      p.canonical_evse_identity AS key,p.native_identity AS native,p.identity_decision AS decision
+      p.canonical_evse_identity AS key,p.native_identity AS native,p.identity_decision AS decision,
+      p.provider_evse_key AS "providerKey",p.source_reference AS "sourceReference",l.source_reference AS "locationReference",
+      EXISTS (SELECT FROM nextstop.charging_park_location_memberships membership
+        JOIN nextstop.charging_park_projection park USING(projection_id,park_id)
+        WHERE membership.projection_id=l.projection_id AND membership.location_id=l.location_id
+          AND park.motorway_side IS NOT NULL) AS directional
     FROM nextstop.normalized_charging_locations a
     JOIN nextstop.normalized_charging_locations l ON l.projection_id=a.projection_id AND l.operator_name=a.operator_name
       AND ST_DWithin(a.coordinate,l.coordinate,$3)
@@ -38,7 +44,8 @@ export async function registerSiteOutlets(pool: Pool, task: Anchor) {
   [task.projectionId,task.anchorLocationId,2*radius,bundesnetzagenturDescriptor.id])).rows;
 }
 
-async function conflicts(pool: Pool, task: GermanTask, rows: RegisterOutlet[], site: GermanSiteInventory, removed?: Removal) {
+async function conflicts(pool: Pool, task: GermanTask, rows: RegisterOutlet[], site: GermanSiteInventory,
+  corrected: boolean, removed?: Removal) {
   // Only an explicitly withdrawn direct target can surrender its own keys.
   // Recheck the retained proposal and the entire register on every reuse.
   if (removed && (task.providerId !== site.providerId || !task.inventoryHash ||
@@ -49,7 +56,13 @@ async function conflicts(pool: Pool, task: GermanTask, rows: RegisterOutlet[], s
   const same = (name:string)=>sameSiteOperator(normalizedSiteOperator(name),normalizedSiteOperator("$7::text"));
   const competing = (name:string)=>`(${same(name)} OR
     ${sameSiteOperator(normalizedSiteOperator(name),normalizedSiteOperator("$13::text"))})`;
-  const nearby = (pin:string)=>`(ST_DWithin(${pin},a.coordinate,$8) OR
+  // A corrected inventory can span several adjacent register installations.
+  // Recheck claims around each of their pins, not just the chosen anchor.
+  const pins = corrected ? `(SELECT ST_Collect(l.coordinate::geometry)::geography
+      FROM nextstop.normalized_charging_points p JOIN nextstop.normalized_charging_locations l
+        USING(projection_id,location_id) WHERE p.projection_id=$1 AND p.charging_point_id=ANY($4::uuid[]))`
+    : "a.coordinate";
+  const nearby = (pin:string)=>`(ST_DWithin(${pin},${pins},$8) OR
       ST_DWithin(${pin},ST_SetSRID(ST_MakePoint($9,$10),4326)::geography,$8))`;
   const result = await pool.query(`
     SELECT 1 FROM nextstop.normalized_charging_locations a
@@ -71,7 +84,7 @@ async function conflicts(pool: Pool, task: GermanTask, rows: RegisterOutlet[], s
         AND p.canonical_evse_identity=ANY($3) AND NOT p.charging_point_id=ANY($4::uuid[]))
       AND NOT EXISTS (SELECT FROM nextstop.projection_conflicts c WHERE c.projection_id=$1
         AND c.canonical_evse_identity=ANY($3))
-      -- A replacement, partial or cross-postcode binding cannot override a new competing
+      -- A corrected, replacement, partial or cross-postcode binding cannot override a new competing
       -- location in the retained catalogue, even if its keys are different.
       AND ((a.address->>'postalCode'=$11 AND NOT $12::boolean AND $14 IS NULL) OR (
         NOT EXISTS (SELECT FROM nextstop.german_site_inventories other
@@ -110,7 +123,7 @@ async function conflicts(pool: Pool, task: GermanTask, rows: RegisterOutlet[], s
         WHERE other.projection_id=$1 AND other.active AND other.operator_name<>a.operator_name
         AND ${nearby("other.coordinate")} AND ${competing("other.operator_name")})`,
   [task.projectionId,task.anchorLocationId,keys,rows.map(r=>r.id),site.providerId,site.locationId,
-    rows[0]!.operator,radius,site.longitude,site.latitude,site.postalCode,site.points.length<rows.length,site.operatorName,
+    rows[0]!.operator,radius,site.longitude,site.latitude,site.postalCode,corrected || site.points.length<rows.length,site.operatorName,
     removed?.locationId,task.providerId==="german_nearby" ? null : task.inventoryHash,site.city,site.address,
     removed ? JSON.stringify(site.points) : null,site.fetchedAt,site.observedAt]);
   return result.rowCount!==1;
@@ -121,13 +134,19 @@ function allowed(rows: RegisterOutlet[], site: GermanSiteInventory) {
   return !brand || rows.every(row=>row.name.toLowerCase()===brand.registerDisplayName?.toLowerCase());
 }
 
-function response(site: GermanSiteInventory, rows: RegisterOutlet[], readings: readonly NormalizedAvailabilityObservation[], at: Date) {
+function response(site: GermanSiteInventory, rows: RegisterOutlet[], readings: readonly NormalizedAvailabilityObservation[],
+  at: Date, corrected?: readonly RegisterOutlet[]) {
   const byKey = new Map(readings.map(observation=>[observation.providerEVSEKey,observation]));
   if (byKey.size!==readings.length) return {};
-  const floor = provenPowerFloor(rows,site);
+  if (corrected) {
+    const keys = siteReadingKeys(site);
+    if (readings.some(o=>o.sourceReference.providerId!==site.providerId || !keys.has(o.providerEVSEKey))) return {};
+  }
+  const floor = corrected ? 0 : provenPowerFloor(rows,site);
   if (floor===undefined) return {};
   const proof = {providerId:site.providerId,locationId:site.locationId,contentHash:site.contentHash,
-    fetchedAt:at.toISOString(),register:rows.map(r=>({id:r.id,power:r.power}))};
+    fetchedAt:at.toISOString(),...(corrected && {powerCorrected:true as const}),
+    register:rows.map((r,i)=>({id:r.id,power:corrected?.[i]?.power ?? r.power,...(corrected && {originalPower:r.power})}))};
   if (floor===0 && site.points.length<rows.length) {
     const keys = siteReadingKeys(site);
     if (readings.some(o => o.sourceReference.providerId!==site.providerId || !keys.has(o.providerEVSEKey))) return {};
@@ -151,21 +170,28 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
   const planned = task.providerId==="german_nearby" ? null : task.inventoryHash;
   // A corrected location takes precedence only over the exact structural
   // proposal it replaced. Do not retry an obsolete relay ID on each search.
-  const cached = await pool.query<{inventory:GermanSiteInventory & { removed?: Removal }; register_hash:string}>(`
+  const cached = await pool.query<{inventory:GermanSiteInventory & { removed?: Removal; powerCorrected?: true }; register_hash:string}>(`
     SELECT inventory, register_hash FROM nextstop.verified_site_bindings WHERE anchor_id=$1
       AND inventory->>'supersedes' IS NOT DISTINCT FROM $2::text AND verified_at<=$3`,
   [anchorLocationId,planned,now()]);
   const prior = cached.rows[0];
   const rows = prior || task.providerId==="german_nearby" ? await registerSiteOutlets(pool,scope) : undefined;
-  const digest = (data:RegisterOutlet[])=>createHash("sha256").update(JSON.stringify(data)).digest("hex");
+  // Preserve ordinary bindings made before the additional power evidence
+  // was available. Corrected sites also pin register provenance and side.
+  const digest = (data:PowerRegisterOutlet[],power=false)=>createHash("sha256").update(JSON.stringify(
+    power ? data : data.map(({id,operator,name,location,latitude,longitude,postal,city,street,number,power,connectors,key,native,decision})=>
+      ({operator,name,location,latitude,longitude,postal,city,street,number,id,power,connectors,key,native,decision}))
+  )).digest("hex");
   let changed = false;
   let removed: Removal | undefined;
-  if (prior && rows && prior.register_hash===digest(rows)) {
+  if (prior && rows && prior.register_hash===digest(rows,prior.inventory.powerCorrected)) {
     const site = prior.inventory;
-    if (provenPowerFloor(rows,site)===undefined || !allowed(rows,site) || await conflicts(pool,task,rows,site,site.removed)) return {};
+    const corrected = site.powerCorrected && correctedLocalRegister(rows,site,bundesnetzagenturDescriptor.id,now());
+    if ((site.powerCorrected ? !corrected : provenPowerFloor(rows,site)===undefined) ||
+        !allowed(rows,site) || await conflicts(pool,task,rows,site,!!corrected,site.removed)) return {};
     try {
       const current = await client.read(site.providerId,site.locationId,signal,site.contentHash);
-      return response(site,rows,current,now());
+      return response(site,rows,current,now(),corrected);
     } catch (error) {
       if (!needsRediscovery(error)) throw error;
       report(error);
@@ -189,8 +215,15 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
   const anchor = currentRows.find(row=>row.location===anchorLocationId);
   if (!anchor || currentRows.length>maximumLocalSiteOutlets) return {};
   const nearby = await client.discover({latitude:anchor.latitude,longitude:anchor.longitude},signal);
-  const site = uniqueLocalSite(anchor,currentRows,nearby.siteInventories,nearby.geographicClaims);
-  if (!site || !allowed(currentRows,site) || await conflicts(pool,task,currentRows,site,removed)) return {};
+  const corrections = new Map<GermanSiteInventory,readonly RegisterOutlet[]>();
+  const at = now();
+  for (const candidate of nearby.siteInventories) {
+    const effective = correctedLocalRegister(currentRows,candidate,bundesnetzagenturDescriptor.id,at);
+    if (effective) corrections.set(candidate,effective);
+  }
+  const site = uniqueLocalSite(anchor,currentRows,nearby.siteInventories,nearby.geographicClaims,corrections);
+  if (!site || !allowed(currentRows,site) || await conflicts(pool,task,currentRows,site,corrections.has(site),removed)) return {};
+  const corrected = corrections.get(site);
   const readings = await nearby.observations(site.providerId,site.locationId,site.contentHash);
   signal.throwIfAborted();
   // Only public structural evidence survives this search. Never promote a
@@ -199,6 +232,6 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
     VALUES ($1,$2,$3,$4) ON CONFLICT(anchor_id) DO UPDATE SET
       register_hash=excluded.register_hash,inventory=excluded.inventory,verified_at=excluded.verified_at
     WHERE nextstop.verified_site_bindings.verified_at<=excluded.verified_at`,
-  [anchorLocationId,digest(currentRows),JSON.stringify({...site,supersedes:planned,removed}),nearby.fetchedAt]);
-  return response(site,currentRows,readings,now());
+  [anchorLocationId,digest(currentRows,!!corrected),JSON.stringify({...site,supersedes:planned,removed,...(corrected && {powerCorrected:true})}),nearby.fetchedAt]);
+  return response(site,currentRows,readings,now(),corrected);
 }

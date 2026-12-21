@@ -145,12 +145,17 @@ export function provenPowerFloor(rows: readonly RegisterOutlet[], site: GermanSi
 }
 
 export function uniqueLocalSite(anchor: RegisterOutlet, rows: readonly RegisterOutlet[],
-  sites: readonly GermanSiteInventory[], claims: readonly LocalClaim[]) {
-  const matches = sites.filter(site=>provenPowerFloor(rows,site)!==undefined);
+  sites: readonly GermanSiteInventory[], claims: readonly LocalClaim[],
+  corrections?: ReadonlyMap<GermanSiteInventory, readonly RegisterOutlet[]>) {
+  const matches = sites.filter(site=>corrections?.has(site) || provenPowerFloor(rows,site)!==undefined);
   const site = matches[0];
   if (!site || matches.length!==1) return;
+  // Only the inner 200 m of the 400 m page have complete neighbour coverage.
+  const adjusted = corrections?.get(site);
+  if (adjusted && (rows.some(row=>!near(row,anchor,radius)) || !provesLocalSite(adjusted,site))) return;
   const keys = siteReadingKeys(site);
-  const relevant = (pin: GeographicCoordinate)=>near(anchor,pin,radius) || near(site,pin,radius);
+  const relevant = (pin: GeographicCoordinate)=>near(anchor,pin,radius) || near(site,pin,radius) ||
+    (adjusted && rows.some(row=>near(row,pin,radius)));
   const competitor = (name:string)=>potentiallySameOperator(name,anchor.operator) || potentiallySameOperator(name,site.operatorName);
   if (sites.some(other=>other!==site && ((relevant(other) && competitor(other.operatorName)) ||
     [...siteReadingKeys(other)].some(key=>keys.has(key))))) return;

@@ -2,6 +2,7 @@ import { dispatchPreferred } from "./preferred-availability.js";
 import { uncertainCableSQL } from "./qualified-inventory.js";
 import { localRequestsSQL, scopedReadingsSQL, sitePlanSQL, withSiteCatalogues } from "./targeted-sources.js";
 import type { SiteStatusDispatch, SiteStatusTarget } from "../application/site-status-task.js";
+import { pinnedPower } from "./search-power.js";
 import { dispatchSiteLookups } from "./site-status-demand.js";
 import type { Pool } from "pg";
 import type { ParkAvailability } from "../domain/candidate-search.js";
@@ -76,7 +77,9 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
       context.minimumPowerKW, JSON.stringify(candidates), new Date(now.getTime() - availabilityLimits.maximumAgeSeconds * 1_000),
       new Date(now.getTime() - availabilityLimits.refreshAfterSeconds * 1_000), now, reviewedSiteParameter,
       context.germanStatusPolicy === "lastReported",eroundDirectoryParameter];
-    const result = await this.readBoundedInventory(valuesForQuery, this.sites ? [] : undefined);
+    if (context.powerAnchors && !this.sites) throw new InvalidAvailabilityContextError();
+    const power = JSON.stringify(await pinnedPower(this.pool,context,now));
+    const result = await this.readBoundedInventory(valuesForQuery, power, this.sites ? [] : undefined);
     if (result.rows.length !== candidates.reduce((n, candidate) => n + candidate.operatorNames.length, 0)) {
       throw new InvalidAvailabilityContextError();
     }
@@ -93,7 +96,7 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     }
     if (this.sites) {
       const baseline = await dispatchSiteLookups(this.pool, this.sites, context, now, result.rows,
-        tasks => this.readBoundedInventory(valuesForQuery, tasks).then(data => data.rows));
+        tasks => this.readBoundedInventory(valuesForQuery, power, tasks).then(data => data.rows));
       const current = this.research
         ? await dispatchPreferred(this.pool, this.sites, context, now, baseline) : baseline;
       for (const row of current) {
@@ -138,14 +141,14 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
   // Keep the plan on the physical pool connection. Only the plan is shared:
   // every read binds its own projection, selections, power and observation times.
   // Both planner settings revert at the end of the read-only transaction.
-  private async readBoundedInventory(values: unknown[], tasks?: readonly SiteStatusTarget[]) {
+  private async readBoundedInventory(values: unknown[], power: string, tasks?: readonly SiteStatusTarget[]) {
     const client = await this.pool.connect();
     let discard = false;
     try {
       await client.query("BEGIN READ ONLY; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan");
       const result = await client.query<AvailabilityRow>(tasks ?
-        { name: this.research ? "nextstop_site_research_v1" : "nextstop_site_status_v1",
-          text: this.research ? researchQuery : siteAvailabilityQuery, values: [...values,JSON.stringify(tasks)] } :
+        { name: this.research ? "nextstop_site_research_v2" : "nextstop_site_status_v2",
+          text: this.research ? researchQuery : siteAvailabilityQuery, values: [...values,JSON.stringify(tasks),power] } :
         { name: "nextstop_park_availability_v2", text: availabilityQuery, values });
       await client.query("COMMIT");
       return result;
@@ -196,7 +199,9 @@ function buildAvailabilityQuery(scoped: boolean, research = false) {
   const readings = scoped ? "site_readings" : "nextstop.availability_observations";
   const viaFrei = scoped ? match(viaFreiTargetsSQL).replaceAll("nextstop.viafrei_site_cache","viafrei_readings") : viaFreiTargetsSQL;
   return `
-WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
+WITH ${scoped ? `${scopedReadingsSQL}, power_edits AS MATERIALIZED (
+  SELECT * FROM jsonb_to_recordset($12::jsonb) AS e(id uuid,anchor uuid,power int,"originalPower" int)
+),` : ""} requested AS (
   SELECT id::uuid, "operatorNames" FROM jsonb_to_recordset($4::jsonb) AS r(id text, "operatorNames" text[])
   -- jsonb_to_recordset otherwise estimates 100 candidates even for a single park.
   LIMIT jsonb_array_length($4::jsonb)
@@ -221,7 +226,9 @@ WITH ${scoped ? scopedReadingsSQL + "," : ""} requested AS (
         THEN 'point:' || point.charging_point_id::text
       ELSE 'canonical:' || point.canonical_evse_identity END AS evse_key
   FROM locations JOIN nextstop.normalized_charging_points point
-    ON point.projection_id = $1 AND point.location_id = locations.location_id AND point.maximum_power_kw >= $3
+    ON point.projection_id = $1 AND point.location_id = locations.location_id AND
+      ${scoped ? `COALESCE((SELECT e.power FROM power_edits e WHERE e.id=point.charging_point_id
+        AND e."originalPower"=point.maximum_power_kw),point.maximum_power_kw)` : "point.maximum_power_kw"} >= $3
   JOIN nextstop.normalized_charging_locations location
     ON location.projection_id = point.projection_id AND location.location_id = point.location_id
 ), ${reviewedSiteMembershipsSQL}, ${match(siteInventoryMembershipsSQL)}, ${scoped ? sitePlanSQL : legacyCatalogueDemandSQL}, evses AS (

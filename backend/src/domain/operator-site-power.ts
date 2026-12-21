@@ -35,7 +35,9 @@ function neighbourhood<T>(items: readonly T[], pin: (item:T) => Pin | null) {
   };
 }
 
-function correctedGroup(site: Site, group: Location[], register: string, exact: ReadonlyMap<string,Point>) {
+// Callers must establish isolation separately, either from a full catalogue
+// or from a complete neighbourhood plus retained register and source claims.
+export function correctedGroup(site: Site, group: Location[], register: string, exact: ReadonlyMap<string,Point>) {
   const initial = group[0];
   const direct = directOperator(site.providerId,site.operatorName);
   // Only a complete, homogeneous issuer inventory can disambiguate a single

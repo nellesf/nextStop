@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { maximumSwissRefreshEVSEs, type ViaFreiRefresh } from "./live-refresh-request.js";
 import { germanLiveProviderIds, type GermanLiveProviderId } from "../domain/live-provider.js";
 
@@ -14,6 +15,12 @@ export const siteStatusLimits = {
   // Up to 64 register UUIDs plus the private envelope.
   bodyBytes: 2_752,
 } as const;
+
+// Separate namespace for the structural selection. It has no availability
+// fields and can be used after the short-lived status has expired.
+export function powerProofKey(receiptKey:string) {
+  return createHash("sha256").update("nextstop-qualified-power:"+receiptKey).digest("hex");
+}
 
 // An opaque, per-target reply address. Never pass the search context, route,
 // filters, device identity or even a shared search identifier to a worker.

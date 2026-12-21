@@ -1,4 +1,5 @@
 import { verifyMerklingen } from "./merklingen.js";
+import { verifyLocalSitePower } from "./local-site-power.js";
 import { verifyLandsberg } from "./landsberg.js";
 import { verifyPreferredAvailability } from "./preferred-availability.js";
 import { verifySearchScopedAvailability } from "./search-scoped-availability.js";
@@ -154,6 +155,9 @@ void test(
       await verifyPowerGroup(pool);
       await verifyOperatorPower(pool);
       await verifyMerklingen(pool);
+    });
+    await context.test("Seligweiler proves power and status on demand without a national Tesla import", async () => {
+      await verifyLocalSitePower(pool);
     });
     await context.test("reviewed carriageways cannot be joined by a lower-power installation", async () => {
       await verifyReviewedMotorway(pool);

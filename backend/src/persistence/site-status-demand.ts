@@ -11,7 +11,7 @@ interface Plan {
   readonly powerGroupSiteIds: string[];
 }
 
-function replyKey(context: AvailabilityContext, target: SiteStatusTarget) {
+export function replyKey(context: AvailabilityContext, target: SiteStatusTarget) {
   // A new initial search gets a random nonce, retained on subsequent pages.
   // Never send the nonce itself to a queue, database or external provider.
   const source = target.providerId === "viafrei" ? [target.anchorLocationId, !!target.includePowerGroups]

@@ -126,10 +126,12 @@ export const scopedReadingsSQL = `${siteCataloguesSQL("$7")}, replies AS MATERIA
 // Freeze one public anchor per operator. Candidate membership, power and
 // exclusions are checked again on every poll. No anonymous point is relabelled.
 export const localRequestsSQL = `site_anchors AS MATERIALIZED (
-  SELECT m.id,m.operator_name,min(m.location_id::text)::uuid AS anchor,
+  SELECT m.id,m.operator_name,coalesce(min(edit.anchor::text),min(m.location_id::text))::uuid AS anchor,
+    bool_or(edit.id IS NOT NULL) AS adjusted,
     array_agg(m.charging_point_id ORDER BY m.charging_point_id) AS members
   FROM register_memberships m JOIN requested r ON r.id=m.id AND m.operator_name=ANY(r."operatorNames")
   JOIN nextstop.normalized_charging_points p ON p.projection_id=$1 AND p.charging_point_id=m.charging_point_id
+  LEFT JOIN power_edits edit ON edit.id=m.charging_point_id AND edit."originalPower"=p.maximum_power_kw
   WHERE (${viaFreiOperatorSQL("m.operator_name")}) IS NULL
     AND NOT EXISTS (SELECT FROM viafrei_targets v WHERE v.id=m.id AND v.operator_name=m.operator_name)
   GROUP BY m.id,m.operator_name HAVING bool_and(p.provider_id='${bundesnetzagenturDescriptor.id}')
@@ -139,10 +141,11 @@ export const localRequestsSQL = `site_anchors AS MATERIALIZED (
       AND count(*) OVER (PARTITION BY d.id,d.operator_name)=1
       THEN jsonb_build_object('projectionId',$1::uuid,'anchorLocationId',a.anchor) ELSE '{}'::jsonb END AS target
   FROM direct_requests d LEFT JOIN site_anchors a USING(id,operator_name)
+  WHERE a.adjusted IS NOT TRUE
   UNION ALL
   SELECT a.id,a.operator_name,jsonb_build_object('projectionId',$1::uuid,
     'providerId','german_nearby','anchorLocationId',a.anchor)
-  FROM site_anchors a WHERE NOT EXISTS (SELECT FROM direct_requests d WHERE d.id=a.id AND d.operator_name=a.operator_name)
+  FROM site_anchors a WHERE a.adjusted OR NOT EXISTS (SELECT FROM direct_requests d WHERE d.id=a.id AND d.operator_name=a.operator_name)
 ), local_totals AS (
   SELECT a.id,a.operator_name,
     count(*) FILTER (WHERE capability.voltage800)::int AS voltage800,

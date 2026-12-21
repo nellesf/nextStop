@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import { isPowerAnchors } from "./candidate-availability.js";
+
 export interface SnapshotPayload {
+  readonly powerAnchors?: readonly string[];
   /** Freeze row-level freshness across pages. Older snapshot tokens omitted this field. */
   readonly availabilityAsOf?: number;
   readonly germanStatusPolicy?: "lastReported";
@@ -43,7 +46,14 @@ export class SignedPaginationCodec {
   }
 
   encode(payload: SnapshotPayload | CursorPayload): string {
-    const encodedPayload = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    // Keep corrected snapshots within the existing 512-character transport limit.
+    // Only the signed addresses of the proofs cross the client boundary.
+    const wire = payload.kind==="snapshot" && payload.powerAnchors ? [
+      3,"power",payload.projectionId,payload.foodProjectionId,payload.requestFingerprint,
+      payload.availabilityNonce,payload.availabilityExpiresAt,
+      Buffer.from(payload.powerAnchors.join("").replaceAll("-",""),"hex").toString("base64url"),
+    ] : payload;
+    const encodedPayload = Buffer.from(JSON.stringify(wire), "utf8").toString("base64url");
     return `${encodedPayload}.${this.sign(encodedPayload)}`;
   }
 
@@ -59,6 +69,7 @@ export class SignedPaginationCodec {
       (value.availabilityAsOf !== undefined &&
         (!Number.isSafeInteger(value.availabilityAsOf) || value.availabilityAsOf <= 0 ||
           value.availabilityAsOf > 8_640_000_000_000_000 || value.availabilitySnapshotIds.length === 0)) ||
+      (value.powerAnchors !== undefined && (!value.availabilityNonce || !isPowerAnchors(value.powerAnchors))) ||
       (value.availabilityNonce !== undefined && (!isUUID(value.availabilityNonce) || !value.availabilityExpiresAt)) ||
       (value.availabilityExpiresAt !== undefined &&
         (!Number.isSafeInteger(value.availabilityExpiresAt) || value.availabilityExpiresAt <= 0 ||
@@ -100,7 +111,16 @@ export class SignedPaginationCodec {
       throw new InvalidPaginationTokenError();
     }
     try {
-      const parsed: unknown = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+      let parsed: unknown = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+      if (Array.isArray(parsed) && parsed.length===8 && parsed[0]===3 && parsed[1]==="power" && typeof parsed[7]==="string") {
+        const wire:unknown[] = parsed;
+        const ids = Buffer.from(parsed[7],"base64url").toString("hex");
+        if (!ids.length || ids.length%32) throw new InvalidPaginationTokenError();
+        parsed = {kind:"snapshot", version:3, projectionId:wire[2],foodProjectionId:wire[3],
+          requestFingerprint:wire[4],availabilityNonce:wire[5],availabilityExpiresAt:wire[6],
+          availabilitySnapshotIds:[],powerAnchors:ids.match(/.{32}/gu)?.map(id=>
+            id.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/u,"$1-$2-$3-$4-$5"))};
+      }
       if (!isTokenObject(parsed) || parsed.version !== 3) {
         throw new InvalidPaginationTokenError();
       }

@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { availabilityLimits, type AvailabilityContextCodec } from "./candidate-availability.js";
+import { withLivePowerProjection } from "../persistence/live-power-projection.js";
+import { reviewPower, pinnedPower, powerReviewQuery, type PowerReview } from "../persistence/search-power.js";
+import { eroundOperatorNames } from "../providers/viafrei/eround-directory.js";
+import type { SiteStatusDispatch } from "./site-status-task.js";
+import { minimumPowerOptions } from "../domain/candidate-search.js";
+import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityContext, type AvailabilityContextCodec } from "./candidate-availability.js";
 
 import type { Pool } from "pg";
 
@@ -109,6 +114,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
     private readonly demandLiveAvailability = availabilityContext !== undefined,
     private readonly nextAvailabilityNonce: () => string = randomUUID,
     private readonly researchEnabled = false,
+    private readonly sites?: SiteStatusDispatch,
   ) {
     if (demandLiveAvailability && availabilityContext === undefined) {
       throw new Error("Demand availability requires a context codec.");
@@ -159,7 +165,13 @@ export class PostGISCandidateSearch implements CandidateSearching {
       ...(availabilitySnapshotIds.length > 0 ? { availabilityAsOf: queryTime.getTime(), germanStatusPolicy: "lastReported" } : {}),
       ...(!demandLiveAvailability ? {} : { availabilityNonce: this.nextAvailabilityNonce(), availabilityExpiresAt: this.now().getTime() + availabilityLimits.contextLifetimeSeconds * 1_000 }),
     };
-    const rows = await this.candidates(
+    const context:AvailabilityContext|undefined = snapshot.availabilityExpiresAt === undefined ? undefined : {
+      projectionId: projection.id, candidateKind: usesCampus ? "campus" : "park",
+      minimumPowerKW: request.criteria.minimumPowerKW, expiresAt: snapshot.availabilityExpiresAt,
+      ...(snapshot.availabilityNonce ? {nonce:snapshot.availabilityNonce} : {}),
+      ...(snapshot.powerAnchors ? {powerAnchors:snapshot.powerAnchors} : {}),
+    };
+    const {rows,anchors} = await this.candidates(
       projection.id,
       availabilitySnapshotIds,
       request,
@@ -167,7 +179,9 @@ export class PostGISCandidateSearch implements CandidateSearching {
       foodProjectionId,
       snapshot.availabilityAsOf,
       snapshot.germanStatusPolicy === "lastReported",
+      context,
     );
+    const power = anchors.length ? {powerAnchors:anchors} : {};
     // A retention batch may start between token validation and the candidate
     // statement. Recheck after reading so a partially removed retired projection
     // never becomes a successful but incomplete/empty search response.
@@ -185,22 +199,17 @@ export class PostGISCandidateSearch implements CandidateSearching {
             projectionId: projection.id,
             foodProjectionId,
             availabilitySnapshotIds,
-            requestFingerprint,
+            requestFingerprint:cursorFingerprint({...snapshot,...power}),
             lowerBoundMeters: last.straightLineLowerBoundMeters,
             parkId: last.id,
           })
         : null;
 
-    const context = snapshot.availabilityExpiresAt === undefined ? undefined : {
-      projectionId: projection.id, candidateKind: usesCampus ? "campus" : "park",
-      minimumPowerKW: request.criteria.minimumPowerKW, expiresAt: snapshot.availabilityExpiresAt,
-      ...(snapshot.availabilityNonce ? {nonce:snapshot.availabilityNonce} : {}),
-    } as const;
     return {
-      snapshotToken: this.pagination.encode(snapshot),
+      snapshotToken: this.pagination.encode({...snapshot,...power}),
       ...(context === undefined || this.availabilityContext === undefined ? {} : {
-        availabilityContext: this.availabilityContext.encode(context),
-        reportedAvailabilityContext: this.availabilityContext.encode({ ...context, germanStatusPolicy: "lastReported" }),
+        availabilityContext: this.availabilityContext.encode({...context,...power}),
+        reportedAvailabilityContext: this.availabilityContext.encode({ ...context, ...power, germanStatusPolicy: "lastReported" }),
       }),
       nextCursor,
       generatedAt: this.now().toISOString(),
@@ -299,14 +308,13 @@ export class PostGISCandidateSearch implements CandidateSearching {
     foodProjectionId: string | null,
     availabilityAsOf: number | undefined,
     useReportedGermanStatus: boolean,
-  ): Promise<readonly CandidateRow[]> {
+    context:AvailabilityContext|undefined,
+  ) {
     const origin = request.route.coordinates[0];
     if (origin === undefined) {
       throw new Error("Validated route did not contain an origin.");
     }
-    const result = await this.pool.query<CandidateRow>(
-      candidateQuery,
-      [
+    const values = [
         projectionId,
         JSON.stringify(request.route),
         origin[0],
@@ -325,9 +333,29 @@ export class PostGISCandidateSearch implements CandidateSearching {
         availabilityAsOf === undefined ? null : new Date(availabilityAsOf),
         useReportedGermanStatus,
         request.criteria.nearPreferredOperators ? preferredOperatorKeys : null,
-      ],
-    );
-    return result.rows;
+      ];
+    const edits = context && await this.powerCorrections(context, values, request, cursor);
+    if (!edits?.length) return {rows:(await this.pool.query<CandidateRow>(candidateQuery,values)).rows,anchors:[]};
+    const result = await this.pool.query<CandidateRow>(adjustedQuery,[...values,JSON.stringify(edits)]);
+    return {rows:result.rows,anchors:[...new Set(edits.map(e=>e.anchor))].sort()};
+  }
+
+  private async powerCorrections(context:AvailabilityContext, values:unknown[], request:SearchRequest, cursor?:CursorPayload) {
+    if (cursor) {
+      try { return await pinnedPower(this.pool,context,this.now()); }
+      catch (error) {
+        if (error instanceof InvalidAvailabilityContextError) throw new InvalidPaginationTokenError();
+        throw error;
+      }
+    }
+    if (!this.sites || !context.nonce) return [];
+    const scope = values.slice(0,5);
+    const banks = await this.pool.query<PowerReview>(reviewQuery,[
+      ...scope,minimumPowerOptions[0],request.criteria.distanceRangeMeters.maximum,null,null,null,
+      request.criteria.distanceRangeMeters.minimum,values[11],values[12],context.minimumPowerKW,
+      JSON.stringify({operators:eroundOperatorNames}),availabilityLimits.maximumSiteRefreshesPerRead,values[16],
+    ]);
+    return reviewPower(this.pool,this.sites,context,banks.rows,this.now);
   }
 }
 
@@ -346,7 +374,7 @@ function motorwaySideOnRoute(side: string, route: string, target = motorwayPin(s
       AND ST_GeometryType(ST_Intersection(${route}::geometry,axis.divider))='ST_Point'))`;
 }
 
-const candidateQuery = `
+const candidateScope = `
 WITH parameters AS (
   SELECT ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)::geography AS route,
          ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography AS origin
@@ -525,7 +553,9 @@ WITH parameters AS (
   JOIN nextstop.charging_park_location_memberships AS park_location
     ON park_location.projection_id = campus.projection_id
    AND park_location.park_id = campus.park_id
-), eligible_point_memberships AS (
+)`;
+const reviewQuery = powerReviewQuery(candidateScope);
+const candidateQuery = `${candidateScope}, eligible_point_memberships AS (
   SELECT candidate.projection_id,
          candidate.candidate_id,
          point.location_id,
@@ -692,6 +722,16 @@ JOIN location_lookup_aggregates AS lookup USING (candidate_id)
 ORDER BY straight_line_lower_bound_meters ASC, candidate_id ASC
 `;
 
+const adjustedQuery = withLivePowerProjection(candidateQuery);
+
+// Do not accept a cursor from another search that qualified different
+// outlets for the same route. Keep legacy cursors byte-compatible.
+function cursorFingerprint(snapshot:SnapshotPayload) {
+  return snapshot.powerAnchors ? createHash("sha256").update(JSON.stringify([
+    snapshot.requestFingerprint,snapshot.availabilityNonce,snapshot.powerAnchors,
+  ])).digest("hex") : snapshot.requestFingerprint;
+}
+
 function resolvePage(
   request: SearchRequest,
   requestFingerprint: string,
@@ -709,7 +749,7 @@ function resolvePage(
   const cursor = pagination.decodeCursor(cursorToken);
   if (
     snapshot.requestFingerprint !== requestFingerprint ||
-    cursor.requestFingerprint !== requestFingerprint ||
+    cursor.requestFingerprint !== cursorFingerprint(snapshot) ||
     snapshot.projectionId !== cursor.projectionId ||
     snapshot.foodProjectionId !== cursor.foodProjectionId ||
     !sameStrings(
