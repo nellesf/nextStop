@@ -142,6 +142,14 @@ in production. Other operators and Switzerland retain their existing sources.
     independent evidence for both named carriageways, matching fast
     equipment and no competing site. Exclude the opposite carriageway
     and all slower outlets. A lower threshold invalidates this receipt.
+  - For any operator an otherwise matching numbered address with a
+    hyphenated district in one locality can be reviewed within the existing
+    200 m bound. Require the complete, identical single-CCS inventory,
+    matching register IDs where present, and no competing site or
+    directional ambiguity. The district is evidence for review only.
+  - Do not offer an anonymous group as free when the separate CHAdeMO
+    cable could be using the same bay. A failed inventory check at one
+    operator must not suppress independent decisions for the other sites.
   - Keep missing status rows in an otherwise proven inventory as unknown
     without fabricating an observation time. An individual report can
     repair those rows only by the public ID in that inventory.
@@ -154,6 +162,10 @@ in production. Other operators and Switzerland retain their existing sources.
   within 50 m with the same house number, postcode, CCS count and ratings.
   Accept equivalent localised Shell redirects only for the same numeric
   station on its official origin. Keep the actual opened URL.
+  Require third-party station counts to name the matching operator. Prefer
+  the station's charging section over unrelated update times for fuel prices.
+  A fraction in an operator's availability table requires its verbatim
+  heading and matching CCS rating when the cell lacks a status word.
 - Require a validated public HTTPS source URL from a completed hosted page
   action for each web report. Reject ambiguous reuse across stations.
   A search result snippet or a count of installed connectors is insufficient.
@@ -161,6 +173,9 @@ in production. Other operators and Switzerland retain their existing sources.
   skew. For API options use fetch time. An EVSE's last change may be older.
   For web reports use the snapshot publication time when supplied. For an
   explicitly live indicator without a time, record when the response was read.
+  Supply the worker's UTC request time and snapshot age limit for comparison.
+  Where all sites only need an inventory choice, the model may decide from
+  the supplied API evidence without a hosted web lookup.
   The backend cannot independently verify the extracted text or the age of
   an undated counter. The result can be wrong even when these checks pass.
 - Clients opt into individual updates and corrected totals by sending

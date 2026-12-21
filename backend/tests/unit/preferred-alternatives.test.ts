@@ -85,7 +85,10 @@ void test("Aral Schuby: eight CCS outlets despite four separate slower CHAdeMO c
   const rows = Array.from({length:8},(_,i)=>({...row(String(i)),operator:"BP Europa SE",city:site.city,postal:site.postalCode,
     street:"Westring",number:"19",latitude:site.latitude,longitude:site.longitude,
     connectors:i<2 ? [plug(300),plug(300,"DC CHAdeMO")] : [plug(300)]}));
-  const [option] = await alternatives(rows,"aral",page(site));
+  const cables=new Set(site.points.filter(p=>p.connector==="DC CHAdeMO").map(p=>p.evseKey));
+  const clear=readings(site).map(o=>cables.has(o.providerEVSEKey) && o.state!=="out_of_service"
+    ? {...o,state:"available" as const} : o);
+  const [option] = await alternatives(rows,"aral",page(site,clear));
   assert.deepEqual(option?.outlets.map(o=>o.state),
     ["available","unavailable","unknown","unavailable","unavailable","available","unavailable","unknown"]);
   const replaced = (p:GermanSiteInventory["points"][number]) => ({...site,points:[...site.points.slice(0,-1),p]});
@@ -93,6 +96,56 @@ void test("Aral Schuby: eight CCS outlets despite four separate slower CHAdeMO c
     replaced(site.points[0]!),{...site,nativeSiteId:"Different-1"},{...site,operatorName:"Aral pulse"}]) {
     assert.deepEqual(await alternatives(rows,"aral",page(bad)),[]);
   }
+});
+
+void test("Aral Hildesheim: review cannot restore anonymous CCS vacancies withheld for an uncertain cable", async () => {
+  const site: GermanSiteInventory = {...allego,nativeSiteId:"Aral pulse-840bf1d9",operatorName:"BP Europa SE",
+    city:"Hildesheim",postalCode:"31137",address:"Mastbergstraße 3",latitude:52.170471,longitude:9.93408,
+    points:Array.from({length:10},(_,i)=>point("DEBPEE3EF0290"+i,i<8 ? 150 : 100,i<8 ? registerCCS : "DC CHAdeMO"))};
+  const rows=Array.from({length:8},(_,i)=>({...row(String(i)),operator:"BP Europa SE",name:"Aral Pulse",
+    street:"Mastbergstr.",number:"3",city:site.city,postal:site.postalCode,latitude:site.latitude,longitude:site.longitude}));
+  const clear=readings(site).map((o,i)=>({...o,state:i===1 ? "occupied" as const : "available" as const}));
+  const [clean]=await alternatives(rows,"aral",page(site,clear));
+  assert.equal(clean?.outlets.filter(o=>o.state==="available").length,7);
+  const last=clear.at(-1)!;
+  const rest=clear.slice(0,-1);
+  for (const reports of [rest,[...rest,{...last,sourceReference:{...last.sourceReference,removed:true as const}}],
+    ...(["occupied","reserved","unknown"] as const).map(state=>[...rest,{...last,state}])]) {
+    const nearby=page(site,reports);
+    const [option]=await alternatives(rows,"aral",nearby);
+    const [evidence]=await identityEvidence(rows,"aral",nearby);
+    for (const result of [option,evidence]) {
+      assert.deepEqual(result?.outlets.map(o=>o.state),rows.map((_,i)=>i===1 ? "unavailable" : "unknown"));
+      assert.deepEqual(result?.outlets[0],{evseId:site.points[0]!.evseKey,powerKW:150,state:"unknown"});
+    }
+  }
+});
+
+void test("Giesen: a named district beyond 50 m requires the entire matching CCS inventory for review",async()=>{
+  const powers=[200,200,100,100,400,400,200,200];
+  const site:GermanSiteInventory={...allego,providerId:"enbw",operatorName:"ENBW",postalCode:"31180",
+    city:"Giesen-Hasede",address:"Vor dem Kampe 1",latitude:52.20289,longitude:9.9159,
+    points:powers.map((kw,i)=>point("DEEBWE91506"+i,kw))};
+  const rows=powers.map((power,i)=>({...row(String(i)),operator:"EnBW mobility+ AG und Co.KG",
+    city:"Giesen",postal:site.postalCode,street:"Vor dem Kampe",number:"1",latitude:52.2031,longitude:9.9152,
+    power,connectors:[plug(power)]})).reverse();
+  const live=readings(site).map((o,i)=>({...o,state:i===4 ? "out_of_service" as const : "available" as const}));
+  const [option]=await alternatives(rows,"enbw",page(site,live));
+  assert.ok(option && option.meters>50 && option.meters<55);
+  assert.equal(option.city,site.city);
+  const selected=option.outlets.filter(o=>o.powerKW>=150);
+  assert.deepEqual([option.outlets.length,selected.length,selected.filter(o=>o.state==="available").length],[8,6,5]);
+  const reverse=rows.map(r=>({...r,city:site.city}));
+  assert.equal((await alternatives(reverse,"enbw",page({...site,city:"Giesen"}))).length,1);
+  for (const bad of [{postalCode:"31181"},{address:"Vor dem Kampe 2"},{address:"Andere Straße 1"},
+    {city:"Giesen-West"},{city:"Giesener-Hasede"},{city:"Hasede"},{latitude:52.2061},
+    {points:site.points.filter(p=>p.powerKW>=150)},
+    {points:site.points.map(p=>p.powerKW===100 ? {...p,powerKW:110} : p)}]) {
+    assert.deepEqual(await alternatives(rows,"enbw",page({...site,...bad})),[]);
+  }
+  const rival={...site,locationId:"2",points:[point("DEEBWE9150991",200)]};
+  assert.deepEqual(await alternatives(rows,"enbw",{...page(site),siteInventories:[site,rival]}),[]);
+  assert.deepEqual(await alternatives(rows.map(r=>({...r,directional:true})),"enbw",page(site)),[]);
 });
 
 void test("EnBW Alsfeld: nearby spelling variants preserve the source ratings, without assigning anonymous keys", async () => {

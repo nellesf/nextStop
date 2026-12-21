@@ -9,7 +9,7 @@ const jet: ResearchSite = {
   postalCode: "89312", city: "Günzburg", powerKW: Array<number>(8).fill(300), options:[],
 };
 const page = "https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39";
-const web = {url:page,free:6,total:8,streetAddress:"Lochfelbenstr. 39",city:"Günzburg",postalCode:"89312",
+const web = {url:page,operatorLabel:"JET",free:6,total:8,streetAddress:"Lochfelbenstr. 39",city:"Günzburg",postalCode:"89312",
   label:"6/8 frei",publishedAt:null,live:true,groups:[]};
 const claim = {key:jet.key,choice:null,web,updates:[]};
 const testKey = "test-key-not-for-network";
@@ -36,7 +36,7 @@ void test("one bounded web search request for all seven operators, public statio
   const proposals = await researchSites(sites, new AbortController().signal, testKey, (url, init) => {
     requests.push(new Request(url, init));
     return Promise.resolve(Response.json(envelope([claim])));
-  });
+  },undefined,()=>Date.parse("2026-12-21T07:30:00Z"));
   assert.equal(proposals[0]?.web?.free,6);
   assert.equal(proposals[0]?.web?.url,page);
   assert.equal(requests.length, 1);
@@ -66,6 +66,9 @@ void test("one bounded web search request for all seven operators, public statio
   assert.match(text,/open_page/u);
   assert.match(text,/Open every supplied hint URL first/u);
   assert.match(text,/Never estimate/u);
+  assert.match(text,/Request time \(UTC\): 2026-12-21T07:30:00.000Z/u);
+  assert.match(text,/Maximum snapshot age: 60 seconds/u);
+  assert.match(text,/"tool_choice":"required"/u);
   assert.doesNotMatch(text,/allowed_domains/u);
   assert.deepEqual((JSON.parse(body.input) as { sites: unknown[] }).sites,
     brands.map((brand, i) => ({ ...jet, brand, key: "s" + i, ...(brand==="jet" && {hint:page}) })));
@@ -301,6 +304,16 @@ void test("Friedberg can use an opened third party page for a single unknown pub
   assert.equal((await attempt([{...update,powerKW:200,equipment:"CCS 200 kW"}]))[0]?.updates?.[0]?.powerKW,200);
 });
 
+void test("a third-party aggregate distinguishes charging operators at the same address",async()=>{
+  const url="https://app.pumpapp.co/de/park/123";
+  const attempt=(operatorLabel:unknown)=>research(Response.json(envelope([
+    {...claim,web:{...web,url,operatorLabel}}],[url])));
+  assert.equal((await attempt("JET Tankstellen Deutschland GmbH"))[0]?.web?.free,6);
+  for (const label of [undefined, "", "Shell", "JET / IONITY", "easyjet"]) {
+    assert.deepEqual(await attempt(label),[]);
+  }
+});
+
 void test("a changed capacity needs a complete current breakdown by CCS rating",async()=>{
   const url="https://app.pumpapp.co/de/ladestation-jet-guenzburg/123";
   const group={powerKW:300,total:4,free:2,equipment:"CCS 300 kW",label:"2/4 frei"};
@@ -334,7 +347,7 @@ void test("hosted counter accepts an isolated spelling and a same-number Shell r
     outlets:["11","12","21","22"].map(n=>({evseId:"DETNMEGL490113470"+n,powerKW:360}))};
   const site:ResearchSite={...jet,brand:"shell",street:"Oesselser Str.",houseNumber:"15A",city:"Laatzen/Gleidingen",
     postalCode:"30880",powerKW,options:[option]};
-  const counter={...web,url,free:4,total:4,label:"360 kW 4/4 verfügbar",streetAddress:"OESSELER STR. 15A",
+  const counter={...web,operatorLabel:"Shell Recharge",url,free:4,total:4,label:"360 kW 4/4 verfügbar",streetAddress:"OESSELER STR. 15A",
     city:"LAATZEN / GLEIDINGEN",postalCode:"30880"};
   const attempt=(data:Partial<ResearchSite>={},change:Partial<typeof counter>={},open=short)=>
     research(Response.json(envelope([{...claim,web:{...counter,...change}}],[open])),[{...site,...data}]);
@@ -362,4 +375,5 @@ void test("hosted search receives usable public ID spellings for missing states 
   assert.ok(body.includes("DE*EWE*E012904S03*01"));
   assert.ok(body.includes("DE*TNM*EGL49*01*2206*01*1"));
   assert.ok(body.includes("reissued"));
+  assert.match(body,/"tool_choice":"auto"/u);
 });

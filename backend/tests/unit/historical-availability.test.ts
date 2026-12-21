@@ -180,3 +180,83 @@ void test("additional profiles preserve the separate preferred selection and rou
     assert.deepEqual(scenarios[name], { ...scenarios.TripAugsburg, progressKM: km, available: 2 });
   }
 });
+
+void test("excluded stops and wrong carriageways cannot earn complete coverage", () => {
+  const aral = operator("BP Europa SE", "85051 Ingolstadt Fauststraße 3", 4, 2);
+  const enbw = operator("EnBW", "85053 Ingolstadt Eriagstraße 13", 2, 0);
+  const wrong = { ...operator("Autostrom plus GmbH", "86497 Horgau Herpfenried 0", 6, 5), latitude: 48.409611 };
+  const report = reviewJourney({
+    FaustWest300: ride("FaustWest300", [enbw], [aral]),
+    A8West6: ride("A8West6", [wrong]),
+  }, alwaysRun);
+  assert.match(report.audit.get("FaustWest300")!.join(), /unexpected stop/u);
+  assert.match(report.audit.get("A8West6")!.join(), /carriageway/u);
+  assert.equal(totals(report.required).invalid, 1);
+  assert.equal(totals(report.required.filter(s => s.operator === "EnBW")).complete, 1);
+  assert.equal(totals(report.others).invalid, 1);
+  assert.equal(totals(report.others).complete, 0);
+});
+
+void test("split and merged stops invalidate the affected parks, including the first merged site", () => {
+  const east = operator("IONITY",
+    "54533 Niederöfflingen Autobahntankstelle Eifel-Ost 0 · 54533 Niederöfflingen Eifel Ost 0", 6, 2);
+  const neighbour = operator("EnBW", "54533 Niederöffingen Autobahnraststätte Eifel Ost 0", 2, 1);
+  const north = operator("IONITY",
+    "86899 Landsberg am Lech Lechwiesen Nord 0 · 86899 Landsberg am Lech Stadtwaldstr. 1", 6, 0);
+  const landsberg = operator("EnBW", "86899 Landsberg am Lech Breslauer Str. 27", 2, 2);
+  const report = reviewJourney({
+    A1North: ride("A1North", [east], [neighbour]),
+    A96West: ride("A96West", [north, landsberg]),
+  }, alwaysRun);
+  assert.match(report.audit.get("A1North")!.join(), /split park/u);
+  assert.match(report.audit.get("A96West")!.join(), /merged/u);
+  assert.equal(totals(report.required).invalid, 4);
+  assert.equal(totals(report.required).complete, 0);
+});
+
+void test("park totals, minimums and preferred anchors affect only the offending park", () => {
+  const enbw = operator("EnBW", "86316 Friedberg Winterbruckenweg 51", 2, 1);
+  const ionity = operator("IONITY", "86316 Friedberg Winterbruckenweg 66", 16, 2);
+  const jet = operator("JET", "89312 Günzburg Lochfelbenstr. 39", 8, 6);
+  const food = ride("A8McDonalds", [jet], [enbw, ionity]);
+  const wrongTotal = ride("A8McDonalds", [jet], [enbw, operator("IONITY", ionity.address, 16, 8)]);
+  wrongTotal.parks[1]!.shown--;
+  const preferred = (ops: typeof enbw[]) => ride("A8Preferred", [jet], ops);
+  for (const [id, evidence, reason, affected] of [
+    ["A8McDonalds", food, /park-wide minimum/u, 2],
+    ["A8McDonalds", wrongTotal, /park totals/u, 2],
+    ["A8Preferred", preferred([ionity]), /missing a preferred anchor/u, 1],
+    ["A8Preferred", preferred([ionity, enbw]), /preferred anchor placed after/u, 2],
+    ["A8Preferred", preferred([enbw]), /park-wide minimum/u, 1],
+  ] as const) {
+    const report = reviewJourney({ [id]: evidence }, alwaysRun);
+    assert.match(report.audit.get(id)!.join(), reason);
+    assert.equal(totals(report.required).invalid, affected);
+    assert.equal(totals(report.required).complete, 1);
+    assert.equal(totals(report.required.filter(s => s.operator === "JET")).complete, 1);
+  }
+});
+
+void test("another provider's unknowns still fail the strict audit without invalidating the seven", () => {
+  const enbw = operator("EnBW", "86316 Friedberg Winterbruckenweg 51", 2, 1);
+  const other = operator("Fastned", "86316 Friedberg Winterbruckenweg 53", 4, 2, 1);
+  for (const rows of [[other, enbw], [enbw, other]]) {
+    const report = reviewJourney({ A8McDonalds: ride("A8McDonalds", rows) }, alwaysRun);
+    assert.match(report.audit.get("A8McDonalds")!.join(), /hidden in the app/u);
+    assert.equal(totals(report.others).hidden, 1);
+    assert.equal(totals(report.required).complete, 1);
+    assert.equal(totals(report.required).invalid, 0);
+  }
+});
+
+void test("impossible operator counts invalidate that row even if the park sums match", () => {
+  const { A8McDonalds } = examples();
+  const enbw = A8McDonalds.parks[0]!.ops[0]!;
+  enbw.blocked++;
+  enbw.api.blocked++;
+  const report = reviewJourney({ A8McDonalds }, alwaysRun);
+  assert.match(report.audit.get("A8McDonalds")!.join(), /invalid operator total/u);
+  assert.equal(totals(report.required).invalid, 1);
+  assert.equal(totals(report.required).complete, 0);
+  assert.equal(totals(report.others).complete, 1);
+});

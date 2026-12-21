@@ -29,6 +29,7 @@ interface Candidate {
   pointIds: string[];
   alternatives: readonly Alternative[];
   sameAddress: boolean;
+  registerOnly: boolean;
   direct:boolean;
   powers: number[];
 }
@@ -97,15 +98,29 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
       (!sameAddress && rows.some(row=>!near(row,first,1)))) return;
   const nearby = await sources.alternatives(rows,brand,signal).catch(()=>[]);
   const evidence = "evidence" in nearby ? nearby.evidence.filter(item=>fresh(Date.parse(item.fetchedAt),+now())) : [];
-  const alternatives = ("options" in nearby ? nearby.options : nearby).filter(option =>
+  let alternatives = ("options" in nearby ? nearby.options : nearby).filter(option =>
     (option.reviewGroup==="motorway")===!!motorway &&
     fresh(Date.parse(option.fetchedAt),+now()) && option.outlets.length===rows.length &&
     option.outlets.every(outlet=>(outlet.observedAt===undefined ? outlet.state==="unknown" :
       Date.parse(outlet.observedAt)<=Date.parse(option.fetchedAt)) &&
       Number.isSafeInteger(outlet.powerKW) && outlet.powerKW>0));
   if (motorway && !alternatives.length) return;
-  if (alternatives.some(a=>a.reviewGroup==="renumbered" || a.reviewGroup==="reissued") &&
-      !(await reviewRenumbering(pool,projectionId,local,rows))) return;
+  const register=registerEVSEs(rows);
+  const registerOnly=alternatives.some(a=>a.reviewGroup==="renumbered" || a.reviewGroup==="reissued") &&
+    !(await reviewRenumbering(pool,projectionId,local,rows));
+  if (registerOnly) {
+    // A surviving old key vetoes the replacement, not a fresh report on
+    // that exact public ID. Ambiguous register keys still veto both.
+    if (rows.length!==local.length || register.length!==rows.length || keys.length!==rows.length) return;
+    const unique=await pool.query(`
+      SELECT 1 WHERE NOT nextstop.register_quarantine_key_conflict($1,$2::text[])
+        AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
+          AND p.canonical_evse_identity=ANY($2) AND NOT p.charging_point_id=ANY($3::uuid[]))
+        AND NOT EXISTS (SELECT FROM nextstop.projection_conflicts c WHERE c.projection_id=$1
+          AND c.canonical_evse_identity=ANY($2))`,[projectionId,keys,rows.map(r=>r.id)]);
+    if (unique.rowCount!==1) return;
+    alternatives=[];
+  }
   const options = alternatives.map(({operator,address,city,postalCode,meters,outlets,reviewGroup})=>({
     ...(reviewGroup && {reviewGroup}),
     operator,address,city,postalCode,meters,powerKW:outlets.map(o=>o.powerKW).sort((a,b)=>a-b),
@@ -116,28 +131,33 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   const side=motorwayEvidence(rows);
   const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number ?? "",
     ...(side && {serviceArea:side.own.street}),
-    operator:first.operator,register:registerEVSEs(rows),
+    operator:first.operator,register,
     ...(!sameAddress && {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
-    evidence:evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
+    evidence:registerOnly ? [] : evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
     ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, powerKW: rows.map(row => row.power).sort((a,b) => a-b), options };
   const complete=local.every(row=>rows.includes(row) || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
     !row.connectors.some(c=>c.sourceValue===registerCCS));
   return {key,site,pointIds:rows.map(row => row.id),powers:rows.map(row=>row.power),alternatives,
     direct:complete && unambiguous(rows,site,sameAddress),
-    sameAddress:sameAddress && !rows.some(row=>row.directional) && complete};
+    registerOnly,sameAddress:sameAddress && !rows.some(row=>row.directional) && complete};
 }
 
 async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sources: ResearchSources,
-  signal: AbortSignal, replies: Map<string,object>, now:()=>Date) {
+  signal: AbortSignal, replies: Map<string,object>, now:()=>Date, report:(error:unknown)=>void) {
   const candidates: Candidate[] = [];
   // Keep the worker's transfer limit. Leave time for one shared model request.
   const lookup = AbortSignal.any([signal,AbortSignal.timeout(10_000)]);
   for (const {anchor,key} of task.sites) {
     if (!keys.has(key)) continue;
     signal.throwIfAborted();
-    const item = await candidate(pool, task.projectionId, anchor, key, candidates.length,sources,lookup,now);
-    if (item) candidates.push(item);
+    try {
+      const item = await candidate(pool, task.projectionId, anchor, key, candidates.length,sources,lookup,now);
+      if (item) candidates.push(item);
+    } catch {
+      signal.throwIfAborted();
+      report(new Error("Station candidate lookup failed."));
+    }
   }
   if (!candidates.length || signal.aborted) return;
   const unresolved=candidates.filter(item=>{
@@ -156,6 +176,8 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
     const {web,choice,updates} = proposal;
+    if (candidate.registerOnly && (web || choice!==null || !updates?.length ||
+        updates.some(u=>!site.register?.some(r=>r.evseId===u.evseId)))) continue;
     if (alternatives.some(a=>a.reviewGroup) && (web || updates?.length || choice===null)) continue;
     if (updates?.length && !web) {
       // Only a vetted, one-to-one inventory can supply the other states.
@@ -213,7 +235,7 @@ export async function publishPreferredSites(pool: Pool, task: PreferredTask, sou
   const remaining = finishBy - +now() - siteStatusLimits.publicationReserveMilliseconds;
   try {
     if (sources && +started < task.deadline && remaining > 0) {
-      await collect(pool,task,claimed,sources,AbortSignal.timeout(remaining),replies,now);
+      await collect(pool,task,claimed,sources,AbortSignal.timeout(remaining),replies,now,report);
     }
   } catch {
     report(new Error("Station research could not be completed."));

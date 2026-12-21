@@ -45,9 +45,12 @@ interface Seen extends SiteObservation {
 function checkStops(route: Scenario, seen: Seen[], issues: string[]) {
   const { parks, exclude, horgau } = expectations[route];
   for (const address of exclude ?? []) {
-    if (seen.some(r => r.addresses.includes(addressKey(address)))) issues.push("unexpected stop at " + address);
+    const excluded = seen.filter(r => r.addresses.includes(addressKey(address)));
+    for (const site of excluded) site.invalid = true;
+    if (excluded.length) issues.push("unexpected stop at " + address);
   }
   const distinct = new Set<number>();
+  const invalidRanks = new Set<number>();
   for (const group of parks) {
     const ranks = new Set<number>();
     for (const [operator, address, total] of group) {
@@ -68,15 +71,18 @@ function checkStops(route: Scenario, seen: Seen[], issues: string[]) {
       if (horgau && (typeof site.latitude !== "number" || (horgau === "north"
         ? !(site.latitude > 48.412 && site.latitude < 48.413)
         : !(site.latitude > 48.409 && site.latitude < 48.410)))) {
+        site.invalid = true;
         issues.push(label + " expected the " + horgau + " carriageway");
       }
     }
     if (ranks.size > 1) issues.push("split park: " + group.map(row => row[1]).join(", "));
     for (const rank of ranks) {
+      if (ranks.size > 1 || distinct.has(rank)) invalidRanks.add(rank);
       if (distinct.has(rank)) issues.push("distinct sites merged at stop " + rank);
       distinct.add(rank);
     }
   }
+  for (const site of seen) if (invalidRanks.has(site.rank)) site.invalid = true;
 }
 
 function preferred(name: string) {
@@ -117,7 +123,14 @@ export function auditRoute(route: Scenario, report: unknown, observe?: Observe):
         park.m < min! * 1000 || park.m > max! * 1000) issues.push(label + " unexpected rank or driving distance");
     if (count(park.m)) previous = park.m;
     if (park.food !== food || park.preferred !== spec.preferred) issues.push(label + " wrong grouping");
-    const contextValid = searchValid && issues.length === beforePark;
+    // A structural failure affects every operator in this park. Unknown
+    // statuses are findings on a single row, even when they are hidden.
+    const members: Seen[] = [];
+    let parkValid = searchValid && issues.length === beforePark;
+    const failPark = (message: string) => {
+      parkValid = false;
+      issues.push(message);
+    };
     const names = new Set<string>();
     let raw = 0, shown = 0, eligible = 0;
     const operators: unknown[] = park.ops;
@@ -136,10 +149,10 @@ export function auditRoute(route: Scenario, report: unknown, observe?: Observe):
       }
       const beforeOperator = issues.length;
       const where = label + " " + row.name + " at " + row.address;
-      if (names.has(row.name)) issues.push(where + " duplicate operator");
+      if (names.has(row.name)) failPark(where + " duplicate operator");
       names.add(row.name);
       if (!preferred(row.name)) sawAlternative = true;
-      else if (spec.preferred && sawAlternative) issues.push(where + " preferred anchor placed after an alternative");
+      else if (spec.preferred && sawAlternative) failPark(where + " preferred anchor placed after an alternative");
       const { api, free, blocked, unknown } = row;
       if (!record(api) || api.complete !== true || api.required !== row.raw || api.total !== row.raw ||
           api.free !== free || api.blocked !== blocked || api.unknown !== unknown) {
@@ -152,9 +165,9 @@ export function auditRoute(route: Scenario, report: unknown, observe?: Observe):
       const german = free + " frei gemeldet" + (unknownOnly ? ", " + unknown + " unbekannt" : "");
       const english = free + " reported available" + (unknownOnly ? ", " + unknown + " unknown" : "");
       if (row.text !== german && row.text !== english) issues.push(where + " incorrect or pending display text");
-      seen.push({ route, name: row.name, rank, raw: row.raw, latitude: row.latitude,
+      members.push({ route, name: row.name, rank, raw: row.raw, latitude: row.latitude,
         address: row.address, addresses: row.address.split(/[·|]/u).map(addressKey),
-        unknown, hidden: unknown > 0 && !unknownOnly, invalid: !contextValid || issues.length !== beforeOperator });
+        unknown, hidden: unknown > 0 && !unknownOnly, invalid: issues.length !== beforeOperator });
       // Count hidden unknowns too. They affect the minimum even if the UI omits them.
       if (unknown) issues.push(where + " " + unknown + "/" + row.raw + " unknown" +
         (unknownOnly ? "" : " (hidden in the app)"));
@@ -162,9 +175,11 @@ export function auditRoute(route: Scenario, report: unknown, observe?: Observe):
       shown += row.shown;
       eligible += row.free + row.unknown;
     }
-    if (park.raw !== raw || park.shown !== shown) issues.push(label + " park totals differ from operator sums");
-    if (raw < spec.points || eligible < (spec.available ?? 0)) issues.push(label + " fails the park-wide minimum");
-    if (spec.preferred && ![...names].some(preferred)) issues.push(label + " missing a preferred anchor");
+    if (park.raw !== raw || park.shown !== shown) failPark(label + " park totals differ from operator sums");
+    if (raw < spec.points || eligible < (spec.available ?? 0)) failPark(label + " fails the park-wide minimum");
+    if (spec.preferred && ![...names].some(preferred)) failPark(label + " missing a preferred anchor");
+    if (!parkValid) for (const site of members) site.invalid = true;
+    seen.push(...members);
   }
   checkStops(route, seen, issues);
   for (const site of seen) observe?.(site);

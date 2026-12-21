@@ -93,9 +93,27 @@ function isolated(rows: Rows, site: Site, nearby: GermanNearbySites) {
 const street = (value: string) => words(value).replace(/ ?str(?:asse)?(?= |$)/gu,"strasse");
 const directions = (value: string) => words(value).split(" ").filter(t => /^(?:nord|ost|süd|west)$/u.test(t));
 
-function samePlace(rows: Rows, site: Site, fullyKeyed: boolean) {
+// A hyphenated district can corroborate an otherwise identical civic address
+// for model review. Require every CCS position, including the slowest group.
+// Never rewrite either locality or relax the direct API shortcut.
+function districtInventory(rows: Rows, site: Site) {
+  const first=rows[0]!;
+  const a=first.city.trim().toLowerCase(), b=site.city.trim().toLowerCase();
+  const suffix=a.startsWith(b+"-") ? a.slice(b.length+1) : b.startsWith(a+"-") ? b.slice(a.length+1) : "";
+  if (!a || !b || !/^\p{L}{2,}$/u.test(suffix) || /^(?:nord|süd|ost|west|(?:nord|süd)(?:ost|west))$/u.test(suffix) ||
+      !/^[1-9]\d*[a-z]?$/iu.test(first.number) || site.points.length!==rows.length ||
+      site.points.some(p=>p.connector!==registerCCS) || rows.some(r=>r.city!==first.city ||
+        r.number!==first.number || r.sourceReference.motorwayServiceArea || r.connectors.length!==1 ||
+        r.connectors[0]?.sourceValue!==registerCCS || directions(r.street+" "+r.name).length ||
+        (r.key!==null && !site.points.some(p=>p.evseKey===r.key && p.powerKW===r.power)))) return false;
+  const powers=site.points.map(p=>p.powerKW).sort((x,y)=>x-y);
+  return rows.map(r=>r.power).sort((x,y)=>x-y).every((kw,i)=>kw===powers[i]);
+}
+
+function samePlace(rows: Rows, site: Site, fullyKeyed: boolean, complete=false) {
   if (site.repairedPostcode || !/^\d{5}$/u.test(site.postalCode) || !site.city || !site.address) return false;
   const first = rows[0]!;
+  const civicTown = words(first.city)===words(site.city) || (complete && !fullyKeyed && districtInventory(rows,site));
   const samePin = rows.every(row => row.latitude === site.latitude && row.longitude === site.longitude);
   if (!fullyKeyed && !samePin && rows.some(row => row.number !== first.number)) return false;
   const number = site.address.toLowerCase().trim().match(/(?:^|\s)(\d+(?:[-/]\d+)?\s*[a-z]?)$/u)?.[1];
@@ -111,7 +129,7 @@ function samePlace(rows: Rows, site: Site, fullyKeyed: boolean) {
     if (fullyKeyed || samePin) return true;
     const official = words(row.number ?? "").replaceAll(" ","");
     if (official && official !== "0" && number && official !== words(number).replaceAll(" ","")) return false;
-    return near(row,site,close) || (words(row.city) === words(site.city) &&
+    return near(row,site,close) || (civicTown &&
       street(row.street + " " + row.number) === street(site.address));
   });
 }
@@ -154,7 +172,7 @@ function inventory(rows: Rows, brand: Brand, site: Site) {
         hasCCS !== ccsKeys.has(row.key)) return;
     claimed.add(row.key);
   }
-  if (!officialCount || !samePlace(rows,site,anonymous === 0)) return;
+  if (!officialCount || !samePlace(rows,site,anonymous === 0,true)) return;
   const selected = site.points.filter(p => ccsKeys.has(p.evseKey) && (anonymous || claimed.has(p.evseKey)));
   if (selected.length !== officialCount) return;
   const floor = Math.min(...selected.map(p => p.powerKW));
@@ -184,8 +202,22 @@ function details(rows: Rows, site: Site) {
   return {address,city,postalCode,meters,operator:operatorName,providerId,locationId,sourceUrl,contentHash,fetchedAt};
 }
 
-function reported(observation: NormalizedAvailabilityObservation) {
+// A separately published CHAdeMO cable may share an anonymous CCS bay.
+// Apply the same veto as the power worker before offering any API count
+// or base for a partial web correction. Keep IDs and blocked states.
+function uncertainAuxiliary(rows: Rows, site: Site, byKey: ReadonlyMap<string,NormalizedAvailabilityObservation>) {
+  return rows.some(r=>r.key===null && r.native===null) && site.points.some(p=>{
+    if (p.connector!=="DC CHAdeMO" && !(p.connectors?.some(c=>c.sourceValue==="DC CHAdeMO") &&
+        !p.connectors.some(c=>c.sourceValue===registerCCS))) return false;
+    const reading=byKey.get(p.evseKey);
+    return !reading || !validReading(site,reading) ||
+      (reading.state!=="available" && reading.state!=="out_of_service");
+  });
+}
+
+function reported(observation: NormalizedAvailabilityObservation, uncertain: boolean) {
   const {state,observedAt} = observation;
+  if (uncertain && state==="available") return {state:"unknown"} as const;
   return {state:state === "available" || state === "unknown" ? state : "unavailable", observedAt} as const;
 }
 
@@ -220,10 +252,12 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
   const readings = await nearby.observations(site.providerId,site.locationId,site.contentHash);
   const byKey = new Map(readings.map(r => [r.providerEVSEKey,r]));
   if (byKey.size !== readings.length) return [];
+  const uncertain=uncertainAuxiliary(rows,site,byKey);
   const outlets: Alternative["outlets"][number][] = [];
   for (const point of points) {
     const observation = byKey.get(point.evseKey);
-    if (reviewGroup && (!observation || observation.state==="unknown")) return [];
+    if (reviewGroup && (!observation || observation.state==="unknown" ||
+        (uncertain && observation.state==="available"))) return [];
     // Anonymous positions need the independently checked complete inventory
     // to apply an individual web correction. A vacancy in the status feed
     // supplies neither a timestamp nor a selectable state.
@@ -234,7 +268,7 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
     if (!observation || !validReading(site,observation)) return [];
     if (brand === "allego" && rows.some(r => r.key === point.evseKey && r.native?.includes("_")) &&
         observation.nativeIdentity !== point.evseKey) return [];
-    outlets.push({ evseId:point.evseKey, powerKW:point.powerKW, ...reported(observation) });
+    outlets.push({ evseId:point.evseKey, powerKW:point.powerKW, ...reported(observation,uncertain) });
   }
   return [{...details(rows,site),outlets,...(reviewGroup && {reviewGroup}),
     ...(side && {reviewFloor:side.floor})}];
@@ -284,13 +318,14 @@ export async function identityEvidence(rows: Rows, brand: Brand, nearby: GermanN
   const readings = await nearby.observations(site.providerId,site.locationId,site.contentHash);
   const byKey = new Map(readings.map(r => [r.providerEVSEKey,r]));
   if (byKey.size !== readings.length) return [];
+  const uncertain=uncertainAuxiliary(rows,site,byKey);
   const outlets: IdentityEvidence["outlets"][number][] = [];
   for (const point of points) {
     const evseId = point.evseKey;
     const observation = byKey.get(evseId);
     if (observation && (!validReading(site,observation) || (brand === "allego" &&
         rows.some(r => r.key === evseId && r.native?.includes("_")) && observation.nativeIdentity !== evseId))) return [];
-    outlets.push({ evseId, powerKW:point.powerKW, ...(observation ? reported(observation) : { state:"unknown" }) });
+    outlets.push({ evseId, powerKW:point.powerKW, ...(observation ? reported(observation,uncertain) : { state:"unknown" }) });
   }
   return [{...details(rows,site),selectable:false,outlets}];
 }

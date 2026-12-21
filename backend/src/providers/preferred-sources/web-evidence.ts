@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { normalizeOICPEVSEIdentity } from "../../domain/evse-identity.js";
 import { maximumLocalSiteOutlets } from "../../domain/local-site-proof.js";
 import { germanGeographicMatchRadiusMeters } from "../../domain/live-provider.js";
-import { openedCitation } from "./pages.js";
+import { citationKey, domains, openedCitation, stationHint } from "./pages.js";
 import { fresh, normalized, record } from "./shared-page.js";
 import type { PowerCount, ResearchSite, SiteProposal, VerifiedOutlet } from "./types.js";
 
@@ -32,6 +32,26 @@ function fraction(label:unknown, free:number, total:number, powerKW?:number) {
   return !!counts && Number(counts[1])===free && Number(counts[2])===total;
 }
 
+// Some official tables place "Verfügbarkeit" in the header, then show
+// a CCS rating and a bare fraction in separate cells. Accept the complete
+// row only on an opened station detail page, never a list or a map index.
+function stationTable(site:ResearchSite, url:string, web:Record<string,unknown>, rating:number|undefined) {
+  if (!rating || web.live!==true || web.total!==site.powerKW.length ||
+      !Array.isArray(web.groups) || web.groups.length || typeof web.label!=="string" || web.label.length>120) return false;
+  const row=/^(?:EV-Station\s+)?(?:Verfügbarkeit|Availability)\s+CCS2?\s+\(DC\s+([1-9]\d{0,4})\s*kW\)\s+(0|[1-9]\d{0,2})\s*\/\s*([1-9]\d{0,2})$/iu.exec(web.label.trim());
+  if (!row || Number(row[1])!==rating || Number(row[2])!==web.free || Number(row[3])!==web.total) return false;
+  const {hostname,pathname}=new URL(url);
+  if (!domains[site.brand].includes(hostname)) return false;
+  const hint=stationHint(site);
+  if (hint) return citationKey(site.brand,url,site.stationNumber)===hint;
+  // Without a known station hint, require both address components and a
+  // numeric station ID. EWE uses ASCII slugs without German diacritics.
+  const slug=(text:string)=>normalized(text).normalize("NFD").replace(/\p{M}/gu,"").replace(/[^a-z0-9]+/gu,"-");
+  const base=pathname.replace(/\/[1-9]\d{0,14}$/u,"");
+  if (base===pathname || !base.endsWith("/"+slug(site.city)+"/"+slug(site.street+" "+site.houseNumber))) return false;
+  return site.brand!=="ewe" || /^\/laden-unterwegs\/ewe-go-ladestationen\/l\/[a-z0-9-]+\/[a-z0-9-]+$/u.test(base);
+}
+
 const cityName=(value:string)=>normalized(value).replace(/\s*\/\s*/gu,"/");
 const civicNumber=(street:string)=>normalized(street).match(/ (\d+[a-z]?)$/u)?.[1];
 
@@ -58,13 +78,27 @@ function powerLabel(label:unknown, power:number) {
   return matches.length===1 && Number(matches[0]?.[1])===power;
 }
 
+// A civic address on a charging map can list multiple operators, even
+// with identical power and outlet counts. Check the operator of the count.
+function matchingOperator(site:ResearchSite,url:string,label:unknown) {
+  if (domains[site.brand].includes(new URL(url).hostname)) return true;
+  if (typeof label!=="string" || !label.trim() || label.length>120) return false;
+  const name=normalized(label);
+  if (site.operator && name===normalized(site.operator)) return true;
+  if (site.brand==="other") return false;
+  if (site.brand==="ewe" && name==="de*ewe") return true;
+  const words=name.split(/[^\p{L}\p{N}]+/u);
+  return words.includes(site.brand) && !Object.keys(domains).some(b=>b!==site.brand && words.includes(b));
+}
+
 export function stationReport(web:unknown,site:ResearchSite,opened:Set<string>,now:number):SiteProposal["web"] {
   if (!record(web)) return;
   const ref=citation(web,site,opened,now);
+  if (!ref || !matchingOperator(site,ref.url,web.operatorLabel)) return;
   const {free,total}=web;
   const rating=new Set(site.powerKW).size===1 ? site.powerKW[0] : undefined;
-  if (!ref || !stationAddress(site,web) || !integer(total) || !total ||
-      !integer(free,total) || !fraction(web.label,free,total,rating)) return;
+  if (!stationAddress(site,web) || !integer(total) || !total ||
+      !integer(free,total) || !(fraction(web.label,free,total,rating) || stationTable(site,ref.url,web,rating))) return;
   if (!Array.isArray(web.groups)) return;
   if (web.groups.length===0) {
     if (total!==site.powerKW.length) return;

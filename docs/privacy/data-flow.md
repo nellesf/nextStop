@@ -141,7 +141,8 @@ with gaps in their availability. Each site has a temporary label in hash
 order. The input includes the public operator and brand, station address
 (including alternate public address labels at the same pin),
 full CCS power list and preferred domains. A URL hint can include a public
-Shell station number or a JET address.
+Shell station number or a JET address. The instructions include the worker's
+UTC request time and the maximum age of a dated snapshot.
 
 The worker can supply normalized public EVSE identifiers and ratings from
 the register. Nearby API options include operator, address, distance

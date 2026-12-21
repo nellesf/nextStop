@@ -12,7 +12,7 @@ import type { GermanNearbySites } from "../../src/providers/mobilithek/nearby-si
 import { relayBase } from "../../src/providers/mobilithek/sources.js";
 import { alternatives } from "../../src/providers/preferred-sources/alternatives.js";
 import { reviewMotorwayGroup } from "../../src/providers/preferred-sources/review-groups.js";
-import type { ResearchSite } from "../../src/providers/preferred-sources/types.js";
+import type { ResearchSite, SiteProposal } from "../../src/providers/preferred-sources/types.js";
 
 // Public equipment and coordinates from the 2026-11-12 BNetzA register and
 // the 2026-12-21 MobiData BW neighbourhoods (EWE Go and EnBW). Synthetic
@@ -81,12 +81,13 @@ function page(siteInventories:GermanSiteInventory[]):GermanNearbySites {
   }};
 }
 interface Receipt {qualityTier?:string;status?:{reviewGroup?:string;reviewFloor?:number};pointIds?:string[]}
-async function run(rows:PowerRegisterOutlet[],sites:GermanSiteInventory[],accept=true,clean=true) {
+async function run(rows:PowerRegisterOutlet[],sites:GermanSiteInventory[],accept=true,clean=true,proposal?:SiteProposal,unique=true) {
   const model:ResearchSite[]=[];
   let payload="";
   const pool={query:(sql:string,args:unknown[])=>{
     if (sql.includes("RETURNING receipt_key")) return Promise.resolve({rowCount:1,rows:[{key:"one"}]});
-    if (sql.includes("register_quarantine_key_conflict")) return Promise.resolve({rowCount:clean ? 1 : 0});
+    if (sql.includes("verified_site_bindings")) return Promise.resolve({rowCount:clean ? 1 : 0});
+    if (sql.includes("register_quarantine_key_conflict")) return Promise.resolve({rowCount:unique ? 1 : 0});
     if (sql.includes("normalized_charging_locations")) return Promise.resolve({rows});
     if (sql.includes("SET payload")) payload=String(args[0]);
     return Promise.resolve({});
@@ -94,11 +95,12 @@ async function run(rows:PowerRegisterOutlet[],sites:GermanSiteInventory[],accept
   await publishPreferredSites(pool,{providerId:"preferred_sources",projectionId:"test",receiptKey:"round",
     deadline:+now+15000,sites:[{anchor:rows[0]!.location,key:"one"}]},{
       reserve:()=>Promise.resolve(true),alternatives:(outlets,brand)=>alternatives(outlets,brand,page(sites)),
-      research:items=>{model.push(...items);return Promise.resolve(accept ? items.map(s=>({key:s.key,choice:0})) : []);},
+      research:items=>{model.push(...items);return Promise.resolve(accept ? items.map(s=>proposal ?? {key:s.key,choice:0}) : []);},
     },now,()=>now,e=>{throw e;});
   const reply=(JSON.parse(payload) as {one:Receipt}).one;
   const ids=reply.pointIds ?? [];
   const row:AvailabilityRow={
+    researchStates:rows.map(r=>({evseId:r.key,state:"unknown"})),
     id:"candidate",operatorName:rows[0]!.operator,total:ids.length,researchPoints:ids,knownAvailable:0,knownUnavailable:0,
     observedAt:null,staleReportAt:null,voltage800:0,reported800:0,swissObservedAt:null,swissEVSEKey:null,
     refreshSiteIds:[],powerGroupSiteIds:[],siteRefreshPending:false,siteRetryAt:null,missingStatusSiteIds:[],
@@ -178,4 +180,45 @@ void test("renumbering never accepts duplicate, absent, malformed or conflicting
   const observations=await nearby.observations("ewe_go","393200");
   assert.deepEqual(await alternatives(kamen,"ewe",{...nearby,observations:()=>Promise.resolve(observations.map((o,i)=>
     i===0 ? {...o,state:"unknown" as const} : o))}),[]);
+});
+
+void test("a retained old key permits only verified updates for unambiguous original public IDs",async()=>{
+  const url="https://www.ewe-go.de/standorte/kamen",contentHash="d".repeat(64);
+  const update={evseId:kamen[0]!.key!,state:"available" as const,powerKW:400,url,observedAt:fetchedAt,contentHash};
+  const proposal={key:"s0",choice:null,updates:[update]};
+  const {model,read,reply}=await run(kamen,[ewe],true,false,proposal);
+  assert.deepEqual(model[0]?.options,[]);
+  assert.deepEqual(model[0]?.evidence,[]);
+  assert.equal(model[0]?.register?.length,6);
+  assert.equal(reply.qualityTier,"web");
+  assert.equal(read(300)?.knownAvailable,1);
+  assert.equal(read(300)?.researchURL,url);
+  assert.deepEqual((await run(kamen,[ewe],true,false,proposal,false)).model,[]);
+  assert.deepEqual((await run(kamen,[ewe],true,false,{...proposal,
+    updates:[{...update,evseId:ewe.points[0]!.evseKey}]})).reply,{});
+  assert.deepEqual((await run(kamen,[ewe],true,false,{key:"s0",choice:null,
+    web:{total:6,free:6,url,observedAt:fetchedAt,contentHash}})).reply,{});
+});
+
+void test("a failed SQL lookup leaves other station reviews intact and reports no raw error",async()=>{
+  const errors:string[]=[];
+  let payload="";
+  const sites=[{anchor:"broken",key:"failed"},{anchor:kamen[0]!.location,key:"healthy"}];
+  const pool={query:(sql:string,args:unknown[])=>{
+    if (sql.includes("RETURNING receipt_key")) return Promise.resolve({rowCount:2,rows:sites});
+    if (sql.includes("normalized_charging_locations")) return args[1]==="broken"
+      ? Promise.reject(new Error("private database detail")) : Promise.resolve({rows:kamen});
+    if (sql.includes("register_quarantine_key_conflict")) return Promise.resolve({rowCount:1});
+    if (sql.includes("SET payload")) payload=String(args[0]);
+    return Promise.resolve({});
+  }} as unknown as Pool;
+  await publishPreferredSites(pool,{providerId:"preferred_sources",projectionId:"test",receiptKey:"round",
+    deadline:+now+15000,sites},{
+      reserve:()=>Promise.resolve(true),alternatives:(outlets,brand)=>alternatives(outlets,brand,page([ewe])),
+      research:()=>Promise.resolve([{key:"s0",choice:0}]),
+    },now,()=>now,e=>errors.push(String(e)));
+  const replies=JSON.parse(payload) as {failed:Receipt;healthy:Receipt};
+  assert.deepEqual(replies.failed,{});
+  assert.equal(replies.healthy.qualityTier,"reviewed_api");
+  assert.deepEqual(errors,["Error: Station candidate lookup failed."]);
 });
