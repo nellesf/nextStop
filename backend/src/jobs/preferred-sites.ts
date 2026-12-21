@@ -10,6 +10,8 @@ import { researchBrand } from "../domain/research-brands.js";
 import { registerSiteOutlets } from "../persistence/german-site-discovery.js";
 import type { PowerRegisterOutlet } from "../domain/local-site-power.js";
 import { registerEVSEs, type Alternative, type IdentityEvidence } from "../providers/preferred-sources/alternatives.js";
+import { motorwayEvidence, reviewMotorwayGroup } from "../providers/preferred-sources/review-groups.js";
+import { reviewRenumbering } from "../persistence/renumbered-site-review.js";
 import { fresh, normalized } from "../providers/preferred-sources/shared-page.js";
 import type { ResearchSite, SiteProposal } from "../providers/preferred-sources/types.js";
 
@@ -36,7 +38,7 @@ interface Candidate {
 // proof here before bypassing review. Anonymous points never receive an ID.
 function unambiguous(rows:readonly PowerRegisterOutlet[], site:ResearchSite, sameAddress:boolean) {
   const option=site.options[0], ids=site.register ?? [];
-  if (!option || site.options.length!==1 || option.unknown!==0 || option.postalCode!==site.postalCode ||
+  if (!option || option.reviewGroup || site.options.length!==1 || option.unknown!==0 || option.postalCode!==site.postalCode ||
       !option.outlets || option.outlets.length!==rows.length || !Number.isSafeInteger(option.meters) ||
       option.meters<0 || option.meters>germanLiveSiteMatchRadiusMeters ||
       option.free+option.blocked!==rows.length || option.powerKW.some((p,i)=>site.powerKW[i]!==p) ||
@@ -61,11 +63,16 @@ function inventoryReceipt(candidate:Candidate,choice:number,qualityTier:"direct_
   const {pointIds,powers,alternatives,site}=candidate;
   const item=alternatives[choice], option=site.options[choice];
   if (!item || !option || option.unknown!==0 || option.free+option.blocked!==pointIds.length ||
+      (item.reviewGroup && qualityTier!=="reviewed_api") ||
       !fresh(Date.parse(item.fetchedAt),now)) return;
+  const times=item.outlets.flatMap(o=>o.observedAt ? [Date.parse(o.observedAt)] : []);
+  if (times.length!==pointIds.length || !times.every(Number.isFinite)) return;
   return {pointIds,source:site.brand,qualityTier,status:{total:pointIds.length,
+    ...(item.reviewGroup && {reviewGroup:item.reviewGroup}),
+    ...(item.reviewFloor!==undefined && {reviewFloor:item.reviewFloor}),
     free:option.free,powerKW:option.powerKW,originalPowers:powers,outlets:item.outlets,fetchedAt:item.fetchedAt,
     providerId:item.providerId,locationId:item.locationId,contentHash:item.contentHash,sourceUrl:item.sourceUrl,
-    observedAt:new Date(Math.max(...item.outlets.map(o=>Date.parse(o.observedAt)))).toISOString()}};
+    observedAt:new Date(Math.max(...times)).toISOString()}};
 }
 
 // Reconstruct public equipment here. Never send a search, coordinates, keys,
@@ -79,7 +86,8 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
       !/^\d{5}$/u.test(first.postal)) return;
   const brand = researchBrand(first.operator);
   if (!brand) return;
-  const rows = local.filter(row => row.connectors.some(c => c.sourceValue === registerCCS &&
+  const motorway = reviewMotorwayGroup(local,first);
+  const rows = motorway ?? local.filter(row => row.connectors.some(c => c.sourceValue === registerCCS &&
     c.maximumPowerKW === row.power) && near(first,row,germanLiveSiteMatchRadiusMeters));
   if (!rows.includes(first) || rows.some(row=>row.postal!==first.postal || row.city!==first.city)) return;
   const keys = rows.flatMap(row => row.key ? [row.key] : []);
@@ -90,16 +98,24 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   const nearby = await sources.alternatives(rows,brand,signal).catch(()=>[]);
   const evidence = "evidence" in nearby ? nearby.evidence.filter(item=>fresh(Date.parse(item.fetchedAt),+now())) : [];
   const alternatives = ("options" in nearby ? nearby.options : nearby).filter(option =>
+    (option.reviewGroup==="motorway")===!!motorway &&
     fresh(Date.parse(option.fetchedAt),+now()) && option.outlets.length===rows.length &&
-    option.outlets.every(outlet=>Date.parse(outlet.observedAt)<=Date.parse(option.fetchedAt) &&
+    option.outlets.every(outlet=>(outlet.observedAt===undefined ? outlet.state==="unknown" :
+      Date.parse(outlet.observedAt)<=Date.parse(option.fetchedAt)) &&
       Number.isSafeInteger(outlet.powerKW) && outlet.powerKW>0));
-  const options = alternatives.map(({operator,address,city,postalCode,meters,outlets})=>({
+  if (motorway && !alternatives.length) return;
+  if (alternatives.some(a=>a.reviewGroup==="renumbered" || a.reviewGroup==="reissued") &&
+      !(await reviewRenumbering(pool,projectionId,local,rows))) return;
+  const options = alternatives.map(({operator,address,city,postalCode,meters,outlets,reviewGroup})=>({
+    ...(reviewGroup && {reviewGroup}),
     operator,address,city,postalCode,meters,powerKW:outlets.map(o=>o.powerKW).sort((a,b)=>a-b),
     outlets:outlets.flatMap(({evseId,powerKW,state})=>evseId ? [{evseId,powerKW,state}] : []),
     free:outlets.filter(o=>o.state==="available").length,blocked:outlets.filter(o=>o.state==="unavailable").length,
     unknown:outlets.filter(o=>o.state==="unknown").length,
   }));
+  const side=motorwayEvidence(rows);
   const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number ?? "",
+    ...(side && {serviceArea:side.own.street}),
     operator:first.operator,register:registerEVSEs(rows),
     ...(!sameAddress && {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
     evidence:evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
@@ -140,6 +156,7 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
     const {web,choice,updates} = proposal;
+    if (alternatives.some(a=>a.reviewGroup) && (web || updates?.length || choice===null)) continue;
     if (updates?.length && !web) {
       // Only a vetted, one-to-one inventory can supply the other states.
       // Without one, the API can still patch directly identified register points.

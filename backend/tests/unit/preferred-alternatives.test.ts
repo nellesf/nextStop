@@ -253,3 +253,15 @@ void test("research cannot relax source identity, geographic exclusion, directio
   }
   assert.deepEqual(await identityEvidence(keyed.map(r=>({...r,directional:true})),"allego",reply),[]);
 });
+
+void test("Holzwickede retains all six public IDs for individual review without inventing timestamps",async()=>{
+  const points=["0101","0102","0201","0202","0301","0302"].map(n=>point("DEEWEE012904S"+n,300));
+  const rows=points.map((_,i)=>({...row(String(i)),operator:"EWE Go GmbH",street:"Wilhelmstraße",number:"2",
+    city:"Holzwickede",postal:"59439"}));
+  const site={...allego,points,providerId:"ewe_go" as const,operatorName:"DE*EWE",address:"Wilhelmstraße 2",
+    city:"Holzwickede",postalCode:"59439"};
+  const [option]=await alternatives(rows,"ewe",page(site,readings(site).slice(0,4)));
+  assert.equal(option?.outlets.length,6);
+  assert.deepEqual(option?.outlets.slice(-2),points.slice(-2).map(p=>({evseId:p.evseKey,powerKW:300,state:"unknown"})));
+  assert.deepEqual(await alternatives(rows,"ewe",page(site,[])),[]);
+});

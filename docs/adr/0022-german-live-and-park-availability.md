@@ -128,11 +128,32 @@ in production. Other operators and Switzerland retain their existing sources.
   updates and linked to the applicable inventory. Check the reported state
   label and require explicit CCS equipment evidence for a changed kW value.
   Keep unaffected readings where their identity is established.
+- For any participating operator, ask the model to resolve ambiguous
+  assignments using the most likely match supported by the public evidence.
+  Keep the confidence decision separate from the availability count. Only
+  an actual current report supplies that count. The following aggregate
+  options require an explicit model choice and are scoped to one search.
+  - A wholly replaced ID series needs an isolated matching operator,
+    numbered address and complete CCS stock within 50 m. Check all old IDs
+    for continued use, conflicting claims and quarantine. Preserve issuer
+    validation for known ID migrations. Compare both sets with the power
+    floor at read time and reject a partial selection on either side.
+  - A separately proven upper CCS group needs a coincident operator pin,
+    independent evidence for both named carriageways, matching fast
+    equipment and no competing site. Exclude the opposite carriageway
+    and all slower outlets. A lower threshold invalidates this receipt.
+  - Keep missing status rows in an otherwise proven inventory as unknown
+    without fabricating an observation time. An individual report can
+    repair those rows only by the public ID in that inventory.
 - For a web aggregate require the same unambiguous numbered station address
   and an explicit free fraction. A change to capacity or ratings requires
   exhaustive CCS groups, one per distinct rating, with equipment and free
   fraction labels. Both group totals and group free counts must sum to
   the station values. Never infer per-EVSE states from a station count.
+  A second spelling supplied by one isolated API inventory is usable
+  within 50 m with the same house number, postcode, CCS count and ratings.
+  Accept equivalent localised Shell redirects only for the same numeric
+  station on its official origin. Keep the actual opened URL.
 - Require a validated public HTTPS source URL from a completed hosted page
   action for each web report. Reject ambiguous reuse across stations.
   A search result snippet or a count of installed connectors is insufficient.
@@ -285,6 +306,14 @@ threshold. No new bulk download or anonymous EVSE identity is required.
   alone establishes no free or occupied state. In Merklingen this makes the
   16 × 350 kW and 8 × 400 kW group selectable without transferring individual
   identifiers. A 400 kW search must use only the latter eight readings.
+- When a local publisher page contains extra equipment, preserve its full
+  identity, hash and conflict checks. An isolated Allego subset must have
+  every registered CCS ID matched at the same pin. At an isolated Aral
+  pulse site with anonymous positions, require one uniform rating on the
+  complete CCS set, matching civic address and count. A municipality can
+  also name its district. Additional lower-rated CHAdeMO entries do not
+  contribute CCS positions. Revalidate each selection at search time before
+  using the corrected ratings, including downward changes.
 
 #### Single register pin and a direct publisher (owner decision, 2026-12-20)
 

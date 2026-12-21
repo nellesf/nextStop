@@ -39,8 +39,24 @@ export function sourceURL(brand: ResearchSite["brand"], value: unknown, stationN
   const owner = Object.entries(domains).find(([,names])=>names.includes(host))?.[0];
   if (owner && owner!==brand) return;
   if (owner === "shell") {
-    const id = /^\/de\/fuel\/(\d{6,12})(?:-[a-z0-9-]+)?(?:\/de_DE)?$/u.exec(path)?.[1];
+    const id = /^\/de\/fuel\/(\d{6,12})(?:-[a-z0-9-]+)?(?:\/[a-z]{2}_[A-Z]{2})?$/u.exec(path)?.[1];
     if (!id || (stationNumber && id !== stationNumber)) return;
   } else if (owner === "jet" && !/^\/tankstellen\/[a-z0-9-]+\/[a-z0-9-]+$/u.test(path)) return;
   return url.origin + path;
+}
+
+// Shell redirects a station number to a localised path. Only the same
+// numeric station on the same operator origin is an equivalent citation.
+export function citationKey(brand: ResearchSite["brand"], value:unknown, stationNumber?:string) {
+  const link=sourceURL(brand,value,stationNumber);
+  return link?.match(/^https:\/\/find\.shell\.com\/de\/fuel\/\d+(?=[-/]|$)/u)?.[0] ?? link;
+}
+
+export function openedCitation(site:ResearchSite, value:unknown, opened:ReadonlySet<string>) {
+  const key=citationKey(site.brand,value,site.stationNumber);
+  if (!key) return;
+  for (const raw of opened) {
+    if (citationKey(site.brand,raw,site.stationNumber)===key) return sourceURL(site.brand,raw,site.stationNumber);
+  }
+  return undefined;
 }

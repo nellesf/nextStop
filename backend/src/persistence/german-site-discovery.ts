@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import type { SingleSiteTask } from "../application/site-status-task.js";
 import { germanLiveSiteMatchRadiusMeters as radius, type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
-import { maximumLocalSiteOutlets, provenPowerFloor, provesLocalSite, uniqueLocalSite, type RegisterOutlet } from "../domain/local-site-proof.js";
-import { correctedLocalRegister, type PowerRegisterOutlet } from "../domain/local-site-power.js";
+import { isolatedLocalSite, maximumLocalSiteOutlets, provenPowerFloor, provesLocalSite, uniqueLocalSite, type RegisterOutlet } from "../domain/local-site-proof.js";
+import { correctedLocalRegister, selectedCCSPower, type PowerRegisterOutlet, type PowerSelection } from "../domain/local-site-power.js";
 import { partialOutlets, siteReadingKeys } from "../domain/partial-inventory.js";
 import { bundesnetzagenturDescriptor } from "../providers/bundesnetzagentur/descriptor.js";
 import { germanRetailBrands } from "../providers/mobilithek/german-retail-brands.js";
@@ -135,12 +135,27 @@ function allowed(rows: RegisterOutlet[], site: GermanSiteInventory) {
 }
 
 function response(site: GermanSiteInventory, rows: RegisterOutlet[], readings: readonly NormalizedAvailabilityObservation[],
-  at: Date, corrected?: readonly RegisterOutlet[]) {
+  at: Date, corrected?: readonly RegisterOutlet[], selection?: PowerSelection) {
   const byKey = new Map(readings.map(observation=>[observation.providerEVSEKey,observation]));
   if (byKey.size!==readings.length) return {};
-  if (corrected) {
+  if (selection || corrected) {
     const keys = siteReadingKeys(site);
     if (readings.some(o=>o.sourceReference.providerId!==site.providerId || !keys.has(o.providerEVSEKey))) return {};
+  }
+  if (selection) {
+    for (const point of selection.points) {
+      const observation = byKey.get(point.evseKey);
+      if (site.operatorName==="Allego" && (!observation || observation.nativeIdentity!==point.evseKey ||
+          observation.sourceReference.sourceRecordId!==point.evseKey || observation.sourceReference.removed ||
+          observation.sourceReference.conflictingObservations?.length)) return {};
+    }
+    // Unknown or busy auxiliary outlets may share a CCS parking position.
+    const uncertain = site.points.some(p=>p.connector==="DC CHAdeMO" &&
+      !["available","out_of_service"].includes(byKey.get(p.evseKey)?.state ?? "unknown"));
+    if (uncertain) for (const [key,observation] of byKey) if (observation.state==="available") byKey.delete(key);
+    site = {...site,points:selection.points};
+    rows = [...selection.rows];
+    corrected = selection.corrected;
   }
   const floor = corrected ? 0 : provenPowerFloor(rows,site);
   if (floor===undefined) return {};
@@ -186,12 +201,16 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
   let removed: Removal | undefined;
   if (prior && rows && prior.register_hash===digest(rows,prior.inventory.powerCorrected)) {
     const site = prior.inventory;
-    const corrected = site.powerCorrected && correctedLocalRegister(rows,site,bundesnetzagenturDescriptor.id,now());
-    if ((site.powerCorrected ? !corrected : provenPowerFloor(rows,site)===undefined) ||
-        !allowed(rows,site) || await conflicts(pool,task,rows,site,!!corrected,site.removed)) return {};
+    const at = now();
+    const corrected = site.powerCorrected && correctedLocalRegister(rows,site,bundesnetzagenturDescriptor.id,at);
+    const selection = site.powerCorrected && !corrected
+      ? selectedCCSPower(rows,anchorLocationId,site,bundesnetzagenturDescriptor.id,at) : undefined;
+    if ((site.powerCorrected ? !corrected && !selection : provenPowerFloor(rows,site)===undefined) ||
+        !allowed(rows,site) || await conflicts(pool,task,selection ? [...selection.rows] : rows,site,
+          !!site.powerCorrected,site.removed)) return {};
     try {
       const current = await client.read(site.providerId,site.locationId,signal,site.contentHash);
-      return response(site,rows,current,now(),corrected);
+      return response(site,rows,current,now(),corrected,selection);
     } catch (error) {
       if (!needsRediscovery(error)) throw error;
       report(error);
@@ -221,17 +240,31 @@ export async function readGermanSite(pool: Pool, task: GermanTask, client: Germa
     const effective = correctedLocalRegister(currentRows,candidate,bundesnetzagenturDescriptor.id,at);
     if (effective) corrections.set(candidate,effective);
   }
-  const site = uniqueLocalSite(anchor,currentRows,nearby.siteInventories,nearby.geographicClaims,corrections);
-  if (!site || !allowed(currentRows,site) || await conflicts(pool,task,currentRows,site,corrections.has(site),removed)) return {};
+  let site = uniqueLocalSite(anchor,currentRows,nearby.siteInventories,nearby.geographicClaims,corrections);
+  let selection: PowerSelection | undefined;
+  if (!site && !corrections.size && !removed) {
+    for (const candidate of nearby.siteInventories) {
+      const proof = selectedCCSPower(currentRows,anchorLocationId,candidate,bundesnetzagenturDescriptor.id,at);
+      if (!proof || !isolatedLocalSite(anchor,proof.rows,candidate,nearby.siteInventories,nearby.geographicClaims,true)) continue;
+      if (selection) return {};
+      site = candidate;
+      selection = proof;
+    }
+  }
+  if (!site || !allowed(currentRows,site) || await conflicts(pool,task,selection ? [...selection.rows] : currentRows,
+      site,corrections.has(site) || !!selection,removed)) return {};
   const corrected = corrections.get(site);
   const readings = await nearby.observations(site.providerId,site.locationId,site.contentHash);
   signal.throwIfAborted();
+  const result = response(site,currentRows,readings,now(),corrected,selection);
+  if (selection && !("localSite" in result)) return {};
   // Only public structural evidence survives this search. Never promote a
   // neighbourhood to the national claims or to the static capacity projection.
   await pool.query(`INSERT INTO nextstop.verified_site_bindings(anchor_id,register_hash,inventory,verified_at)
     VALUES ($1,$2,$3,$4) ON CONFLICT(anchor_id) DO UPDATE SET
       register_hash=excluded.register_hash,inventory=excluded.inventory,verified_at=excluded.verified_at
     WHERE nextstop.verified_site_bindings.verified_at<=excluded.verified_at`,
-  [anchorLocationId,digest(currentRows,!!corrected),JSON.stringify({...site,supersedes:planned,removed,...(corrected && {powerCorrected:true})}),nearby.fetchedAt]);
-  return response(site,currentRows,readings,now(),corrected);
+  [anchorLocationId,digest(currentRows,!!corrected || !!selection),
+    JSON.stringify({...site,supersedes:planned,removed,...((corrected || selection) && {powerCorrected:true})}),nearby.fetchedAt]);
+  return result;
 }

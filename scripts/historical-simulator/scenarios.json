@@ -42,5 +42,10 @@
   "PfalzIngolstadt": {"from":[48.5137,11.507],"to":[48.704131,11.421758],"power":300,"points":6,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "EONFuerstenwalde": {"from":[52.3378,13.6314],"to":[52.37848,14.06463],"power":300,"points":4,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "CircleSuhl": {"from":[50.57361,10.4163],"to":[50.58874,10.719431],"power":300,"points":2,"available":null,"food":null,"range":"15_50_km","preferred":false},
-  "CircleAlsfeld": {"from":[50.836,9.573],"to":[50.733329,9.240842],"power":150,"points":20,"available":null,"food":null,"range":"15_50_km","preferred":false}
+  "CircleAlsfeld": {"from":[50.836,9.573],"to":[50.733329,9.240842],"power":150,"points":20,"available":null,"food":null,"range":"15_50_km","preferred":false},
+  "FaustPreferred50x4": {"from":[48.7112,11.2602],"to":[48.740054,11.435144],"power":50,"points":4,"available":null,"food":null,"range":"15_50_km","preferred":true},
+  "TripBurgau": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":300,"points":2,"available":2,"food":null,"range":"50_100_km","preferred":false,"progressKM":95},
+  "TripKM240": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":300,"points":2,"available":2,"food":null,"range":"50_100_km","preferred":false,"progressKM":240},
+  "TripKM400": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":300,"points":2,"available":2,"food":null,"range":"50_100_km","preferred":false,"progressKM":400},
+  "TripKM528": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":300,"points":2,"available":2,"food":null,"range":"50_100_km","preferred":false,"progressKM":528}
 }

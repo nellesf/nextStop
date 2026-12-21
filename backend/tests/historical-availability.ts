@@ -1,5 +1,6 @@
 import { preferredOperatorKeys } from "../src/domain/candidate-search.js";
 import scenarios from "../../scripts/historical-simulator/scenarios.json" with { type: "json" };
+import { operatorName } from "./historical-operators.js";
 import { alwaysRun, expectations, type Scenario } from "./historical-sites.js";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -12,18 +13,29 @@ function count(value: unknown): value is number {
 
 // A site can be split over several installation addresses. Treat a full address
 // as one key so that house no. 2 never accidentally matches no. 2a or 20.
-function key(text: string) {
+export function addressKey(text: string) {
   return text.toLowerCase().replaceAll("ß", "ss").replace(/\s+/gu, " ").trim()
     .replace(/ ?str(?:\.|asse)(?= \d)/gu, "strasse");
 }
 
 function named(name: string, operator: string) {
-  return (key(name) + " ").startsWith(key(operator) + " ") ||
+  if (operator === "EWE Go") return operatorName(name) === operator;
+  return (addressKey(name) + " ").startsWith(addressKey(operator) + " ") ||
     (operator === "Aral" && name === "BP Europa SE");
 }
 
-interface Seen {
+export interface SiteObservation {
+  route: Scenario;
   name: string;
+  address: string;
+  unknown: number;
+  hidden: boolean;
+  invalid: boolean;
+}
+
+type Observe = (observation: SiteObservation) => void;
+
+interface Seen extends SiteObservation {
   rank: number;
   addresses: string[];
   raw: number;
@@ -33,21 +45,25 @@ interface Seen {
 function checkStops(route: Scenario, seen: Seen[], issues: string[]) {
   const { parks, exclude, horgau } = expectations[route];
   for (const address of exclude ?? []) {
-    if (seen.some(r => r.addresses.includes(key(address)))) issues.push("unexpected stop at " + address);
+    if (seen.some(r => r.addresses.includes(addressKey(address)))) issues.push("unexpected stop at " + address);
   }
   const distinct = new Set<number>();
   for (const group of parks) {
     const ranks = new Set<number>();
     for (const [operator, address, total] of group) {
-      const match = seen.filter(r => named(r.name, operator) && r.addresses.includes(key(address)));
+      const match = seen.filter(r => named(r.name, operator) && r.addresses.includes(addressKey(address)));
       const label = operator + " at " + address;
       if (match.length !== 1) {
+        for (const site of match) site.invalid = true;
         issues.push(label + " expected once, found " + match.length);
         continue;
       }
       const site = match[0]!;
       ranks.add(site.rank);
-      if (site.raw !== total) issues.push(label + " expected " + total + " EVSEs, got " + site.raw);
+      if (site.raw !== total) {
+        site.invalid = true;
+        issues.push(label + " expected " + total + " EVSEs, got " + site.raw);
+      }
       // Both Streitheimer Forst carriageways use the very same register address.
       if (horgau && (typeof site.latitude !== "number" || (horgau === "north"
         ? !(site.latitude > 48.412 && site.latitude < 48.413)
@@ -69,7 +85,7 @@ function preferred(name: string) {
 
 /** Check the app snapshot against the final operator responses from the same
  * search. Separate later reference reads cannot establish the exact free count. */
-export function auditRoute(route: Scenario, report: unknown): string[] {
+export function auditRoute(route: Scenario, report: unknown, observe?: Observe): string[] {
   const issues: string[] = [];
   if (!record(report) || !Array.isArray(report.parks)) return ["missing or malformed simulator evidence"];
   const spec = scenarios[route];
@@ -85,12 +101,14 @@ export function auditRoute(route: Scenario, report: unknown): string[] {
     issues.push("expected one to five verifiable stops and a matching result count");
   }
   const [min, max] = spec.range.split("_").map(Number);
+  const searchValid = issues.length === 0;
   const seen: Seen[] = [];
   let previous = 0;
   const parks: unknown[] = report.parks;
   for (const [index, park] of parks.entries()) {
     const rank = index + 1;
     const label = "stop " + rank;
+    const beforePark = issues.length;
     if (!record(park) || !Array.isArray(park.ops) || !park.ops.length) {
       issues.push(label + " missing operators");
       continue;
@@ -99,24 +117,29 @@ export function auditRoute(route: Scenario, report: unknown): string[] {
         park.m < min! * 1000 || park.m > max! * 1000) issues.push(label + " unexpected rank or driving distance");
     if (count(park.m)) previous = park.m;
     if (park.food !== food || park.preferred !== spec.preferred) issues.push(label + " wrong grouping");
+    const contextValid = searchValid && issues.length === beforePark;
     const names = new Set<string>();
     let raw = 0, shown = 0, eligible = 0;
     const operators: unknown[] = park.ops;
     let sawAlternative = false;
     for (const row of operators) {
-      if (!record(row) || typeof row.name !== "string" || !row.name || typeof row.address !== "string" ||
-          !row.address || !count(row.raw) || !row.raw || !count(row.free) || !count(row.blocked) ||
-          !count(row.unknown) || !count(row.shown)) {
+      if (!record(row) || typeof row.name !== "string" || !row.name || typeof row.address !== "string" || !row.address) {
         issues.push(label + " invalid operator or counts");
         continue;
       }
+      if (!count(row.raw) || !row.raw || !count(row.free) || !count(row.blocked) ||
+          !count(row.unknown) || !count(row.shown)) {
+        issues.push(label + " invalid operator or counts");
+        observe?.({ route, name: row.name, address: row.address, invalid: true,
+          unknown: count(row.unknown) ? row.unknown : 0, hidden: false });
+        continue;
+      }
+      const beforeOperator = issues.length;
       const where = label + " " + row.name + " at " + row.address;
       if (names.has(row.name)) issues.push(where + " duplicate operator");
       names.add(row.name);
       if (!preferred(row.name)) sawAlternative = true;
       else if (spec.preferred && sawAlternative) issues.push(where + " preferred anchor placed after an alternative");
-      seen.push({ name: row.name, rank, raw: row.raw, latitude: row.latitude,
-        addresses: row.address.split(/[·|]/u).map(key) });
       const { api, free, blocked, unknown } = row;
       if (!record(api) || api.complete !== true || api.required !== row.raw || api.total !== row.raw ||
           api.free !== free || api.blocked !== blocked || api.unknown !== unknown) {
@@ -129,6 +152,9 @@ export function auditRoute(route: Scenario, report: unknown): string[] {
       const german = free + " frei gemeldet" + (unknownOnly ? ", " + unknown + " unbekannt" : "");
       const english = free + " reported available" + (unknownOnly ? ", " + unknown + " unknown" : "");
       if (row.text !== german && row.text !== english) issues.push(where + " incorrect or pending display text");
+      seen.push({ route, name: row.name, rank, raw: row.raw, latitude: row.latitude,
+        address: row.address, addresses: row.address.split(/[·|]/u).map(addressKey),
+        unknown, hidden: unknown > 0 && !unknownOnly, invalid: !contextValid || issues.length !== beforeOperator });
       // Count hidden unknowns too. They affect the minimum even if the UI omits them.
       if (unknown) issues.push(where + " " + unknown + "/" + row.raw + " unknown" +
         (unknownOnly ? "" : " (hidden in the app)"));
@@ -141,15 +167,16 @@ export function auditRoute(route: Scenario, report: unknown): string[] {
     if (spec.preferred && ![...names].some(preferred)) issues.push(label + " missing a preferred anchor");
   }
   checkStops(route, seen, issues);
+  for (const site of seen) observe?.(site);
   return issues;
 }
 
 // Even a focused run must cover both owner profiles and report any unknowns
 // in the rest of the supplied evidence. No implicit success on missing rows.
-export function auditJourney(journey: unknown, selected: readonly string[] = []): Map<string, string[]> {
+export function auditJourney(journey: unknown, selected: readonly string[] = [], observe?: Observe): Map<string, string[]> {
   const rows = record(journey) ? journey : {};
   const required = selected.length ? [...alwaysRun, ...selected] : Object.keys(expectations);
   return new Map([...new Set([...required, ...Object.keys(rows)])].map(route => [
-    route, Object.hasOwn(expectations, route) ? auditRoute(route as Scenario, rows[route]) : ["unknown scenario"],
+    route, Object.hasOwn(expectations, route) ? auditRoute(route as Scenario, rows[route], observe) : ["unknown scenario"],
   ]));
 }

@@ -8,6 +8,7 @@ export interface ResearchSite {
   readonly key: string;
   readonly brand: "jet" | "ewe" | "enbw" | "ionity" | "aral" | "shell" | "allego" | "lew" | "plenitude" | "other";
   readonly operator?: string;
+  readonly serviceArea?: string;
   readonly coLocatedAddresses?: readonly string[];
   readonly register?: readonly PublicOutlet[];
   readonly evidence?: readonly PublicOutlet[];
@@ -17,6 +18,8 @@ export interface ResearchSite {
   readonly city: string;
   readonly powerKW: readonly number[];
   readonly options: readonly {
+    /** A reviewed aggregate only. Neither implies a one-to-one ID mapping. */
+    readonly reviewGroup?: "motorway" | "renumbered" | "reissued";
     readonly operator: string; readonly address: string; readonly city: string; readonly postalCode: string;
     readonly meters: number; readonly powerKW: readonly number[];
     readonly outlets?: readonly PublicOutlet[];

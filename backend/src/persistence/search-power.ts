@@ -44,12 +44,23 @@ export function powerReviewQuery(scope: string) {
   SELECT anchor,members FROM banks b
   LEFT JOIN LATERAL (
     SELECT bool_or(v.ratings <> b.powers AND (b.crosses OR
+      (s.provider_id='ionity_ecomovement' AND b.operator_name IN ('Allego GmbH','BP Europa SE')
+        AND v.ratings[cardinality(v.ratings)] >= $14) OR
       (v.ratings[1]<$14)<>(b.powers[1]<$14) OR
       (v.ratings[cardinality(v.ratings)]<$14)<>(b.powers[cardinality(b.powers)]<$14))) AS mismatch
     FROM nextstop.german_site_inventories s
-    CROSS JOIN LATERAL (SELECT ARRAY(SELECT (o->>'powerKW')::int
-      FROM jsonb_array_elements(s.points) o ORDER BY 1) AS ratings) v
-    WHERE s.postal_code=b.postal AND jsonb_array_length(s.points)=cardinality(b.members)
+    -- A retained publication only schedules the local proof. For Allego
+    -- compare the identified subset. Aral may list slower CHAdeMO cables.
+    CROSS JOIN LATERAL (SELECT ARRAY(SELECT (o->>'powerKW')::int FROM jsonb_array_elements(s.points) o
+      WHERE CASE
+        WHEN b.operator_name='Allego GmbH' AND s.provider_id='ionity_ecomovement' AND s.operator_name='Allego'
+          AND array_position(b.keys,NULL) IS NULL
+          THEN o->>'evseKey'=ANY(b.keys)
+        WHEN b.operator_name='BP Europa SE' AND s.provider_id='ionity_ecomovement' AND s.operator_name=b.operator_name
+          AND jsonb_array_length(s.points)>cardinality(b.members)
+          THEN o->>'connector'='${registerCCS}'
+        ELSE true END ORDER BY 1) AS ratings OFFSET 0) v
+    WHERE s.postal_code=b.postal AND cardinality(v.ratings)=cardinality(b.members)
       AND ST_DWithin(ST_SetSRID(ST_MakePoint(s.longitude,s.latitude),4326)::geography,b.pin,${germanLiveSiteMatchRadiusMeters})
       AND (${sameSiteOperator(normalizedSiteOperator("s.operator_name"),normalizedSiteOperator("b.operator_name"))}
         OR EXISTS (SELECT FROM jsonb_array_elements(s.points) outlet WHERE outlet->>'evseKey'=ANY(b.keys)))

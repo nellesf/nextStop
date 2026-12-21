@@ -147,7 +147,10 @@ The worker can supply normalized public EVSE identifiers and ratings from
 the register. Nearby API options include operator, address, distance
 between public station pins, ratings and counts of free, unavailable and
 unknown outlets. Where available, the worker supplies the individual
-public IDs, powers and states. Incomplete inventories may also supply
+public IDs, powers and states. Unknown public IDs may include a searchable
+spelling with separators. A group under review can indicate a replacement
+of identifiers or the verified name of a motorway service area.
+Incomplete inventories may also supply
 locally checked ID, power and state tuples for research. These fields
 exclude internal point UUIDs, raw register records and source credentials.
 

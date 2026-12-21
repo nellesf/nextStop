@@ -324,3 +324,42 @@ void test("station facts include only validated public IDs, never internal DB ID
   await send("unverified local ID");
   assert.equal(body,"");
 });
+
+void test("hosted counter accepts an isolated spelling and a same-number Shell redirect, never a neighbour",async()=>{
+  const url="https://find.shell.com/de/fuel/10025062-laatzen-gleidingen-oessel/de_DE";
+  const short="https://find.shell.com/de/fuel/10025062";
+  const powerKW=[360,360,360,360];
+  const option={operator:"Shell Deutschland GmbH",address:"Oesseler Str. 15a",postalCode:"30880",city:"Laatzen",
+    meters:2,powerKW,free:2,blocked:0,unknown:2,
+    outlets:["11","12","21","22"].map(n=>({evseId:"DETNMEGL490113470"+n,powerKW:360}))};
+  const site:ResearchSite={...jet,brand:"shell",street:"Oesselser Str.",houseNumber:"15A",city:"Laatzen/Gleidingen",
+    postalCode:"30880",powerKW,options:[option]};
+  const counter={...web,url,free:4,total:4,label:"360 kW 4/4 verfügbar",streetAddress:"OESSELER STR. 15A",
+    city:"LAATZEN / GLEIDINGEN",postalCode:"30880"};
+  const attempt=(data:Partial<ResearchSite>={},change:Partial<typeof counter>={},open=short)=>
+    research(Response.json(envelope([{...claim,web:{...counter,...change}}],[open])),[{...site,...data}]);
+  assert.equal((await attempt())[0]?.web?.url,short);
+  assert.equal((await attempt({}, {url:short},url))[0]?.web?.url,url);
+  assert.deepEqual(await attempt({}, {},short+"1"),[]);
+  assert.deepEqual(await attempt({stationNumber:"10025545"}),[]);
+  assert.deepEqual(await attempt({}, {streetAddress:"Oesseler Str. 15b"}),[]);
+  assert.deepEqual(await attempt({houseNumber:"15b"}),[]);
+  assert.deepEqual(await attempt({}, {label:"150 kW 4/4 verfügbar"}),[]);
+  assert.deepEqual(await attempt({options:[option,option]}),[]);
+  assert.deepEqual(await attempt({options:[{...option,meters:51}]}),[]);
+  assert.deepEqual(await attempt({options:[]}),[]);
+  const conflict=[{...claim,web:counter},{...claim,key:"s1",web:{...counter,url:short}}];
+  assert.deepEqual(await research(Response.json(envelope(conflict,[url])),[site,{...site,key:"s1"}]),[]);
+});
+
+void test("hosted search receives usable public ID spellings for missing states and the matching evidence scope",async()=>{
+  let body="";
+  const outlets=["DEEWEE012904S0301","DETNMEGL49012206011"].map(evseId=>
+    ({evseId,powerKW:300,state:"unknown" as const}));
+  await researchSites([{...jet,evidence:outlets,options:[{operator:"JET",address:jet.street,city:jet.city,postalCode:jet.postalCode,
+    meters:0,powerKW:jet.powerKW,reviewGroup:"reissued",free:7,blocked:1,unknown:0}]}],new AbortController().signal,testKey,
+  (_,init)=>{body=typeof init?.body==="string" ? init.body : "";return Promise.resolve(Response.json(envelope([])));});
+  assert.ok(body.includes("DE*EWE*E012904S03*01"));
+  assert.ok(body.includes("DE*TNM*EGL49*01*2206*01*1"));
+  assert.ok(body.includes("reissued"));
+});

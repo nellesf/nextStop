@@ -100,4 +100,30 @@ export const expectations: Record<Scenario, Stops> = {
   CCOffenburg: single("Comfortcharge", "77656 Offenburg Schutterwälder Str. 4-6", 2),
   CCStadthagen: single("Comfortcharge", "31655 Stadthagen Bahnhofstr. 15b", 2),
   CCHamburgWest: single("Comfortcharge", "22559 Hamburg Rissener Busch 23", 2),
+  FaustPreferred50x4: { parks: [
+    [["EnBW", "85057 Ingolstadt Am Westpark 5", 8]],
+    [["EWE Go", "85051 Ingolstadt Münchener Str. 134", 2], ["Aral", faust, 1]],
+    [["EnBW", "85057 Ingolstadt Furtwänglerstraße 6", 4]],
+    [["EnBW", "85053 Ingolstadt Eriagstraße 13", 4], ["Allego", "85053 Ingolstadt Wankelstraße 3", 1]],
+    [["EnBW", "85055 Ingolstadt Goethestraße 145", 4]],
+  ] },
+  TripBurgau: { parks: [
+    [["Shell", "89150 Laichingen Rudolf-Diesel-Str. 1", 4]],
+    [["Shell", "73230 Kirchheim unter Teck Dettinger Strasse 76", 2]],
+  ] },
+  TripKM240: { parks: [
+    [["IONITY", "76694 Forst Bruchsal Ost 0", 6]],
+    [["EnBW", "76646 Bruchsal Kammerforststraße 19", 8]],
+    [["IONITY", "76646 Bruchsal Molzaustr. 4", 8]],
+    [["EWE Go", "76709 Kronau Am Autobahnzubringer 3", 4], ["Shell", "76709 Kronau Am Autobahnzubringer 1", 8]],
+  ] },
+  TripKM400: { parks: [
+    [["EnBW", "56281 Dörth Trinkbornstr. 11", 8], ["Shell", "56281 Emmelshausen Trinkbornstrasse 10", 4]],
+    [["EnBW", "56333 Winningen Raststätte Moseltal Ost 0", 2]],
+    [["EnBW", "56072 Koblenz Am Rübenacher Wald 2", 4]],
+  ] },
+  TripKM528: { parks: [
+    [["EWE Go", "41189 Mönchengladbach Adolf-Kempken-Weg 121", 2], ["Shell", "41189 Mönchengladbach Adolf-Kempken-Weg 141", 6]],
+    [["EnBW", "41238 Mönchengladbach Ottostraße 3-5", 2]],
+  ] },
 };

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import scenarios from "../../../scripts/historical-simulator/scenarios.json" with { type: "json" };
 import { auditJourney, auditRoute } from "../historical-availability.js";
+import { coverageReport, reviewJourney, totals } from "../historical-coverage.js";
+import { comparisonSites } from "../historical-operators.js";
 import { alwaysRun, expectations, type Scenario } from "../historical-sites.js";
 
 // Synthetic statuses on public register addresses. Live checks run separately
@@ -117,4 +119,64 @@ void test("a nearby business or another house number cannot satisfy a missing ex
   assert.match(auditRoute("A8Preferred", A8Preferred).join(), /JET .*expected once/u);
   const aral = operator("BP Europa SE", "85051 Ingolstadt Fauststraße 3", 4, 2);
   assert.match(auditRoute("FaustWest300", ride("FaustWest300", [aral])).join(), /unexpected stop/u);
+});
+
+void test("the comparison denominator stays fixed on a focused run, even for sites absent after a power correction", () => {
+  const review = reviewJourney(examples(), alwaysRun);
+  assert.deepEqual(Object.fromEntries(Object.entries(comparisonSites).map(([k, sites]) => [k, sites.length])), {
+    Allego: 10, "Aral pulse": 5, "EWE Go": 12, EnBW: 32, IONITY: 18, JET: 3, "Shell Recharge": 15,
+  });
+  assert.deepEqual(totals(review.required), { sites: 95, seen: 3, complete: 3, gaps: 0, hidden: 0, invalid: 0 });
+  assert.equal(totals(review.others).seen, 2);
+  assert.match(coverageReport(review), /Not seen \| Aral pulse \| 85051 Ingolstadt Fauststraße 3/u);
+  const aral = operator("BP Europa SE", "85051 Ingolstadt Fauststraße 3", 1, 0);
+  const partner = operator("EWE Go GmbH", "85051 Ingolstadt Münchener Str. 134", 3, 0);
+  const lower = reviewJourney({ ...examples(), FaustWest50x4: ride("FaustWest50x4", [aral, partner]) }, alwaysRun);
+  assert.equal(totals(lower.required).complete, 5);
+  assert.doesNotMatch(coverageReport(lower), /Not seen \| Aral pulse \| 85051 Ingolstadt/u);
+});
+
+void test("a later complete report cannot hide an earlier unknown for the same operator and address", () => {
+  const first = operator("EWE Go GmbH", "86368 Gersthofen Dieselstr. 38", 6, 4, 1);
+  const second = operator("EWE Go", "86368 Gersthofen Dieselstraße 38", 6, 6);
+  const unrelated = operator("EWE Go HOCHTIEF Ladepartner GmbH & Co. KG", "86368 Gersthofen Dieselstr. 38", 2, 0, 2);
+  const extra = operator("JET Tankstellen Deutschland GmbH", "89312 Günzburg Lochfelbenstr. 39a", 3, 2);
+  const evidence = { A8McDonalds: ride("A8McDonalds", [first, unrelated, extra]),
+    Gersthofen: ride("Gersthofen", [second], [operator("Plenitude", "86368 Gersthofen Mercedesring 2", 8, 8)]) };
+  const review = reviewJourney(evidence, alwaysRun);
+  assert.deepEqual(totals(review.required), { sites: 95, seen: 1, complete: 0, gaps: 1, hidden: 1, invalid: 0 });
+  assert.equal(totals(review.others).gaps, 1);
+  assert.equal(totals(review.additional).seen, 1);
+  assert.deepEqual(review.audit, auditJourney(evidence, alwaysRun));
+  assert.match(coverageReport(review), /EWE Go \| 12 \| 1 \| 0 \| 1 \| 1 \| 0/u);
+});
+
+void test("invalid snapshots and incomplete API evidence cannot be counted as always complete", () => {
+  const evidence = examples();
+  evidence.A8Preferred.parks[0]!.ops[0]!.api.complete = false;
+  evidence.A8McDonalds.timeout = true;
+  const review = reviewJourney(evidence, alwaysRun);
+  assert.equal(totals(review.required).invalid, 2);
+  assert.equal(totals(review.required).complete, 1);
+  const old = operator("IONITY", "89188 Merklingen Nellingerstr. 25", 16, 16);
+  const stale = reviewJourney({ Merklingen250: ride("Merklingen250", [old]) }, alwaysRun);
+  assert.equal(totals(stale.required).invalid, 1);
+  assert.equal(totals(stale.required).complete, 0);
+});
+
+void test("combined installations count once without matching a different set of addresses", () => {
+  const a = "44289 Dortmund Lichtendorf Nord 0", b = "44289 Dortmund Römerstr. 28";
+  const site = (address: string) => operator("IONITY", address, 6, 1);
+  const review = reviewJourney({ LichtendorfWest300: ride("LichtendorfWest300", [site(b + " | " + a)]),
+    LichtendorfEast300: ride("LichtendorfEast300", [site(a)]) }, alwaysRun);
+  assert.equal(totals(review.required).seen, 1);
+  assert.equal(totals(review.additional).seen, 1);
+});
+
+void test("additional profiles preserve the separate preferred selection and route checkpoints", () => {
+  assert.equal(Object.keys(scenarios).length, 49);
+  assert.deepEqual(scenarios.FaustPreferred50x4, { ...scenarios.FaustWest50x4, preferred: true });
+  for (const [name, km] of [["TripBurgau", 95], ["TripKM240", 240], ["TripKM400", 400], ["TripKM528", 528]] as const) {
+    assert.deepEqual(scenarios[name], { ...scenarios.TripAugsburg, progressKM: km, available: 2 });
+  }
 });

@@ -153,6 +153,13 @@ export function uniqueLocalSite(anchor: RegisterOutlet, rows: readonly RegisterO
   // Only the inner 200 m of the 400 m page have complete neighbour coverage.
   const adjusted = corrections?.get(site);
   if (adjusted && (rows.some(row=>!near(row,anchor,radius)) || !provesLocalSite(adjusted,site))) return;
+  return isolatedLocalSite(anchor,rows,site,sites,claims,!!adjusted);
+}
+
+// Inspect the whole source inventory even when only a proven subset of its
+// EVSEs participates in a local power correction.
+export function isolatedLocalSite(anchor: RegisterOutlet, rows: readonly RegisterOutlet[], site: GermanSiteInventory,
+  sites: readonly GermanSiteInventory[], claims: readonly LocalClaim[], adjusted: boolean) {
   const keys = siteReadingKeys(site);
   const relevant = (pin: GeographicCoordinate)=>near(anchor,pin,radius) || near(site,pin,radius) ||
     (adjusted && rows.some(row=>near(row,pin,radius)));

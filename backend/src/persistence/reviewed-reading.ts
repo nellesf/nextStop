@@ -111,6 +111,17 @@ export function reviewedReading(row:AvailabilityRow,reply:Record<string,unknown>
     }
   } else if (reply.qualityTier!=="reviewed_api" && reply.qualityTier!=="direct_api") return;
   const direct=reply.qualityTier==="direct_api";
+  const group=status.reviewGroup;
+  // A model can select a complete independently checked observation set.
+  // Never apply it to a smaller register selection, an unreviewed receipt or
+  // a filter that also includes the low-power motorway neighbours.
+  if (group!==undefined && (reply.qualityTier!=="reviewed_api" ||
+      !["renumbered","reissued","motorway"].some(value=>value===group) ||
+      pointIds.length!==row.total || !Array.isArray(status.outlets) || status.outlets.length!==row.total ||
+      status.groups!==undefined || status.updates!==undefined ||
+      (group==="renumbered" && (brand!=="ewe" || status.providerId!=="ewe_go")) ||
+      (group==="motorway" && (!power(status.reviewFloor) || minimum<=status.reviewFloor)))) return;
+  if (group!=="motorway" && status.reviewFloor!==undefined) return;
   if (direct && (!Array.isArray(status.outlets) || status.outlets.length!==powers.length ||
       status.groups!==undefined || status.updates!==undefined)) return;
   let counts:Count|undefined;
@@ -125,14 +136,17 @@ export function reviewedReading(row:AvailabilityRow,reply:Record<string,unknown>
     const keys=new Set<string>();
     for (const outlet of status.outlets as unknown[]) {
       if (!record(outlet) || !power(outlet.powerKW) || (outlet.state!=="available" && outlet.state!=="unavailable")) return;
-      if (direct) {
+      if (group!==undefined && (typeof outlet.observedAt!=="string" ||
+          !(Date.parse(outlet.observedAt)<=Date.parse(status.fetchedAt)) || outlet.powerKW<minimum ||
+          (group==="renumbered" && (typeof outlet.evseId!=="string" || !/^DEEWEE\d{6}S\d{4}$/u.test(outlet.evseId))))) return;
+      if (direct || group!==undefined) {
         if (typeof outlet.evseId!=="string" || normalizeOICPEVSEIdentity(outlet.evseId)!==outlet.evseId ||
             keys.has(outlet.evseId)) return;
         keys.add(outlet.evseId);
       }
       outlets.push({powerKW:outlet.powerKW,state:outlet.state});
     }
-    if (direct) {
+    if (direct || group==="motorway") {
       const sorted=outlets.map(o=>o.powerKW).sort((a,b)=>a-b);
       if ([...powers].sort((a,b)=>a-b).some((p,i)=>p!==sorted[i])) return;
     }

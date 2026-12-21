@@ -14,11 +14,14 @@ import { relayEVSEKey } from "../mobilithek/observations.js";
 import { maximumStaticImportAgeMs } from "../mobilithek/site-inventories.js";
 import { relayBase } from "../mobilithek/sources.js";
 import { ccs, evidenceOperator, registerEVSEs, registerScope, type PublicEVSE } from "./public-evses.js";
+import { motorwayEvidence, motorwayPoints, replacementGroup, type ReviewGroup } from "./review-groups.js";
 import type { ResearchSite } from "./types.js";
 
 export { registerEVSEs };
 
 export interface Alternative {
+  readonly reviewGroup?: ReviewGroup;
+  readonly reviewFloor?: number;
   readonly address: string;
   readonly city: string;
   readonly postalCode: string;
@@ -33,7 +36,8 @@ export interface Alternative {
     readonly evseId?: string;
     readonly powerKW: number;
     readonly state: "available" | "unavailable" | "unknown";
-    readonly observedAt: string;
+    /** A catalogued EVSE with no status row has no observation time. */
+    readonly observedAt?: string;
   }[];
 }
 
@@ -190,13 +194,28 @@ function reported(observation: NormalizedAvailabilityObservation) {
 export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearbySites): Promise<readonly Alternative[]> {
   if (!registerScope(rows) || researchBrand(rows[0]!.operator) !== brand || rows.some(row =>
         row.sourceReference.confirmedAlternateCableKey || row.sourceReference.plenitudeCableKeys)) return [];
-  const matches = nearby.siteInventories.flatMap(site => {
-    if (!current(site,nearby)) return [];
-    const points = inventory(rows,brand,site);
-    return points ? [{site,points}] : [];
-  });
+  const side=motorwayEvidence(rows);
+  const matches: {site: Site; points: readonly Point[]; reviewGroup?: ReviewGroup}[] = [];
+  for (const site of nearby.siteInventories) {
+    if (!current(site,nearby)) continue;
+    if (side) {
+      const points=motorwayPoints(rows,site,nearby,s=>current(s,nearby),s=>issuer(brand,s));
+      if (points) matches.push({site,points,reviewGroup:"motorway"});
+      continue;
+    }
+    const points=inventory(rows,brand,site);
+    if (points) {
+      matches.push({site,points});
+      continue;
+    }
+    const prefix=issuer(brand,site);
+    if (prefix ? !site.points.every(p=>p.evseKey.startsWith(prefix)) :
+        !evidenceOperator(rows[0]!.operator,brand,site)) continue;
+    const reviewGroup=replacementGroup(rows,site,nearby);
+    if (reviewGroup) matches.push({site,points:site.points,reviewGroup});
+  }
   if (matches.length !== 1) return [];
-  const {site,points} = matches[0]!;
+  const {site,points,reviewGroup} = matches[0]!;
   if (!isolated(rows,site,nearby)) return [];
   const readings = await nearby.observations(site.providerId,site.locationId,site.contentHash);
   const byKey = new Map(readings.map(r => [r.providerEVSEKey,r]));
@@ -204,12 +223,21 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
   const outlets: Alternative["outlets"][number][] = [];
   for (const point of points) {
     const observation = byKey.get(point.evseKey);
+    if (reviewGroup && (!observation || observation.state==="unknown")) return [];
+    // Anonymous positions need the independently checked complete inventory
+    // to apply an individual web correction. A vacancy in the status feed
+    // supplies neither a timestamp nor a selectable state.
+    if (!observation && rows.some(r=>r.key===null) && readings.length>0) {
+      outlets.push({evseId:point.evseKey,powerKW:point.powerKW,state:"unknown"});
+      continue;
+    }
     if (!observation || !validReading(site,observation)) return [];
     if (brand === "allego" && rows.some(r => r.key === point.evseKey && r.native?.includes("_")) &&
         observation.nativeIdentity !== point.evseKey) return [];
     outlets.push({ evseId:point.evseKey, powerKW:point.powerKW, ...reported(observation) });
   }
-  return [{...details(rows,site),outlets}];
+  return [{...details(rows,site),outlets,...(reviewGroup && {reviewGroup}),
+    ...(side && {reviewFloor:side.floor})}];
 }
 
 // Unlike a selectable inventory, this is a list of the source's own public

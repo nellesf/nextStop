@@ -14,7 +14,7 @@ Every live replay includes both Munich West to Mönchengladbach searches.
 | A8Preferred | 250 kW | 100–150 km | 4 | Off | EnBW, JET or EWE Go with nearby alternatives |
 | A8McDonalds | 300 kW | 50–100 km | 2 | 4 | McDonald's |
 
-A full replay also checks the previous individual complaints, including
+A full replay covers 49 scenarios. The original 44 include
 Merklingen at four thresholds, Friedberg, Augsburg, Gersthofen, Nersingen,
 Seligweiler, Jettingen, the two A8 Autostrom sides, the A9 stops and
 Ingolstadt. Separate positive and negative checks cover the equipment
@@ -23,6 +23,15 @@ Lechwiesen, Lichtendorf and Köschinger Forst service areas. The Berlin
 AVUS route has a separate four-point profile for Shell Kaiserdamm 34.
 It preserves the original two-point E.ON case if nearer parks displace
 Shell from the first five results.
+
+Five additional scenarios keep the older test drives reproducible.
+`FaustPreferred50x4` uses the preferred-provider filter in Ingolstadt at
+50 kW. The original `FaustWest50x4` remains unchanged. `TripBurgau`,
+`TripKM240`, `TripKM400` and `TripKM528` start 95, 240, 400 and 528 km
+along the current Munich West to Mönchengladbach route. The last checkpoint
+uses the recorded distance from Munich. Its remaining distance can change
+with MapKit routing. Each checkpoint searches the next 50–100 km at
+300 kW with at least two points and at least two eligible for the free filter.
 
 ## Reproduction
 
@@ -68,14 +77,51 @@ or the scenario names requested in that run. Both required profiles and
 every additional recorded search are still checked. A focused pass covers
 only that selection.
 
+## Checking the seven operators
+
+The [fixed list](../../backend/tests/historical-operators.ts) contains
+95 distinct operator and address groups. These comprise 32 EnBW, 18 IONITY,
+15 Shell Recharge, 12 EWE Go, 10 Allego, 5 Aral pulse (including BP Europa)
+and 3 JET groups. EWE Go HOCHTIEF Ladepartner is a separate operator. An
+operator row with several installation addresses counts once. Address order
+and equivalent street abbreviations are immaterial. A different house number
+or an incomplete set of addresses cannot satisfy a comparison.
+
+This focused selection uses 31 searches including the two mandatory profiles.
+It covers the addresses found across past runs if MapKit and the active
+filters still produce the same stops. It makes no claim about current
+occupancy or the full 49-scenario regression.
+
+```sh
+python3 scripts/historical-simulator/run.py --simulator "$SIMULATOR_UDID" --live --also \
+  ShellKaiserdamm A9South350 MunichA8MG TripAugsburg MunichA9 Friedberg150 \
+  FaustPreferred50x4 CircleIngolstadt A1North A1South A96East A96West \
+  LichtendorfEast300 LichtendorfWest300 FastnedHildesheim SieverstedtSouth \
+  EONAvus CCStadthagen JETLaupheim CircleIdstein CircleSaarbruecken \
+  EONFuerstenwalde CircleSuhl CircleAlsfeld EONKarlsfeld TripBurgau TripKM240 TripKM400 TripKM528
+```
+
+For more reliable coverage, append `Gersthofen` for EWE Go on Dieselstraße,
+`Jettingen` if the restaurant filter may exclude that park, `Merklingen400`
+for a second power threshold and `FaustWest50x4` for the unrestricted
+Ingolstadt search. Confirm a corrected low-power site with a new qualifying search.
+For example, excluding Aral pulse at Fauststraße 3 at 300 kW only verifies
+the exclusion. Its 50 kW status needs separate evidence.
+
+The checker prints separate tables for the fixed 95, further locations of
+these seven operators and other operators. Each location counts once per
+run. “Always complete” requires valid operator evidence and zero unknowns at
+every appearance. A single hidden gap or invalid reading stays visible after
+a later success. Hidden gaps are a subset of unknowns. Invalid evidence can
+overlap both categories. The checker lists missing comparison sites, even
+in a focused run. A full run fails for any missing comparison site. Keep
+results from different builds separate.
+
 ## Reading failures
 
-For the owner's German availability acceptance report, evaluate IONITY,
-Aral pulse (including BP Europa), Shell Recharge, JET, Allego and EnBW
-at the 65 comparison sites. Include a separate EWE Go breakdown. Keep
-observations for other operators in the raw run, including any LEW gaps.
-Report them separately from the acceptance figures. The detailed runner
-still checks every displayed operator, including partially hidden gaps.
+The scenario audit still checks all operators, including any LEW gaps.
+It independently checks routing, park membership and grouping in addition
+to the operator evidence summarized above.
 
 - A missing scenario, missing expected site, empty list, interrupted
   search, transport failure, timeout or changed snapshot fails acceptance.
