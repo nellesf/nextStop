@@ -71,7 +71,8 @@ function sameEquipment(row: RegisterOutlet, point: GermanSiteInventory["points"]
 
 // Reserve all official identities first, then prove a distinct compatible
 // slot for every published EVSE. The assignment itself is never persisted.
-function fitsRegister(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
+// Callers must establish location, operator and inventory size independently.
+export function fitsRegister(rows: readonly RegisterOutlet[], site: GermanSiteInventory) {
   const remaining = new Map(site.points.map(p=>[p.evseKey,p]));
   if (remaining.size!==site.points.length) return false;
   for (const row of rows) {

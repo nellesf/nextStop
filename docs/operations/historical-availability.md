@@ -35,6 +35,16 @@ with MapKit routing. Each checkpoint searches the next 50–100 km at
 
 ## Reproduction
 
+The Augsburg Ost partial-status regression covers six IONITY CCS points.
+The register lists two with exact IDs at Mühlhauser Str. 51c and four
+under the site name with house number zero. At 14:21 UTC
+on 2026-12-21 the publisher reported three available, two occupied and an
+explicit unknown for `DE*IOY*E211003`. Replay both possible anchors with
+`cd backend && node --import tsx --test tests/unit/preferred-augsburg.test.ts tests/unit/preferred-named-site.test.ts`.
+The tests simulate hosted web answers. A current individual reading for the
+missing ID can complete the count. The other five readings survive a failed
+lookup, an expired report or a report for a different point.
+
 Run from the repository root with the [development prerequisites](../development.md).
 The offline Node tests exercise the evidence checks without sending searches.
 The simulator uses the committed iOS tree with a test-only overlay in a temporary

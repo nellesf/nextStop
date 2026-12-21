@@ -9,6 +9,7 @@ export interface ResearchSite {
   readonly brand: "jet" | "ewe" | "enbw" | "ionity" | "aral" | "shell" | "allego" | "lew" | "plenitude" | "other";
   readonly operator?: string;
   readonly serviceArea?: string;
+  readonly pointUpdatesOnly?: true;
   readonly coLocatedAddresses?: readonly string[];
   readonly register?: readonly PublicOutlet[];
   readonly evidence?: readonly PublicOutlet[];

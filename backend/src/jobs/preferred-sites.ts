@@ -128,6 +128,16 @@ function capacityReceipt(candidate:Candidate, proposals:readonly SiteProposal[],
     contentHash:createHash("sha256").update(JSON.stringify(inventories)).digest("hex")}};
 }
 
+async function uncontested(pool:Pool, projectionId:string, rows:readonly PowerRegisterOutlet[], keys:string[]) {
+  const unique=await pool.query(`
+    SELECT 1 WHERE NOT nextstop.register_quarantine_key_conflict($1,$2::text[])
+      AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
+        AND p.canonical_evse_identity=ANY($2) AND NOT p.charging_point_id=ANY($3::uuid[]))
+      AND NOT EXISTS (SELECT FROM nextstop.projection_conflicts c WHERE c.projection_id=$1
+        AND c.canonical_evse_identity=ANY($2))`,[projectionId,keys,rows.map(r=>r.id)]);
+  return unique.rowCount===1;
+}
+
 // Reconstruct public equipment here. Never send a search, coordinates, keys,
 // a profile, or qualified membership to the model.
 async function candidate(pool: Pool, projectionId: string, anchor: string, key: string, index: number,
@@ -158,7 +168,6 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
     if (motorway || local.length!==rows.length) return;
     return capacityCandidate(rows,brand,key,index,offered,+now());
   }
-  if (!sameAddress && rows.some(row=>!near(row,first,1))) return;
   const evidence = "evidence" in nearby ? nearby.evidence.filter(item=>fresh(Date.parse(item.fetchedAt),+now())) : [];
   let alternatives = offered.filter(option =>
     (option.reviewGroup==="motorway")===!!motorway &&
@@ -168,35 +177,40 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
       Number.isSafeInteger(outlet.powerKW) && outlet.powerKW>0));
   if (motorway && !alternatives.length) return;
   const register=registerEVSEs(rows);
+  // A named site can span two register pins. Require the complete, isolated
+  // option, including the IDs missing from the register, on either anchor.
+  const named = alternatives.length===1 ? alternatives[0]?.namedSite : undefined;
+  if (named) {
+    const ids=alternatives[0]!.outlets.flatMap(o=>o.evseId ?? []);
+    if (motorway || offered.length!==1 || local.length!==rows.length || register.length<2 ||
+        ids.length!==rows.length || new Set(ids).size!==rows.length ||
+        !await uncontested(pool,projectionId,rows,ids)) return;
+  } else if (!sameAddress && rows.some(row=>!near(row,first,1))) return;
   const registerOnly=alternatives.some(a=>a.reviewGroup==="renumbered" || a.reviewGroup==="reissued") &&
     !(await reviewRenumbering(pool,projectionId,local,rows));
   if (registerOnly) {
     // A surviving old key vetoes the replacement, not a fresh report on
     // that exact public ID. Ambiguous register keys still veto both.
     if (rows.length!==local.length || register.length!==rows.length || keys.length!==rows.length) return;
-    const unique=await pool.query(`
-      SELECT 1 WHERE NOT nextstop.register_quarantine_key_conflict($1,$2::text[])
-        AND NOT EXISTS (SELECT FROM nextstop.normalized_charging_points p WHERE p.projection_id=$1
-          AND p.canonical_evse_identity=ANY($2) AND NOT p.charging_point_id=ANY($3::uuid[]))
-        AND NOT EXISTS (SELECT FROM nextstop.projection_conflicts c WHERE c.projection_id=$1
-          AND c.canonical_evse_identity=ANY($2))`,[projectionId,keys,rows.map(r=>r.id)]);
-    if (unique.rowCount!==1) return;
+    if (!await uncontested(pool,projectionId,rows,keys)) return;
     alternatives=[];
   }
   const options = alternatives.map(modelOption);
   const side=motorwayEvidence(rows);
-  const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number ?? "",
+  const site: ResearchSite = { key: "s" + index, brand, street: named?.street ?? first.street,
+    houseNumber: named?.houseNumber ?? first.number ?? "",
+    ...(named && {serviceArea:named.serviceArea,...(options[0]!.unknown>0 && {pointUpdatesOnly:true})}),
     ...(side && {serviceArea:side.own.street}),
     operator:first.operator,register,
-    ...(!sameAddress && {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
+    ...(!named && !sameAddress && {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
     evidence:registerOnly ? [] : evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
     ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, powerKW: rows.map(row => row.power).sort((a,b) => a-b), options };
   const complete=local.every(row=>rows.includes(row) || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
     !row.connectors.some(c=>c.sourceValue===registerCCS));
   return {key,site,pointIds:rows.map(row => row.id),powers:rows.map(row=>row.power),alternatives,
-    direct:complete && unambiguous(rows,site,sameAddress),
-    registerOnly,sameAddress:sameAddress && !rows.some(row=>row.directional) && complete};
+    direct:!named && complete && unambiguous(rows,site,sameAddress),
+    registerOnly,sameAddress:!named && sameAddress && !rows.some(row=>row.directional) && complete};
 }
 
 async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sources: ResearchSources,
@@ -239,6 +253,8 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
     const {web,choice,updates} = proposal;
+    if (site.pointUpdatesOnly && (web || !updates?.length || !updates.every(u=>
+      alternatives[0]?.outlets.some(o=>o.evseId===u.evseId && o.state==="unknown" && u.powerKW===o.powerKW)))) continue;
     if (candidate.registerOnly && (web || choice!==null || !updates?.length ||
         updates.some(u=>!site.register?.some(r=>r.evseId===u.evseId)))) continue;
     if (alternatives.some(a=>a.reviewGroup) && (web || updates?.length || choice===null)) continue;

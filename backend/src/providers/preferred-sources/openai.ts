@@ -87,6 +87,9 @@ Use the fresh option if it is the most probable match even when a web page has n
 
 const pointInstructions = `3. updates = individual live reports. web=null. Set choice to the matching partial API option to repair,
 or null to reference the register. Use only supplied exact charging point IDs seen on the opened page.
+For pointUpdatesOnly sites search first by the unknown outlets' searchId and the serviceArea name.
+Use choice=0 and updates only for those unknown IDs at the supplied power. Never use a station count
+for these sites. Omit the site if no individual live report is available.
 Copy just the exact status word or phrase as label, e.g. Verfügbar, Belegt, Charging. Do not add the ID,
 power or commentary to that label. Include equipment such as "CCS 300 kW"
 verbatim if changing power, else use null. Never assign a site count to individual EVSEs.
@@ -149,7 +152,7 @@ function requestBody(sites: readonly ResearchSite[], now:number): string | null 
       ({operator,address,city,postalCode,meters,powerKW,free,blocked,unknown,reviewGroup,outlets:publicPoints(outlets)}));
     return {key,brand,operator,street,houseNumber,postalCode,city,powerKW,options,hint:stationHint(site),
       ...(assignmentOnly(site) && {assignmentOnly:true}),
-      coLocatedAddresses:site.coLocatedAddresses,serviceArea:site.serviceArea,
+      coLocatedAddresses:site.coLocatedAddresses,serviceArea:site.serviceArea,pointUpdatesOnly:site.pointUpdatesOnly,
       register:publicPoints(site.register),evidence:publicPoints(site.evidence)};
   });
   const routes = [...brands].map(brand => ({ brand, domains:domains[brand] }));

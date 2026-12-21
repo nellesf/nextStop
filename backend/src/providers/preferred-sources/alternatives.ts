@@ -4,8 +4,8 @@ import { dedicatedGermanOperatorLabels } from "../../domain/german-operator-labe
 import { germanGeographicMatchRadiusMeters as close, germanLiveSiteMatchRadiusMeters as radius,
   type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import type { PowerRegisterOutlet } from "../../domain/local-site-power.js";
-import { maximumLocalSiteOutlets } from "../../domain/local-site-proof.js";
-import { near, potentiallySameOperator, words } from "../../domain/motorway-operator-neighbours.js";
+import { fitsRegister, maximumLocalSiteOutlets } from "../../domain/local-site-proof.js";
+import { namesCarriageway, near, potentiallySameOperator, words } from "../../domain/motorway-operator-neighbours.js";
 import { siteReadingKeys } from "../../domain/partial-inventory.js";
 import { researchBrand } from "../../domain/research-brands.js";
 import { germanRetailBrands } from "../mobilithek/german-retail-brands.js";
@@ -16,11 +16,14 @@ import { relayBase } from "../mobilithek/sources.js";
 import { ccs, evidenceOperator, registerEVSEs, registerScope, type PublicEVSE } from "./public-evses.js";
 import { capacityGroups } from "./capacity.js";
 import { motorwayEvidence, motorwayPoints, replacementGroup, type ReviewGroup } from "./review-groups.js";
+import { normalized } from "./shared-page.js";
 import type { ResearchSite } from "./types.js";
 
 export { registerEVSEs };
 
 export interface Alternative {
+  /** One verified civic address and its register alias, for the worker only. */
+  readonly namedSite?: {readonly street:string; readonly houseNumber:string; readonly serviceArea:string};
   readonly reviewGroup?: ReviewGroup;
   readonly reviewFloor?: number;
   /** Internal membership proof, never included in the model request. */
@@ -56,6 +59,7 @@ type Brand = ResearchSite["brand"];
 type Site = GermanSiteInventory;
 type Point = Site["points"][number];
 type Rows = readonly PowerRegisterOutlet[];
+type Match = Pick<Alternative,"reviewGroup"|"namedSite"> & {site:Site; points:readonly Point[]};
 
 // Brand alone is not evidence. The relay catalogue checks both parties for
 // retail publications before assigning their German legal operator names.
@@ -145,6 +149,36 @@ function matchesKey(row: PowerRegisterOutlet, site: Site, brand: Brand) {
   return relayEVSEKey(site.providerId, row.native) === row.key;
 }
 
+// Mirror named_site_anchors for a complete, isolated CCS inventory. A zero
+// house number is a site label only when the numbered installations pin it
+// to this publication with at least two distinct public identities. No
+// anonymous register position acquires an ID from the order of the rows.
+function namedSiteAddress(rows: Rows, site: Site): Alternative["namedSite"] {
+  const anchors = rows.filter(r=>r.number!=="0");
+  const first = anchors[0];
+  if (!first || anchors.length<2 || anchors.length===rows.length || !first.street ||
+      !/^[1-9]\d*[a-z]?$/iu.test(first.number) || !words(first.name) ||
+      words(first.name)===words(first.operator) || !namesCarriageway(site.address,first.name) ||
+      site.repairedPostcode || !/^\d{5}$/u.test(site.postalCode) || !site.city ||
+      rows.length!==site.points.length || registerEVSEs(rows).length!==anchors.length) return;
+  const retailName = germanRetailBrands.find(rule=>rule.legalOperator===site.operatorName)?.registerDisplayName;
+  const name = normalized(first.name);
+  const sides = new Set(directions(site.address));
+  for (const row of rows) {
+    if (row.directional || row.postal!==site.postalCode || normalized(row.city)!==normalized(site.city) ||
+        (retailName && normalized(row.name)!==normalized(retailName)) ||
+        !row.sourceReference.sourceRecordId || row.sourceReference.sourceRecordId!==row.locationReference.sourceRecordId ||
+        row.sourceReference.eroundMeteredPair || !near(row,site,radius) || !rows.every(other=>near(row,other,radius))) return;
+    for (const side of directions(row.name+" "+row.street)) sides.add(side);
+    if (row.number==="0") {
+      if (row.key!==null || normalized(row.street)!==name) return;
+    } else if (!row.key || row.street!==first.street || row.number!==first.number ||
+        normalized(row.name)!==name) return;
+  }
+  if (sides.size>1 || !fitsRegister(rows,site)) return;
+  return {street:first.street,houseNumber:first.number,serviceArea:first.name};
+}
+
 // Return EVSEs, never individual plugs. No assignment of anonymous physical
 // positions is implied: a consumer can only use the group as a whole.
 function inventory(rows: Rows, brand: Brand, site: Site) {
@@ -175,13 +209,15 @@ function inventory(rows: Rows, brand: Brand, site: Site) {
         hasCCS !== ccsKeys.has(row.key)) return;
     claimed.add(row.key);
   }
-  if (!officialCount || !samePlace(rows,site,anonymous === 0,true)) return;
+  if (!officialCount) return;
+  const namedSite = anonymous && officialCount===rows.length ? namedSiteAddress(rows,site) : undefined;
+  if (!namedSite && !samePlace(rows,site,anonymous === 0,true)) return;
   const selected = site.points.filter(p => ccsKeys.has(p.evseKey) && (anonymous || claimed.has(p.evseKey)));
   if (selected.length !== officialCount) return;
   const floor = Math.min(...selected.map(p => p.powerKW));
   if (anonymous && (site.points.some(p => !ccsKeys.has(p.evseKey) && p.powerKW >= floor) ||
       rows.some(r => r.power >= floor && !r.connectors.some(c => c.sourceValue === registerCCS)))) return;
-  return selected;
+  return {points:selected,...(namedSite && {namedSite})};
 }
 
 function current(site: Site, nearby: GermanNearbySites) {
@@ -262,7 +298,7 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
     const correction=await correctedCapacity(rows,brand,nearby);
     if (correction.length) return correction;
   }
-  const matches: {site: Site; points: readonly Point[]; reviewGroup?: ReviewGroup}[] = [];
+  const matches: Match[] = [];
   for (const site of nearby.siteInventories) {
     if (!current(site,nearby)) continue;
     if (side) {
@@ -270,9 +306,9 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
       if (points) matches.push({site,points,reviewGroup:"motorway"});
       continue;
     }
-    const points=inventory(rows,brand,site);
-    if (points) {
-      matches.push({site,points});
+    const equipment=inventory(rows,brand,site);
+    if (equipment) {
+      matches.push({site,...equipment});
       continue;
     }
     const prefix=issuer(brand,site);
@@ -282,11 +318,12 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
     if (reviewGroup) matches.push({site,points:site.points,reviewGroup});
   }
   if (matches.length !== 1) return [];
-  const {site,points,reviewGroup} = matches[0]!;
+  const {site,points,reviewGroup,namedSite} = matches[0]!;
   if (!isolated(rows,site,nearby)) return [];
   const readings = await nearby.observations(site.providerId,site.locationId,site.contentHash);
   const byKey = new Map(readings.map(r => [r.providerEVSEKey,r]));
-  if (byKey.size !== readings.length) return [];
+  if (byKey.size !== readings.length ||
+      (namedSite && readings.some(r=>!points.some(p=>p.evseKey===r.providerEVSEKey)))) return [];
   const uncertain=uncertainAuxiliary(rows,site,byKey);
   const outlets: Alternative["outlets"][number][] = [];
   for (const point of points) {
@@ -305,7 +342,7 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
         observation.nativeIdentity !== point.evseKey) return [];
     outlets.push({ evseId:point.evseKey, powerKW:point.powerKW, ...reported(observation,uncertain) });
   }
-  return [{...details(rows,site),outlets,...(reviewGroup && {reviewGroup}),
+  return [{...details(rows,site),outlets,...(reviewGroup && {reviewGroup}),...(namedSite && {namedSite}),
     ...(side && {reviewFloor:side.floor})}];
 }
 
