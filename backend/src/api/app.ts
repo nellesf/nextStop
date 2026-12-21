@@ -33,6 +33,7 @@ import {
 
 interface AppDependencies {
   readonly candidateAvailability?: CandidateAvailabilityReading;
+  readonly stagingDeviceReviews?: boolean;
   readonly readiness?: ReadinessChecking;
   readonly release?: string;
   readonly candidateSearch?: CandidateSearching;
@@ -204,7 +205,7 @@ export function createApp(dependencies: AppDependencies = {}): FastifyInstance {
   );
 
   if (dependencies.candidateAvailability !== undefined) {
-    registerCandidateAvailability(app, dependencies.candidateAvailability, searchAuthenticator);
+    registerCandidateAvailability(app, dependencies.candidateAvailability, searchAuthenticator, dependencies.stagingDeviceReviews);
   }
   return app;
 }

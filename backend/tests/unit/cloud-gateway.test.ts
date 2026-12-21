@@ -9,6 +9,24 @@ const origins = { api: "https://nextstop-api-353471052580.europe-west1.run.app",
   auth: "https://nextstop-auth-353471052580.europe-west1.run.app" };
 const identityToken = () => Promise.resolve("service-identity");
 
+void test("gateway preserves the automation opt-down only on availability and drops invented budget headers", async t => {
+  const forwarded: (string | null)[] = [];
+  const app = createCloudGateway({ origins, identityToken, fetch: (_, init) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.has("x-nextstop-device-review"), false);
+    forwarded.push(headers.get("x-nextstop-availability-review"));
+    return Promise.resolve(new Response("{}"));
+  } });
+  t.after(() => app.close());
+  for (const [path,review] of [["availability","2-automated"],["availability","2"],["availability","manual"],
+    ["search","2-automated"]] as const) {
+    const response = await app.inject({ method:"POST", url:"/v1/charging-parks/"+path, payload:{},
+      headers: { "x-nextstop-availability-review": review, "x-nextstop-device-review":"true" } });
+    assert.equal(response.statusCode, 200);
+  }
+  assert.deepEqual(forwarded,["2-automated","2",null,null]);
+});
+
 void test("gateway pins private revision targets but authenticates to the base service, preserving app authorization only", async (t) => {
   const revision = origins.api.replace("https://", "https://r-0123456789ab---");
   const app = createCloudGateway({ origins: { ...origins, api: revision }, audiences: origins,

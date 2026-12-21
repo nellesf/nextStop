@@ -19,6 +19,8 @@ export function isPowerAnchors(value:unknown):value is readonly string[] {
 export interface AvailabilityContext {
   /** Transport capability, set after decoding and never taken from the token. */
   readonly acceptsReview?: boolean;
+  /** Derived from authenticated Staging requests only. Never read from the signed search context. */
+  readonly deviceReview?: true;
   readonly powerAnchors?: readonly string[];
   readonly nonce?: string;
   readonly germanStatusPolicy?: "lastReported";
@@ -76,7 +78,9 @@ export interface AvailabilityReading {
 export interface LiveRefreshSignaling {
   signal(target: LiveRefreshTarget, demandStartedAt?: number): Promise<boolean>;
 }
-export interface CandidateAvailabilityReading { read(request: AvailabilityRequest, acceptsReview?:boolean): Promise<AvailabilityResponse> }
+export interface CandidateAvailabilityReading {
+  read(request: AvailabilityRequest, acceptsReview?: boolean, deviceReview?: boolean): Promise<AvailabilityResponse>;
+}
 export class InvalidAvailabilityContextError extends Error {
   constructor() { super("Availability context or selection is invalid or expired."); this.name = "InvalidAvailabilityContextError"; }
 }
@@ -141,7 +145,7 @@ function refreshHint(delay: number) {
 export class CandidateAvailability implements CandidateAvailabilityReading {
   constructor(private readonly codec: AvailabilityContextCodec, private readonly repository: AvailabilityReading,
     private readonly refresh: LiveRefreshSignaling, private readonly now: () => Date = () => new Date()) {}
-  async read(request: AvailabilityRequest, acceptsReview=false): Promise<AvailabilityResponse> {
+  async read(request: AvailabilityRequest, acceptsReview=false, deviceReview=false): Promise<AvailabilityResponse> {
     const now = this.now(), context = this.codec.decode(request.context, now);
     if (request.candidates.length < 1 || request.candidates.length > availabilityLimits.maximumCandidates ||
         new Set(request.candidates.map(({ id }) => id)).size !== request.candidates.length ||
@@ -149,7 +153,9 @@ export class CandidateAvailability implements CandidateAvailabilityReading {
           operatorNames.length > availabilityLimits.maximumOperators || new Set(operatorNames).size !== operatorNames.length)) {
       throw new InvalidAvailabilityContextError();
     }
-    const result = await this.repository.read(acceptsReview ? {...context,acceptsReview} : context, request.candidates, now);
+    const result = await this.repository.read(acceptsReview
+      ? { ...context, acceptsReview, ...(deviceReview && { deviceReview: true as const }) }
+      : context, request.candidates, now);
     // Only this secondary request waits for a bounded internal acknowledgement, never provider I/O.
     const targets: LiveRefreshTarget[] = [];
     const missingStatusSites = new Set(result.missingStatusSiteIds);

@@ -33,6 +33,8 @@ interface Reply { receiptKey: string; deadline: number }
 export type SingleSiteTask = SiteStatusTarget & Reply;
 export interface PreferredTask extends Reply {
   providerId: "preferred_sources";
+  /** Optional for queued tasks from earlier releases. Absence always means metered. */
+  deviceReview?: true;
   projectionId: string;
   sites: readonly { anchor: string; key: string }[];
 }
@@ -49,7 +51,7 @@ function task(properties: Record<string, unknown>, ...required: string[]) {
     properties: { ...properties, receiptKey: hash, deadline: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } };
 }
 export const siteTaskSchemas = [
-  task({ providerId: {const:"preferred_sources"}, projectionId:uuid,
+  task({ providerId: {const:"preferred_sources"}, projectionId:uuid, deviceReview: { const: true },
     sites:{type:"array",minItems:1,maxItems:maximumResearchSites,uniqueItems:true,
       items:{type:"object",additionalProperties:false,required:["anchor","key"],properties:{anchor:uuid,key:hash}}}
   }, "projectionId", "sites"),

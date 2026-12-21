@@ -79,7 +79,7 @@ export interface AppAttestAuthenticationRepository {
 }
 
 export interface AccessTokenIssuing {
-  issue(): IssuedAccessToken;
+  issue(options?: { readonly client: "staging-device" }): IssuedAccessToken;
 }
 
 export class AppAttestAuthenticationRejectedError extends Error {
@@ -118,6 +118,7 @@ export class InvalidAppAttestRequestError extends Error {
 }
 
 export interface AppAttestAuthenticationServiceOptions {
+  readonly issueStagingDeviceTokens?: boolean;
   readonly now?: () => Date;
   readonly makeChallengeId?: () => string;
   readonly makeClientData?: () => Buffer;
@@ -142,6 +143,7 @@ const challengeCleanupBatchSize = 100;
 const keyCleanupBatchSize = 100;
 
 export class AppAttestAuthenticationService implements AppAttestAuthenticating {
+  private readonly issueStagingDeviceTokens: boolean;
   private readonly now: () => Date;
   private readonly makeChallengeId: () => string;
   private readonly makeClientData: () => Buffer;
@@ -152,6 +154,7 @@ export class AppAttestAuthenticationService implements AppAttestAuthenticating {
     private readonly tokenIssuer: AccessTokenIssuing,
     options: AppAttestAuthenticationServiceOptions = {},
   ) {
+    this.issueStagingDeviceTokens = options.issueStagingDeviceTokens === true;
     this.now = options.now ?? (() => new Date());
     this.makeChallengeId = options.makeChallengeId ?? randomUUID;
     this.makeClientData = options.makeClientData ?? (() => randomBytes(32));
@@ -238,7 +241,7 @@ export class AppAttestAuthenticationService implements AppAttestAuthenticating {
     if (!stored) {
       throw new AppAttestAuthenticationRejectedError();
     }
-    return this.tokenIssuer.issue();
+    return this.issueToken(verified.environment);
   }
 
   async assert(input: {
@@ -286,7 +289,13 @@ export class AppAttestAuthenticationService implements AppAttestAuthenticating {
     if (!advanced) {
       throw new AppAttestCounterConflictError();
     }
-    return this.tokenIssuer.issue();
+    return this.issueToken(key.environment);
+  }
+
+  private issueToken(environment: AttestedKey["environment"]): IssuedAccessToken {
+    return this.issueStagingDeviceTokens && environment === "development"
+      ? this.tokenIssuer.issue({ client: "staging-device" })
+      : this.tokenIssuer.issue();
   }
 
   private validNow(): Date {

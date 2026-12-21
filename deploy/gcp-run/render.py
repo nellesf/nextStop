@@ -84,12 +84,14 @@ def pinned_version(value):
 
 
 def validate_openai_research(options):
-    if not isinstance(options, dict) or set(options) - {"reservedThrough"} != {"secretVersion", "callLimit", "budgetId"}:
+    if not isinstance(options, dict) or set(options) - {"reservedThrough", "deviceReviews"} != {"secretVersion", "callLimit", "budgetId"}:
         raise ConfigurationError("Staging OpenAI research requires a secret version, call limit and budget ID.")
     if not pinned_version(options["secretVersion"]):
         raise ConfigurationError("OpenAI research requires a pinned numeric secret version.")
     if type(options["callLimit"]) is not int or not 1 <= options["callLimit"] <= OPENAI_PILOT_MAX_CALLS:
         raise ConfigurationError(f"OpenAI research requires an integer call limit from 1 to {OPENAI_PILOT_MAX_CALLS}.")
+    if type(options.get("deviceReviews", False)) is not bool:
+        raise ConfigurationError("Device reviews must be an explicit boolean.")
     reserved = options.get("reservedThrough", 0)
     if type(reserved) is not int or not 0 <= reserved <= options["callLimit"]:
         raise ConfigurationError("Invalid number of previously verified OpenAI reservations.")
@@ -311,7 +313,8 @@ def render(config):
     target = TARGETS[config["environment"]]
     tag = "r-" + release_id(config)
     research = config.get("openaiResearch")
-    research_flag = {"NEXTSTOP_OPENAI_RESEARCH": "true"} if research else {}
+    device_flag = {"NEXTSTOP_STAGING_DEVICE_REVIEWS": "true"} if research and research.get("deviceReviews") else {}
+    research_flag = {"NEXTSTOP_OPENAI_RESEARCH": "true", **device_flag} if research else {}
     result = {
         "gateway": service(config, "gateway", environment({"BACKEND_API_ORIGIN": origin("api", tag, target),
                                                            "BACKEND_AUTH_ORIGIN": origin("auth", tag, target),
@@ -327,7 +330,8 @@ def render(config):
                        + (environment(task_destination(target, "sites", "SITE")) if target == STAGING else []), "server"),
         "auth": service(config, "auth", [secret(config, "AUTH_DATABASE_URL", "auth-database-url"),
                                          secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")]
-                        + environment({"APP_ATTEST_APP_ID": config["appAttestAppId"], "APP_ATTEST_ALLOW_DEVELOPMENT": "true" if target == STAGING else "false"}), "auth-server"),
+                        + environment({"APP_ATTEST_APP_ID": config["appAttestAppId"], "APP_ATTEST_ALLOW_DEVELOPMENT": "true" if target == STAGING else "false",
+                                       **device_flag}), "auth-server"),
         "live": service(config, "live", [secret(config, "DATABASE_URL", "worker-database-url")] + live_environment(target), "live-refresh-server"),
         "broker": service(config, "broker", [secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")], "simulator-token-server"),
     }

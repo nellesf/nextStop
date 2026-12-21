@@ -7,12 +7,17 @@ import XCTest
 @MainActor
 final class CandidateSearchRequestDTOTests: XCTestCase {
   #if DEBUG && NEXTSTOP_INTERNAL_DEVICE_STAGING && !targetEnvironment(simulator)
-    func testPhysicalStagingSearchAndLiveAvailabilityWithAppAttest() async throws {
+    private func automatedDeviceService() throws -> HTTPCandidateSearchService {
       let url = try XCTUnwrap(HTTPCandidateSearchService.configuredBaseURL())
-      XCTAssertEqual(url, BackendEnvironmentConfiguration.stagingURL)
-      guard url == BackendEnvironmentConfiguration.stagingURL else { return }
-      let service = HTTPCandidateSearchService(
+      guard url == BackendEnvironmentConfiguration.stagingURL,
+        HTTPChargingAvailabilityService.reviewHeader(for: url) == "2-automated"
+      else { throw CandidateSearchServiceError.invalidConfiguration }
+      return HTTPCandidateSearchService(
         baseURL: url, accessTokenProvider: SearchAccessTokenProviderFactory.make(baseURL: url))
+    }
+
+    func testPhysicalStagingSearchAndLiveAvailabilityWithAppAttest() async throws {
+      let service = try automatedDeviceService()
       // Use the fixed German release-check corridor. The device's location and profiles are private.
       let route = try RoutePolyline(coordinates: [
         Coordinate(latitude: 50.11, longitude: 8.68),
@@ -35,11 +40,7 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
     }
 
     func testPhysicalStagingIngolstadtNavigationWithSixRegisterPoints() async throws {
-      let url = try XCTUnwrap(HTTPCandidateSearchService.configuredBaseURL())
-      XCTAssertEqual(url, BackendEnvironmentConfiguration.stagingURL)
-      guard url == BackendEnvironmentConfiguration.stagingURL else { return }
-      let service = HTTPCandidateSearchService(
-        baseURL: url, accessTokenProvider: SearchAccessTokenProviderFactory.make(baseURL: url))
+      let service = try automatedDeviceService()
       let planner = MapKitRoutePlanner()
       // Public endpoints exercise the A9 approach without reading the device's position or profile.
       let origin = try Coordinate(latitude: 48.13715, longitude: 11.57549)
@@ -71,12 +72,7 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
     }
 
     func testPhysicalStagingOperatorAvailabilityAtReichertshofen() async throws {
-      let url = try XCTUnwrap(HTTPCandidateSearchService.configuredBaseURL())
-      guard url == BackendEnvironmentConfiguration.stagingURL else {
-        return XCTFail("The device availability check requires staging.")
-      }
-      let service = HTTPCandidateSearchService(
-        baseURL: url, accessTokenProvider: SearchAccessTokenProviderFactory.make(baseURL: url))
+      let service = try automatedDeviceService()
       let planner = MapKitRoutePlanner()
       let origin = try Coordinate(latitude: 48.13715, longitude: 11.57549)
       let destination = try Coordinate(latitude: 48.64428, longitude: 11.52024)

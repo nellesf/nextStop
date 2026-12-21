@@ -11,6 +11,26 @@ const settings = {
 const signal = new AbortController().signal;
 type SlotWriter = NonNullable<Parameters<typeof createCallBudget>[1]>;
 
+void test("only opted-in Staging device reviews work after all 151 automation slots are spent", async () => {
+  const enabled = { ...settings, NEXTSTOP_STAGING_DEVICE_REVIEWS: "true",
+    NEXTSTOP_OPENAI_CALL_LIMIT: "151", NEXTSTOP_OPENAI_RESERVED_THROUGH: "151" };
+  let writes = 0;
+  const write: SlotWriter = () => { writes++; throw new Error("unexpected reservation"); };
+  const budget = createCallBudget(enabled, write);
+  assert.equal(await budget(signal), false);
+  assert.equal(await budget(signal, true), true);
+  assert.equal(await budget(AbortSignal.abort(), true), false);
+  assert.equal(await budget(signal), false);
+  assert.equal(await createCallBudget({ ...enabled, NEXTSTOP_OPENAI_RESERVED_THROUGH: "0" }, write)(signal, true), true);
+  for (const change of [{ NEXTSTOP_ENVIRONMENT: "production" }, { LIVE_REFRESH_SCOPE: "live" },
+    { NEXTSTOP_OPENAI_RESEARCH: "false" }, { NEXTSTOP_OPENAI_BUDGET_BUCKET: "other" },
+    { NEXTSTOP_STAGING_DEVICE_REVIEWS: "false" }, { NEXTSTOP_STAGING_DEVICE_REVIEWS: "1" }]) {
+    assert.equal(await createCallBudget({ ...enabled, ...change }, write)(signal, true), false);
+  }
+  assert.equal(await createCallBudget(settings, write)(signal, true), false);
+  assert.equal(writes, 0);
+});
+
 void test("pilot slots are conditional immutable JSON writes shared across workers and restarts", async () => {
   const slots = new Set<string>();
   const attempts: string[] = [];

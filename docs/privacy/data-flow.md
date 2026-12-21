@@ -171,8 +171,11 @@ readings for revalidation. Receipts expire for reads after 140 seconds.
 Only accepted web readings supply citation URLs to the app. Do not retain
 prompts, raw model output, web documents or search terms. The budget
 markers are empty JSON objects with an administrative batch ID and ordinal.
-Diagnostics contain coarse outcomes, counts, HTTP status and numeric usage
-when available.
+Diagnostics contain coarse outcomes, counts, HTTP status, the billing class
+(device or automation) and numeric usage when available. The private site
+task can carry a device-review flag. It contains no token or device identifier.
+Keep this flag out of model requests. Separate the two classes' short-lived
+review receipts by hash namespace.
 
 ## Retention and logging
 

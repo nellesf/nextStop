@@ -293,7 +293,7 @@ tracked environment config and its `secretVersions` map unchanged.
 ```
 
 Pin a positive numeric secret version as a string of up to nine digits.
-`callLimit` is a cumulative integer from 1 to 151. The budget ID starts with a lowercase
+`callLimit` is a cumulative automation limit from 1 to 151. The budget ID starts with a lowercase
 letter or digit and contains up to 48 lowercase letters, digits or hyphens.
 These settings are bound to the release. A new budget ID starts a separate
 allowance. Preserve the ID across deployments and key rotations.
@@ -302,6 +302,17 @@ permits at most 50 more calls, including any failed attempts.
 Each reservation consumes a slot even if the request fails. Multiple web
 searches may be billed within one request. The limit counts requests and
 cannot guarantee a dollar ceiling. Check the project's usage during the test.
+
+The optional boolean `openaiResearch.deviceReviews` defaults to false. Enable
+it only for the owner's internal Staging tests. Manual reviews then use the
+same key without consuming automation slots, including at the ceiling.
+Verify `NEXTSTOP_STAGING_DEVICE_REVIEWS=true` on auth, API and sites only.
+Deploy the compatible site worker first, then route the gateway to the
+matching API and auth revisions together. Retain the old pair for rollback.
+Existing device tokens remain metered until refreshed (within 15 minutes
+or after relaunch). An older API rejects the new token type during rollback,
+so clients must be able to refresh after a 401. Keep automation metered as
+described in the [replay guide](../../docs/operations/historical-availability.md).
 
 Provision prerequisites separately in `nextstop-tech-testing` before activation.
 
@@ -329,7 +340,7 @@ Provision prerequisites separately in `nextstop-tech-testing` before activation.
    Set the optional `openaiResearch.reservedThrough` to the last verified
    number to avoid replaying those writes during cold starts. Omit it for a
    new budget. Stop on gaps or unexpected objects. Only the sites worker
-   receives `NEXTSTOP_OPENAI_RESERVED_THROUGH`. Every new call still needs
+   receives `NEXTSTOP_OPENAI_RESERVED_THROUGH`. Every new automated call needs
    a successful conditional write within the original limit. The worker
    needs no additional read or list permissions.
 3. Keep the existing private service and queue bindings. The API enqueues
@@ -341,8 +352,8 @@ Provision prerequisites separately in `nextstop-tech-testing` before activation.
    switching traffic. Keep request and response data out of diagnostics.
 4. Follow the [manual feature procedure](#manual-feature-testing-on-staging).
    Drain affected queues before changing workers. Verify a representative
-   search and its budget reservation. To stop the pilot, restore the previous
-   API, gateway and worker revisions with compatible queues, or release with
+   search and its budget decision. To stop the pilot, restore the previous
+   API, auth, gateway and worker revisions with compatible queues, or release with
    `openaiResearch` omitted. Verify that pilot revisions can no longer receive
    tasks, disable the pilot key and preserve the reservations for that budget.
 

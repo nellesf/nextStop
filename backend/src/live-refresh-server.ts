@@ -58,8 +58,8 @@ function researchSources(): ResearchSources | undefined {
     reserve: createCallBudget(process.env, undefined, summary => {
       process.stdout.write(JSON.stringify({event:"station_reservation_denied", ...summary}) + "\n");
     }),
-    research: (sites,signal) => researchSites(sites,signal,key,fetch, summary => {
-      process.stdout.write(JSON.stringify({event:"station_model_call",...summary}) + "\n");
+    research: (sites,signal,deviceReview) => researchSites(sites,signal,key,fetch, summary => {
+      process.stdout.write(JSON.stringify({event:"station_model_call",budget:deviceReview ? "device" : "automation",...summary}) + "\n");
     }),
     alternatives: async (rows,brand,signal) => {
       const center = rows[0];

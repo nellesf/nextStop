@@ -40,8 +40,11 @@ paths:
         - name: X-NextStop-Availability-Review
           in: header
           required: false
-          description: Accept web citations and corrected power-qualified totals for already selected German operators.
-          schema: { type: string, enum: ['2'] }
+          description: |
+            Accept web citations and corrected power-qualified totals for already selected German operators.
+            Automated device tests use 2-automated for the same capabilities with the automation
+            call limit. A header alone cannot grant manual Staging access.
+          schema: { type: string, enum: ['2', '2-automated'] }
       summary: Read park availability for a selected set of confirmed operators
       description: |
         Enabled by the demand-driven runtime. Prefer reportedAvailabilityContext from search when available.

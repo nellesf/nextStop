@@ -103,7 +103,14 @@ Verify the iOS coordinator tests with simulated responses.
 Keep one shared budget ID and reconcile its reservations before increasing
 any allowance. The owner approved one additional call after 150 reservations
 for the JET Günzburg comparison, bringing the cumulative ceiling to 151 across
-all releases under that ID. The owner manages spending separately.
+all releases under that ID. This ceiling now applies to automation.
+With `openaiResearch.deviceReviews` enabled, a manual v2 request using a
+signed Staging development-device token can proceed at 151/151 without
+writing a reservation. The owner manages spending separately. Manual calls
+are billable. Their per-call constraints are identical to automated calls.
+In `station_model_call`, distinguish `budget=device` from `budget=automation`.
+Older unlabelled calls belong to the automation ledger. The
+`station_research.reserved` flag records an automation slot only.
 Stop the live replay and notify the owner when the call allowance is exhausted
 or the API reports a limit. Never reset a budget on release or switch to another key to
 bypass it. Both inventory matching and web research use

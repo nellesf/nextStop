@@ -36,10 +36,14 @@ export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, c
     staleReportAt:null,observedAt:null} : row);
   if (!context.nonce || context.expiresAt <= +now) return rows;
   const keys = new Map<string,string>();
+  // Keep the original metered namespace across rollouts. An exhausted
+  // automation receipt cannot suppress a manual review, or vice versa.
+  const deviceReview = context.acceptsReview === true && context.deviceReview === true;
+  const namespace = deviceReview ? "preferred-device-review-v3" : "preferred-review-v3";
   for (const row of rows) {
     const anchor = row.researchAnchor;
     if (anchor && needsPage(row)) {
-      keys.set(anchor, digest(["preferred-review-v3",context.nonce,context.expiresAt,context.projectionId,anchor]));
+      keys.set(anchor, digest([namespace,context.nonce,context.expiresAt,context.projectionId,anchor]));
     }
   }
   if (!keys.size || keys.size > maximumResearchSites) return rows;
@@ -57,6 +61,7 @@ export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, c
     .sort((a,b) => a.key.localeCompare(b.key));
   if (sites.length) {
     const task = { providerId:"preferred_sources" as const, projectionId:context.projectionId, sites,
+      ...(deviceReview && { deviceReview: true as const }),
       deadline: Math.min(+now + siteStatusLimits.queueSeconds * 1_000, context.expiresAt),
       receiptKey: digest(["research-round", sites.map(site => site.key)]) };
     // A lost acknowledgement can be retried under the same Cloud Tasks name.

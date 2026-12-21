@@ -16,8 +16,8 @@ import { fresh, normalized } from "../providers/preferred-sources/shared-page.js
 import type { ResearchSite, SiteProposal } from "../providers/preferred-sources/types.js";
 
 export interface ResearchSources {
-  reserve(signal: AbortSignal): Promise<boolean>;
-  research(sites: readonly ResearchSite[], signal: AbortSignal): Promise<readonly SiteProposal[]>;
+  reserve(signal: AbortSignal, deviceReview?: true): Promise<boolean>;
+  research(sites: readonly ResearchSite[], signal: AbortSignal, deviceReview?: true): Promise<readonly SiteProposal[]>;
   alternatives(rows: readonly PowerRegisterOutlet[], brand:ResearchSite["brand"], signal:AbortSignal): Promise<readonly Alternative[] | {options:readonly Alternative[]; evidence:readonly IdentityEvidence[]}>;
   report?(counts: { reserved: boolean; requested: number; proposed: number; verified: number; disagreements: number;
     completeOptions: number; partialOptions: number; directApi:number }): void;
@@ -224,9 +224,9 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
   });
   const directApi=replies.size;
   const requests=unresolved.flatMap(c=>c.capacitySites ?? [c.site]);
-  const reserved = requests.length>0 && requests.length<=maximumResearchSites &&
-    await sources.reserve(signal).catch(() => false);
-  const proposals = reserved ? await sources.research(requests,signal).catch(()=>[]) : [];
+  const allowed = requests.length>0 && requests.length<=maximumResearchSites &&
+    await sources.reserve(signal, task.deviceReview).catch(() => false);
+  const proposals = allowed ? await sources.research(requests,signal,task.deviceReview).catch(()=>[]) : [];
   let disagreements = 0;
   for (const candidate of unresolved) {
     const {key,site,pointIds,powers,alternatives,sameAddress}=candidate;
@@ -271,7 +271,7 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     }
   }
   const options=candidates.flatMap(c=>c.capacitySites ?? [c.site]).flatMap(s=>s.options);
-  sources.report?.({reserved,requested:requests.length,directApi,proposed:proposals.length,verified:replies.size,disagreements,
+  sources.report?.({reserved:allowed && !task.deviceReview,requested:requests.length,directApi,proposed:proposals.length,verified:replies.size,disagreements,
     completeOptions:options.filter(o=>o.unknown===0).length,partialOptions:options.filter(o=>o.unknown>0).length});
 }
 

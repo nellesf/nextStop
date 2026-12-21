@@ -18,6 +18,14 @@ weakening distributed builds.
 
 ## Decision
 
+The 2026-12-21 Staging decision in [ADR 0022](0022-german-live-and-park-availability.md#optional-staging-availability-review)
+allows the authentication service to issue the signed client class
+`staging-device` with `environment=development` after verifying a
+development attestation or an assertion for that credential. This is an
+opt-in Staging capability. It adds no device identifier and leaves the
+token lifetime and verification requirements intact. Unmarked tokens and
+the simulator broker cannot authorize manual reviews.
+
 Use Apple App Attest on supported physical devices. The app creates one
 installation-scoped App Attest key, obtains a unique single-use backend challenge,
 and sends an attestation for the first exchange. Later exchanges use assertions

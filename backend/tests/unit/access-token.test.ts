@@ -4,7 +4,12 @@ import test from "node:test";
 import {
   AccessTokenAuthenticator,
   AccessTokenCodec,
+  type AccessTokenCodecOptions,
 } from "../../src/api/access-token.js";
+import {
+  BearerTokenAuthenticator,
+  CompositeSearchAuthenticator,
+} from "../../src/api/bearer-authentication.js";
 import { mintDevelopmentAccessToken } from "../../src/jobs/mint-development-access-token.js";
 
 const signingKey = "unit-test-search-access-token-key-00000000000000000001";
@@ -69,6 +74,40 @@ void test("development mint output is machine-readable and explicitly simulator-
   assert.equal(decodePayload(parsed.accessToken).client, "simulator");
   assert.equal(decodePayload(parsed.accessToken).environment, "development");
   assert.equal(new AccessTokenCodec(signingKey).verify(parsed.accessToken), true);
+});
+
+void test("only a valid signed staging-device claim qualifies for device reviews", async () => {
+  let now = new Date("2026-12-21T12:00:00.000Z");
+  const options: AccessTokenCodecOptions = { now: () => now, makeTokenId: () => tokenId };
+  const codec = new AccessTokenCodec(signingKey, options);
+  const legacy = "unit-test-legacy-staging-bearer-00000000001";
+  const auth = new CompositeSearchAuthenticator([
+    new AccessTokenAuthenticator(codec),
+    new BearerTokenAuthenticator(legacy),
+  ]);
+  const device = codec.issue({ client: "staging-device" }).accessToken;
+  assert.deepEqual(decodePayload(device), {
+    ...decodePayload(codec.issue().accessToken),
+    client: "staging-device",
+    environment: "development",
+  });
+  assert.equal(await auth.isAuthorized(`Bearer ${device}`), true);
+  assert.equal(auth.isStagingDevice(`Bearer ${device}`), true);
+
+  const simulator = codec.issue({ client: "simulator" }).accessToken;
+  for (const token of [legacy, simulator, codec.issue().accessToken]) {
+    assert.equal(await auth.isAuthorized(`Bearer ${token}`), true);
+    assert.equal(auth.isStagingDevice(`Bearer ${token}`), false);
+  }
+  const altered = device.split(".").slice(0, 2).join(".") + "." + simulator.split(".")[2];
+  const other = new AccessTokenCodec(otherSigningKey, options).issue({ client: "staging-device" });
+  for (const token of [altered, other.accessToken, device + ".extra"]) {
+    assert.equal(await auth.isAuthorized(`Bearer ${token}`), false);
+    assert.equal(auth.isStagingDevice(`Bearer ${token}`), false);
+  }
+  assert.equal(auth.isStagingDevice(undefined), false);
+  now = new Date("2026-12-21T12:15:00.000Z");
+  assert.equal(auth.isStagingDevice(`Bearer ${device}`), false);
 });
 
 void test("access-token signing keys fail closed when too short", () => {

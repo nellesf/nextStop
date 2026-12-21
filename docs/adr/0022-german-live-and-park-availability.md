@@ -88,7 +88,7 @@ in production. Other operators and Switzerland retain their existing sources.
   sites only. Freeze the results after filtering until explicit refresh.
 - Bundle up to 20 eligible public sites into one private task per round.
   Larger batches fall back to the feeds. Sort by per-site hash to hide route
-  order. Atomically claim unseen receipts. Reserve one paid call only
+  order. Atomically claim unseen receipts. Allow one model call only
   when at least one unresolved site remains after the local checks.
   Polls and partial redeliveries reuse those receipts even after failure.
 - Reuse a bounded MobiData neighbourhood for equipment and identity checks.
@@ -225,11 +225,21 @@ in production. Other operators and Switzerland retain their existing sources.
   for API selections. A third-party citation does not imply operator approval.
   Keep separate API and worker switches, the private site queue and
   short-lived receipts. Reserve a durable numbered call slot in the Staging
-  bucket before each paid request. The owner extended the existing Staging
+  bucket before each automated request. The owner extended the existing Staging
   budget to 150 cumulative calls on 2026-12-21, retaining prior usage.
   The owner then approved one further call for JET Günzburg with GPT-6.3
   Astra at maximum reasoning effort, for 151 cumulative calls.
   See the [runbook](../operations/charging-refresh.md#operator-page-pilot).
+
+On 2026-12-21 the owner restricted this cumulative ceiling to automated
+testing. With explicit Staging opt-in, manual use of the internal iPhone
+build can request a review independently of the automation ledger. Keep all
+existing reservations. The only eligible session is a signed development
+device session under [ADR 0015](0015-app-attest-search-authentication.md)
+with the current review protocol. Automated hardware tests must opt down
+to the automation limit. Keep the queue, deadlines, request size, tool
+and output limits, and upstream usage controls for both paths. Neither
+the public body nor the signed search context confers this permission.
 
 ### ViaFrei freshness (owner decision, 2026-12-20)
 

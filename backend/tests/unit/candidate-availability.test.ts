@@ -3,6 +3,8 @@ import test from "node:test";
 import { AvailabilityContextCodec, CandidateAvailability, HTTPRefreshSignal, InvalidAvailabilityContextError,
   type AvailabilityContext, type AvailabilityRequest, type AvailabilityResponse } from "../../src/application/candidate-availability.js";
 import { createApp } from "../../src/api/app.js";
+import { AccessTokenAuthenticator, AccessTokenCodec } from "../../src/api/access-token.js";
+import { BearerTokenAuthenticator, CompositeSearchAuthenticator } from "../../src/api/bearer-authentication.js";
 import { DemandLiveRefresh, createLiveRefreshApp } from "../../src/jobs/demand-live-refresh.js";
 import type { LiveProviderId } from "../../src/domain/live-provider.js";
 import type { LiveRefreshTarget } from "../../src/application/live-refresh-request.js";
@@ -23,6 +25,7 @@ const response: AvailabilityResponse = { context: request.context, generatedAt: 
     availability: { knownAvailable: 0, knownUnavailable: 0, unknown: 2, total: 2, complete: false } })) };
 
 void test("availability context binds projection, power, kind, purpose and one-hour lifetime", () => {
+  assert.deepEqual(codec.decode(codec.encode({ ...context, deviceReview:true }), now), context);
   assert.deepEqual(codec.decode(request.context, now), context);
   assert.throws(() => codec.decode(`${request.context}tampered`, now), InvalidAvailabilityContextError);
   assert.throws(() => codec.decode(request.context, new Date(context.expiresAt)), InvalidAvailabilityContextError);
@@ -30,6 +33,39 @@ void test("availability context binds projection, power, kind, purpose and one-h
   assert.throws(() => codec.decode(codec.encode({ ...context, candidateKind: "park" }).replace(/.$/u, "!"), now), InvalidAvailabilityContextError);
   assert.throws(() => new AvailabilityContextCodec("short"));
   assert.doesNotMatch(Buffer.from(request.context.split(".")[0] ?? "", "base64url").toString(), /route|latitude|longitude|user|profile/u);
+});
+
+void test("device review requires a signed development device, an enabled API and a manual v2 request", async t => {
+  const tokens = new AccessTokenCodec(secret, { now: () => now });
+  const device = tokens.issue({ client:"staging-device" }).accessToken;
+  const simulator = tokens.issue({ client:"simulator" }).accessToken;
+  const seen: AvailabilityContext[] = [];
+  const reader = new CandidateAvailability(codec, { read: ctx => {
+    seen.push(ctx);
+    return Promise.resolve({ candidates:response.candidates, refreshProviders:[] });
+  } }, { signal: () => Promise.resolve(false) }, () => now);
+  const makeApp = (stagingDeviceReviews:boolean) => createApp({ stagingDeviceReviews, candidateAvailability:reader,
+    searchAuthenticator:new CompositeSearchAuthenticator([new AccessTokenAuthenticator(tokens),new BearerTokenAuthenticator(bearer)]) });
+  const enabled = makeApp(true), disabled = makeApp(false);
+  t.after(async () => { await enabled.close(); await disabled.close(); });
+  const send = (token:string, mode:string, app=enabled, payload:object=request) => app.inject({
+    method:"POST", url:"/v1/charging-parks/availability", payload, headers:{authorization:"Bearer "+token,
+      "x-nextstop-availability-review":mode, "x-nextstop-device-review":"true"} });
+  for (const token of [simulator,tokens.issue().accessToken,bearer]) {
+    assert.equal((await send(token,"2")).statusCode,200);
+    assert.deepEqual(seen.pop(),{...context,acceptsReview:true});
+  }
+  assert.equal((await send(device,"2-automated")).statusCode,200);
+  assert.deepEqual(seen.pop(),{...context,acceptsReview:true});
+  assert.equal((await send(device,"2",disabled)).statusCode,200);
+  assert.deepEqual(seen.pop(),{...context,acceptsReview:true});
+  assert.equal((await send(device,"1")).statusCode,200);
+  assert.deepEqual(seen.pop(),context);
+  assert.equal((await send(device,"2")).statusCode,200);
+  assert.deepEqual(seen.pop(),{...context,acceptsReview:true,deviceReview:true});
+  assert.equal((await send(simulator,"2",enabled,{...request,deviceReview:true})).statusCode,400);
+  assert.equal((await send(device+"x","2")).statusCode,401);
+  assert.equal(seen.length,0);
 });
 
 void test("only requested providers signal independently; availability survives a source outage", async () => { await Promise.resolve();

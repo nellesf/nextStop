@@ -100,6 +100,7 @@ const stopReportPurge = await startReportPurge(reportRepository, runtime, {
 });
 
 const app = createApp({
+  stagingDeviceReviews: researchEnabled && process.env.NEXTSTOP_STAGING_DEVICE_REVIEWS === "true",
   ...(candidateAvailability === undefined ? {} : { candidateAvailability }),
   ...(process.env.RELEASE_IMAGE_DIGEST === undefined ? {} : { release: process.env.RELEASE_IMAGE_DIGEST }),
   ...(candidateSearch === undefined ? {} : { candidateSearch }),

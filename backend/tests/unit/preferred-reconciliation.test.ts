@@ -22,7 +22,7 @@ const status = { total:8,free:6,fetchedAt:now.toISOString(),observedAt:now.toISO
   contentHash:"f".repeat(64),powerKW:Array<number>(8).fill(300),url };
 const reply = {qualityTier:"web",source:"shell",status,pointIds:site.researchPoints};
 
-function run(rows: AvailabilityRow[], receipt?: object, acceptsReview=false) {
+function run(rows: AvailabilityRow[], receipt?: object, acceptsReview=false, deviceReview=false) {
   const calls: PreferredTask[] = [];
   const pool = {query: (_text:string,[keys]: [string[]]) => Promise.resolve({
     rows:receipt ? keys.map(key => ({key,payload:receipt})) : []})} as unknown as Pool;
@@ -30,8 +30,21 @@ function run(rows: AvailabilityRow[], receipt?: object, acceptsReview=false) {
     if (task.providerId !== "preferred_sources") assert.fail();
     calls.push(task);
     return Promise.resolve(true);
-  }},{...context,acceptsReview},now,rows).then(result => ({result,calls}));
+  }},{...context,acceptsReview,...(deviceReview && {deviceReview:true as const})},now,rows).then(result => ({result,calls}));
 }
+
+void test("manual and automated reviews of the same search isolate site receipts and queue deduplication", async () => {
+  const task = async (v2:boolean, device:boolean) => (await run([site],undefined,v2,device)).calls[0]!;
+  const automatic = await task(true,false);
+  const manual = await task(true,true);
+  assert.equal(automatic.deviceReview,undefined);
+  assert.equal(manual.deviceReview,true);
+  assert.notEqual(manual.sites[0]!.key,automatic.sites[0]!.key);
+  assert.notEqual(manual.receiptKey,automatic.receiptKey);
+  assert.deepEqual(await task(true,true),manual);
+  assert.deepEqual(await task(false,true),automatic);
+  assert.equal((await run([{...site,knownUnavailable:2}],undefined,true,true)).calls.length,0);
+});
 
 void test("one discovery batch contains only unresolved, verifiable operators after the feeds settle", async () => {
   const other = {...site,id:"next",researchAnchor:"other",operatorName:"EWE Go GmbH",knownAvailable:0};

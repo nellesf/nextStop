@@ -4,6 +4,8 @@ const minimumBearerTokenBytes = 32;
 
 export interface SearchAuthenticating {
   isAuthorized(authorizationHeader: string | undefined): boolean | Promise<boolean>;
+  /** Requires a valid signed device claim. Legacy credentials have no such scope. */
+  isStagingDevice?(authorizationHeader: string | undefined): boolean;
 }
 
 export class BearerTokenAuthenticator implements SearchAuthenticating {
@@ -40,6 +42,10 @@ export class CompositeSearchAuthenticator implements SearchAuthenticating {
       }
     }
     return false;
+  }
+
+  isStagingDevice(authorizationHeader: string | undefined): boolean {
+    return this.authenticators.some((authenticator) => authenticator.isStagingDevice?.(authorizationHeader) === true);
   }
 }
 

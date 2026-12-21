@@ -21,7 +21,7 @@ interface AccessTokenClaims {
   readonly nbf: number;
   readonly exp: number;
   readonly jti: string;
-  readonly client?: "simulator";
+  readonly client?: "simulator" | "staging-device";
   readonly environment?: "development";
 }
 
@@ -52,7 +52,7 @@ export class AccessTokenCodec {
     this.makeTokenId = options.makeTokenId ?? randomUUID;
   }
 
-  issue(options: { readonly client?: "simulator" } = {}): IssuedAccessToken {
+  issue(options: Pick<AccessTokenClaims, "client"> = {}): IssuedAccessToken {
     const issuedAt = epochSeconds(this.now());
     const claims: AccessTokenClaims = {
       iss: issuer,
@@ -78,7 +78,7 @@ export class AccessTokenCodec {
     };
   }
 
-  verify(token: string): boolean {
+  verify(token: string, requiredClient?: "staging-device"): boolean {
     if (token.length === 0 || token.length > maximumTokenLength) {
       return false;
     }
@@ -136,7 +136,9 @@ export class AccessTokenCodec {
       typeof claims.jti !== "string" ||
       !isUUID(claims.jti) ||
       (claims.client !== undefined &&
-        (claims.client !== "simulator" || claims.environment !== "development")) ||
+        ((claims.client !== "simulator" && claims.client !== "staging-device") ||
+          claims.environment !== "development")) ||
+      (requiredClient !== undefined && claims.client !== requiredClient) ||
       (claims.client === undefined && claims.environment !== undefined)
     ) {
       return false;
@@ -160,6 +162,11 @@ export class AccessTokenAuthenticator implements SearchAuthenticating {
   isAuthorized(authorizationHeader: string | undefined): boolean {
     const token = bearerToken(authorizationHeader);
     return token !== undefined && this.codec.verify(token);
+  }
+
+  isStagingDevice(authorizationHeader: string | undefined): boolean {
+    const token = bearerToken(authorizationHeader);
+    return token !== undefined && this.codec.verify(token, "staging-device");
   }
 }
 

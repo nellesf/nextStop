@@ -5,7 +5,7 @@ import type { SearchAuthenticating } from "./bearer-authentication.js";
 import { availabilityRequestSchema, availabilityResponseSchema, problemSchema } from "./schemas.js";
 
 export function registerCandidateAvailability(app: FastifyInstance, reader: CandidateAvailabilityReading,
-  authenticator: SearchAuthenticating): void {
+  authenticator: SearchAuthenticating, stagingDeviceReviews = false): void {
   let active = 0;
   app.post<{ Body: AvailabilityRequest }>("/v1/charging-parks/availability", {
     bodyLimit: availabilityLimits.maximumBodyBytes,
@@ -23,7 +23,14 @@ export function registerCandidateAvailability(app: FastifyInstance, reader: Cand
     if (active >= 2) return reply.status(429).header("Retry-After", "2").type("application/problem+json").send({
       type: "urn:nextstop:error:availability-capacity", title: "Availability capacity exhausted", status: 429, errorId: request.id });
     active += 1;
-    try { return reply.status(200).header("Cache-Control", "no-store").send(await reader.read(request.body, request.headers["x-nextstop-availability-review"]==="2")); }
+    try {
+      const review = request.headers["x-nextstop-availability-review"];
+      // Automation on hardware opts down. A header alone can never grant a device review.
+      const deviceReview = stagingDeviceReviews && review === "2" &&
+        authenticator.isStagingDevice?.(request.headers.authorization) === true;
+      const result = await reader.read(request.body, review === "2" || review === "2-automated", deviceReview);
+      return reply.status(200).header("Cache-Control", "no-store").send(result);
+    }
     catch (error) {
       if (error instanceof InvalidAvailabilityContextError) return reply.status(409).type("application/problem+json").send({
         type: "urn:nextstop:error:availability-context", title: "Availability context unavailable", status: 409, errorId: request.id });

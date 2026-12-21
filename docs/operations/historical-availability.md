@@ -54,6 +54,13 @@ Check the [operator page pilot budget](charging-refresh.md#operator-page-pilot)
 before a live run. A search can produce several model requests. Successful
 operator results alone do not prove that the model ran. Check the anonymous
 API usage diagnostics separately. Preserve the same budget across deployments.
+The owner's manual iPhone allowance is never available to a test runner.
+Use broker credentials for Simulator and scripted API tests. For physical
+automation use the current internal test build with
+`NEXTSTOP_AUTOMATED_TEST=1` and the `2-automated` review header. Never
+automate a manual session or an older device build without this opt-down.
+If the automation budget is exhausted, use offline fixtures and record live
+replay as deferred until the owner authorizes additional slots.
 
 For a focused live replay, or for the full serial replay, select one command.
 

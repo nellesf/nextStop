@@ -10,6 +10,7 @@ import { bundesnetzagenturDescriptor as register } from "../../src/providers/bun
 import { relayBase } from "../../src/providers/mobilithek/sources.js";
 import type { Alternative } from "../../src/providers/preferred-sources/alternatives.js";
 import type { ResearchSite } from "../../src/providers/preferred-sources/types.js";
+import { createCallBudget } from "../../src/providers/preferred-sources/budget.js";
 
 const now = new Date("2026-12-21T08:38:18.393Z");
 const fetchedAt = now.toISOString();
@@ -34,7 +35,9 @@ const site: Alternative = {
   meters:0, outlets:keys.map((evseId,i)=>({evseId,powerKW:400,state:i<9 ? "available" : "unavailable",observedAt})),
 };
 
-async function run(option:Alternative, includeGap=false, registerRows=ingolstadt) {
+async function run(option:Alternative, includeGap=false, registerRows=ingolstadt, budget?: {
+  device: boolean; reserve: ReturnType<typeof createCallBudget>;
+}) {
   const gap = ingolstadt.slice(0,2).map((row,i)=>({...row,id:"gap-"+i,location:"other",street:"Andere Straße",
     latitude:48.76, longitude:11.43, number:"7",key:null,native:null,providerKey:null,decision:"unresolved"}));
   const sites = [{anchor:registerRows[0]!.location,key:"known"}];
@@ -53,15 +56,31 @@ async function run(option:Alternative, includeGap=false, registerRows=ingolstadt
     return Promise.resolve({});
   }} as unknown as Pool;
   await publishPreferredSites(pool,{providerId:"preferred_sources",projectionId:"test",receiptKey:"round",
-    deadline:+now+15_000,sites},{
+    deadline:+now+15_000,sites,...(budget?.device && {deviceReview:true})},{
     alternatives:rows=>Promise.resolve({options:rows[0]?.location==="other" ? [] : [option],evidence:[]}),
-    reserve:()=>{reservations++;return Promise.resolve(true);},
-    research:requested=>{calls.push(requested);return Promise.resolve([]);},
+    reserve:budget?.reserve ?? (()=>{reservations++;return Promise.resolve(true);}),
+    research:(requested,_signal,deviceReview)=>{
+      assert.equal(deviceReview,budget?.device || undefined);
+      calls.push(requested);return Promise.resolve([]);
+    },
   },now,()=>now,error=>{throw error;});
   const replies = JSON.parse(receipt) as Record<string,{qualityTier?:string;pointIds?:string[];
     status?:{total:number;free:number;outlets:Alternative["outlets"];locationId:string}}>;
   return {calls,reservations,replies};
 }
+
+void test("at 151/151 manual device reviews still resolve gaps and automation still stops",async()=>{
+  const reserve=createCallBudget({NEXTSTOP_RUNTIME:"cloud-run",NEXTSTOP_ENVIRONMENT:"staging",LIVE_REFRESH_SCOPE:"sites",
+    NEXTSTOP_OPENAI_RESEARCH:"true",NEXTSTOP_OPENAI_BUDGET_BUCKET:"nextstop-tech-testing-download-cache",
+    NEXTSTOP_OPENAI_BUDGET_ID:"existing",NEXTSTOP_OPENAI_CALL_LIMIT:"151",NEXTSTOP_OPENAI_RESERVED_THROUGH:"151",
+    NEXTSTOP_STAGING_DEVICE_REVIEWS:"true"},()=>assert.fail("no storage access"));
+  for (const device of [false,true,false]) {
+    const {calls,replies}=await run(site,true,ingolstadt,{device,reserve});
+    assert.equal(replies.known?.qualityTier,"direct_api");
+    assert.deepEqual(calls.map(s=>s.map(p=>p.street)),device ? [["Andere Straße"]] : []);
+    assert.doesNotMatch(JSON.stringify(calls),/deviceReview|staging-device|automation/u);
+  }
+});
 
 void test("EnBW Ingolstadt 3/6: one complete fresh API inventory needs no model reservation",async()=>{
   const {calls,reservations,replies} = await run(site);

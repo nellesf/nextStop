@@ -69,6 +69,23 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(sites["NEXTSTOP_ENVIRONMENT"]["value"], "staging")
         self.assertEqual(sites["LIVE_REFRESH_SCOPE"]["value"], "sites")
 
+    def test_device_reviews_are_opt_in_and_isolated_from_the_automation_ledger(self):
+        config = {**configuration(), "openaiResearch": {**research_options(), "callLimit": 151, "reservedThrough": 151}}
+        flag = "NEXTSTOP_STAGING_DEVICE_REVIEWS"
+        self.assertNotIn(flag, render.canonical(render.render(config)))
+        enabled = {**config, "openaiResearch": {**config["openaiResearch"], "deviceReviews": True}}
+        self.assertNotEqual(render.release_id(enabled), render.release_id(config))
+        services = render.render(enabled)
+        for name, manifest in services.items():
+            if name in {"api", "auth", "sites"}:
+                self.assertEqual(env(manifest)[flag]["value"], "true")
+            else:
+                self.assertNotIn(flag, render.canonical(manifest))
+        self.assertEqual(env(services["sites"])["NEXTSTOP_OPENAI_RESERVED_THROUGH"]["value"], "151")
+        for invalid in [None, "true", 1, []]:
+            with self.assertRaises(render.ConfigurationError):
+                render.render({**config, "openaiResearch": {**config["openaiResearch"], "deviceReviews": invalid}})
+
     def test_openai_pilot_options_are_pinned_to_the_release_and_validated(self):
         options = research_options()
         config = configuration()

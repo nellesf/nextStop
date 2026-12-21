@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
+import { AccessTokenAuthenticator, AccessTokenCodec } from "../../src/api/access-token.js";
 import {
   AppAttestAuthenticationRejectedError,
   AppAttestCounterConflictError,
@@ -65,6 +66,34 @@ void test("attestation consumes its challenge once and stores no raw key ID", as
     }),
     AppAttestAuthenticationRejectedError,
   );
+});
+
+void test("device scope requires both Staging opt-in and verified development App Attest on every exchange", async () => {
+  const codec = new AccessTokenCodec("unit-test-staging-attest-signing-key-0000001");
+  const authenticator = new AccessTokenAuthenticator(codec);
+  for (const environment of ["production", "development"] as const) {
+    for (const enabled of [false, true]) {
+      const repository = new InMemoryRepository();
+      const verifier = new VerifierStub();
+      verifier.environment = environment;
+      const service = new AppAttestAuthenticationService(repository, verifier, codec, {
+        ...(enabled && { issueStagingDeviceTokens: true }),
+      });
+      const initial = await service.createChallenge({ keyId, purpose: "attestation" });
+      const issued = await service.attest({
+        keyId, challengeId: initial.challengeId, attestationObject: Buffer.from("attestation").toString("base64"),
+      });
+      const next = await service.createChallenge({ keyId, purpose: "assertion" });
+      const renewed = await service.assert({
+        keyId, challengeId: next.challengeId, assertionObject: Buffer.from("assertion").toString("base64"),
+      });
+      for (const result of [issued, renewed]) {
+        const header = `Bearer ${result.accessToken}`;
+        assert.equal(authenticator.isAuthorized(header), true);
+        assert.equal(authenticator.isStagingDevice(header), enabled && environment === "development");
+      }
+    }
+  }
 });
 
 void test("expired and wrong-purpose challenges fail closed and are consumed", async () => {
@@ -162,6 +191,7 @@ void test("an already-stale verified counter is reported as a conflict", async (
 });
 
 class VerifierStub implements AppAttestCryptographicallyVerifying {
+  environment: AttestedKey["environment"] = "production";
   attestationClientData: Buffer | undefined;
   assertionError: Error | undefined;
 
@@ -170,7 +200,7 @@ class VerifierStub implements AppAttestCryptographicallyVerifying {
     return {
       publicKeyPEM: "-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----",
       receipt: Buffer.from("receipt"),
-      environment: "production" as const,
+      environment: this.environment,
     };
   }
 

@@ -330,6 +330,33 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(snapshot.availability(for: fixture.result, operatorName: "Confirmed"), value)
   }
 
+  #if DEBUG
+    func testAvailabilityReviewUsesAutomatedBudgetOnlyForDeviceStagingAutomation() async throws {
+      func header(_ environment: [String: String] = [:], arguments: [String] = [], xctest: Bool = false) -> String {
+        HTTPChargingAvailabilityService.deviceStagingReviewHeader(
+          environment: environment, arguments: arguments, xctestLoaded: xctest)
+      }
+      XCTAssertEqual(header(), "2")
+      XCTAssertEqual(header(["NEXTSTOP_AUTOMATED_TEST": "1"]), "2-automated")
+      XCTAssertEqual(header(["XCTestConfigurationFilePath": "fixture"]), "2-automated")
+      XCTAssertEqual(header(["XCTestSessionIdentifier": "fixture"]), "2-automated")
+      XCTAssertEqual(header(arguments: ["--ui-testing"]), "2-automated")
+      XCTAssertEqual(header(xctest: true), "2-automated")
+      let fixture = try Fixture()
+      let service = HTTPChargingAvailabilityService(
+        baseURL: BackendEnvironmentConfiguration.stagingURL, accessTokenProvider: TokenProvider(),
+        load: { request in
+          #if NEXTSTOP_INTERNAL_DEVICE_STAGING && !targetEnvironment(simulator)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-NextStop-Availability-Review"), "2-automated")
+          #else
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-NextStop-Availability-Review"), "2")
+          #endif
+          return (try fixture.responseData(), response(status: 200))
+        })
+      _ = try await service.fetchAvailability(context: "context", candidates: fixture.selection)
+    }
+  #endif
+
   func testRequestContainsOnlyContextAndVisibleOperatorUnitSelection() async throws {
     let fixture = try Fixture()
     let service = HTTPChargingAvailabilityService(

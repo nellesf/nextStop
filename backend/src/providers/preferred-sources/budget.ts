@@ -27,10 +27,10 @@ function storageWriter(): SlotWriter {
   return (name, options) => bucket.file(name).createWriteStream(options);
 }
 
-/** Reserve before contacting OpenAI. Slots stay spent across retries, releases
- * and worker restarts, including when a request fails after the reservation. */
+/** Automated calls reserve before contacting OpenAI. Slots stay spent across
+ * retries, releases and worker restarts, including failed requests. */
 export function createCallBudget(env: NodeJS.ProcessEnv, writer?: SlotWriter,
-  report?: (denial: BudgetDenial) => void): (signal: AbortSignal) => Promise<boolean> {
+  report?: (denial: BudgetDenial) => void): (signal: AbortSignal, deviceReview?: true) => Promise<boolean> {
   const id = env.NEXTSTOP_OPENAI_BUDGET_ID, limit = env.NEXTSTOP_OPENAI_CALL_LIMIT;
   const reservedThrough = env.NEXTSTOP_OPENAI_RESERVED_THROUGH ?? "0";
   if (env.NEXTSTOP_RUNTIME !== "cloud-run" || env.NEXTSTOP_ENVIRONMENT !== "staging" ||
@@ -46,10 +46,20 @@ export function createCallBudget(env: NodeJS.ProcessEnv, writer?: SlotWriter,
   }
 
   const maximum = Number(limit);
+  const allowDeviceReviews = env.NEXTSTOP_STAGING_DEVICE_REVIEWS === "true";
   // Deployment verifies the contiguous prefix for this budget. A stale
   // prefix can cost extra probes but only GCS can grant a slot.
   let firstCandidate = Number(reservedThrough) + 1;
-  return async signal => {
+  return async (signal, deviceReview) => {
+    // Only the private, authenticated site task carries this classification.
+    // A rollout mismatch must never spend a slot from the other budget.
+    if (deviceReview === true) {
+      if (!allowDeviceReviews || signal.aborted) {
+        report?.({ reason: signal.aborted ? "aborted" : "invalid_config", attempts: 0, collisions: 0, elapsedMs: 0 });
+        return false;
+      }
+      return true;
+    }
     const started = performance.now();
     let attempts = 0, collisions = 0;
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(reservationTimeoutMs)]);

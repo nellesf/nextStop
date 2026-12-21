@@ -143,6 +143,32 @@ final class HTTPChargingAvailabilityService: ChargingAvailabilityFetching {
   private let now: @MainActor () -> Date
   private let load: Load
 
+  // Only opt down to the automated budget. The server verifies the token
+  // independently, including simulator tokens that always use that budget.
+  static func reviewHeader(for baseURL: URL) -> String {
+    #if DEBUG && NEXTSTOP_INTERNAL_DEVICE_STAGING && !targetEnvironment(simulator)
+      if baseURL == BackendEnvironmentConfiguration.stagingURL {
+        return deviceStagingReviewHeader(
+          environment: ProcessInfo.processInfo.environment,
+          arguments: ProcessInfo.processInfo.arguments,
+          xctestLoaded: NSClassFromString("XCTestCase") != nil)
+      }
+    #endif
+    return "2"
+  }
+
+  #if DEBUG
+    static func deviceStagingReviewHeader(
+      environment: [String: String], arguments: [String], xctestLoaded: Bool
+    ) -> String {
+      let automated = xctestLoaded || arguments.contains("--ui-testing")
+        || environment["NEXTSTOP_AUTOMATED_TEST"] == "1"
+        || environment["XCTestConfigurationFilePath"] != nil
+        || environment["XCTestSessionIdentifier"] != nil
+      return automated ? "2-automated" : "2"
+    }
+  #endif
+
   init(
     baseURL: URL?, accessTokenProvider: (any SearchAccessTokenProviding)?,
     now: @escaping @MainActor () -> Date = Date.init,
@@ -181,7 +207,7 @@ final class HTTPChargingAvailabilityService: ChargingAvailabilityFetching {
     request.cachePolicy = .reloadIgnoringLocalCacheData
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.setValue("2", forHTTPHeaderField: "X-NextStop-Availability-Review")
+    request.setValue(Self.reviewHeader(for: baseURL), forHTTPHeaderField: "X-NextStop-Availability-Review")
     request.httpBody = try JSONEncoder().encode(body)
 
     for attempt in 0...1 {

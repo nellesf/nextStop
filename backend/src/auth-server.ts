@@ -45,6 +45,10 @@ const appAttestAuthentication =
           ),
         }),
         accessTokenCodec,
+        {
+          issueStagingDeviceTokens: runtime === "cloud-run" && process.env.NEXTSTOP_ENVIRONMENT === "staging" &&
+            process.env.NEXTSTOP_STAGING_DEVICE_REVIEWS === "true",
+        },
       );
 const readinessPool = authDatabaseURL === undefined ? undefined : createDatabasePool(authDatabaseURL, {
   applicationName: "nextstop-auth-readiness", maxConnections: 1,
