@@ -293,7 +293,7 @@ tracked environment config and its `secretVersions` map unchanged.
 ```
 
 Pin a positive numeric secret version as a string of up to nine digits.
-`callLimit` is a cumulative integer from 1 to 150. The budget ID starts with a lowercase
+`callLimit` is a cumulative integer from 1 to 151. The budget ID starts with a lowercase
 letter or digit and contains up to 48 lowercase letters, digits or hyphens.
 These settings are bound to the release. A new budget ID starts a separate
 allowance. Preserve the ID across deployments and key rotations.

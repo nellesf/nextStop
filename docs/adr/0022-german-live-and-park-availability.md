@@ -227,6 +227,8 @@ in production. Other operators and Switzerland retain their existing sources.
   short-lived receipts. Reserve a durable numbered call slot in the Staging
   bucket before each paid request. The owner extended the existing Staging
   budget to 150 cumulative calls on 2026-12-21, retaining prior usage.
+  The owner then approved one further call for JET Günzburg with GPT-6.3
+  Astra at maximum reasoning effort, for 151 cumulative calls.
   See the [runbook](../operations/charging-refresh.md#operator-page-pilot).
 
 ### ViaFrei freshness (owner decision, 2026-12-20)
