@@ -69,10 +69,10 @@ async function run(option:Alternative, includeGap=false, registerRows=ingolstadt
   return {calls,reservations,replies};
 }
 
-void test("at 151/151 manual device reviews still resolve gaps and automation still stops",async()=>{
+void test("at 200/200 manual device reviews still resolve gaps and automation still stops",async()=>{
   const reserve=createCallBudget({NEXTSTOP_RUNTIME:"cloud-run",NEXTSTOP_ENVIRONMENT:"staging",LIVE_REFRESH_SCOPE:"sites",
     NEXTSTOP_OPENAI_RESEARCH:"true",NEXTSTOP_OPENAI_BUDGET_BUCKET:"nextstop-tech-testing-download-cache",
-    NEXTSTOP_OPENAI_BUDGET_ID:"existing",NEXTSTOP_OPENAI_CALL_LIMIT:"151",NEXTSTOP_OPENAI_RESERVED_THROUGH:"151",
+    NEXTSTOP_OPENAI_BUDGET_ID:"existing",NEXTSTOP_OPENAI_CALL_LIMIT:"200",NEXTSTOP_OPENAI_RESERVED_THROUGH:"200",
     NEXTSTOP_STAGING_DEVICE_REVIEWS:"true"},()=>assert.fail("no storage access"));
   for (const device of [false,true,false]) {
     const {calls,replies}=await run(site,true,ingolstadt,{device,reserve});

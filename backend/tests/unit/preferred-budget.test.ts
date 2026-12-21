@@ -11,9 +11,9 @@ const settings = {
 const signal = new AbortController().signal;
 type SlotWriter = NonNullable<Parameters<typeof createCallBudget>[1]>;
 
-void test("only opted-in Staging device reviews work after all 151 automation slots are spent", async () => {
+void test("only opted-in Staging device reviews work after all 200 automation slots are spent", async () => {
   const enabled = { ...settings, NEXTSTOP_STAGING_DEVICE_REVIEWS: "true",
-    NEXTSTOP_OPENAI_CALL_LIMIT: "151", NEXTSTOP_OPENAI_RESERVED_THROUGH: "151" };
+    NEXTSTOP_OPENAI_CALL_LIMIT: "200", NEXTSTOP_OPENAI_RESERVED_THROUGH: "200" };
   let writes = 0;
   const write: SlotWriter = () => { writes++; throw new Error("unexpected reservation"); };
   const budget = createCallBudget(enabled, write);
@@ -60,7 +60,7 @@ void test("pilot slots are conditional immutable JSON writes shared across worke
   assert.deepEqual(attempts.slice(before), [...slots]);
 });
 
-void test("raising the shared limit through 151 preserves earlier reservations and the last slot is exclusive", async () => {
+void test("raising the shared limit through 200 preserves earlier reservations and the last slot is exclusive", async () => {
   const slots = new Set<string>();
   const write: SlotWriter = name => {
     if (slots.has(name)) throw Object.assign(new Error("exists"), { code: 412 });
@@ -71,7 +71,7 @@ void test("raising the shared limit through 151 preserves earlier reservations a
   const first = budget(20);
   for (let slot = 1; slot <= 20; slot++) assert.equal(await first(signal), true);
   assert.equal(await first(signal), false);
-  for (const [previous, limit] of [[20, 100], [100, 150], [150, 151]] as const) {
+  for (const [previous, limit] of [[20, 100], [100, 150], [150, 151], [151, 200]] as const) {
     const workers = [budget(limit), createCallBudget({ ...settings,
       NEXTSTOP_OPENAI_CALL_LIMIT: String(limit), NEXTSTOP_OPENAI_RESERVED_THROUGH: String(previous),
     }, write)];
@@ -149,7 +149,7 @@ void test("the pilot rejects invalid configuration and any runtime outside the o
     NEXTSTOP_OPENAI_RESEARCH: ["false", "1"],
     NEXTSTOP_OPENAI_BUDGET_BUCKET: ["nextstop-tech-staging-download-cache", "nextstop-tech-testing-database-backups"],
     NEXTSTOP_OPENAI_BUDGET_ID: ["", "-abc", "A", "two words", "a/b", "a".repeat(49)],
-    NEXTSTOP_OPENAI_CALL_LIMIT: ["", "0", "152", "1000", "-1", "3.0", "01", "1e1", " 1", "1\n"],
+    NEXTSTOP_OPENAI_CALL_LIMIT: ["", "0", "201", "1000", "-1", "3.0", "01", "1e1", " 1", "1\n"],
   };
   for (const [field, values] of Object.entries(invalid)) {
     for (const value of [...values, undefined]) {

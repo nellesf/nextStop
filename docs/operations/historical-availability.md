@@ -41,9 +41,11 @@ under the site name with house number zero. At 14:21 UTC
 on 2026-12-21 the publisher reported three available, two occupied and an
 explicit unknown for `DE*IOY*E211003`. Replay both possible anchors with
 `cd backend && node --import tsx --test tests/unit/preferred-augsburg.test.ts tests/unit/preferred-named-site.test.ts`.
-The tests simulate hosted web answers. A current individual reading for the
-missing ID can complete the count. The other five readings survive a failed
-lookup, an expired report or a report for a different point.
+The tests simulate hosted web answers. A live 4/6 counter for the verified
+site resolves the aggregate without assigning the sixth point a state.
+A current individual reading can also complete the count. The five known
+readings survive a failed lookup, an expired report, a 3/5 subtotal or a
+report for a different point.
 
 Run from the repository root with the [development prerequisites](../development.md).
 The offline Node tests exercise the evidence checks without sending searches.

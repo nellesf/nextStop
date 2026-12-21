@@ -78,6 +78,33 @@ void test("one bounded web search request for all seven operators, public statio
     brands.map((brand, i) => ({ ...jet, brand, key: "s" + i, ...(brand==="jet" && {hint:page}) })));
 });
 
+void test("only the public station pin and validated change times supplement the station request",async()=>{
+  const pin={latitude:48.411614,longitude:10.914898,device:"private-driver"};
+  const station={...jet,stationPin:pin,driverPosition:pin,reviewedStationURL:"https://example.org/private-link",
+    evidence:[{evseId:"DEIOYE211003",powerKW:350,statusChangedAt:"private-string"}]};
+  let input="";
+  await researchSites([station],new AbortController().signal,testKey,(_,init)=>{
+    input=typeof init?.body==="string" ? init.body : "";
+    return Promise.resolve(Response.json(envelope([])));
+  });
+  assert.match(input,/stationPin/u);
+  assert.doesNotMatch(input,/private-driver|driverPosition|private-link|private-string/u);
+});
+
+void test("optional change times cannot displace a batch of unknown IDs past the input limit",async()=>{
+  const evidence=Array.from({length:400},(_,i)=>({evseId:"DEIOYE"+(210000+i),powerKW:350,state:"unknown" as const,
+    statusChangedAt:"2026-12-21T13:00:00.000Z"}));
+  let input="";
+  await researchSites([{...jet,evidence}],new AbortController().signal,testKey,(_,init)=>{
+    const data=JSON.parse(typeof init?.body==="string" ? init.body : "") as {input:string};
+    input=data.input;
+    return Promise.resolve(Response.json(envelope([])));
+  });
+  assert.ok(Buffer.byteLength(input)<=researchLimits.inputBytes);
+  assert.match(input,/DEIOYE210399/u);
+  assert.doesNotMatch(input,/statusChangedAt/u);
+});
+
 void test("links alone and search snippets cannot determine live occupancy", async () => {
   const hints=envelope([claim],[],[page]);
   assert.deepEqual(await research(Response.json(hints)),[]);
@@ -215,6 +242,30 @@ void test("no spend for cancelled, disabled, oversize or ambiguous input, caller
   }), []);
   assert.equal(aborted, true);
   assert.equal(calls, 1);
+});
+
+void test("hosted review can use a spare 35 seconds but cannot outlive the worker or publication reserve", async t => {
+  const deadlines:number[]=[];
+  let model = new AbortController();
+  t.mock.method(AbortSignal,"timeout",(milliseconds:number)=>{
+    deadlines.push(milliseconds);
+    return model.signal;
+  });
+  for (const limit of ["none","worker","model"]) {
+    model = new AbortController();
+    const worker = new AbortController();
+    const outcomes:string[]=[];
+    let now = Date.parse("2026-12-21T07:30:00Z");
+    const result = await researchSites([jet],worker.signal,testKey,()=>{
+      now += limit==="model" ? 39_000 : 35_000;
+      if (limit==="worker") worker.abort();
+      if (limit==="model") model.abort();
+      return Promise.resolve(Response.json(envelope([claim])));
+    }, event=>outcomes.push(event.outcome),()=>now);
+    assert.deepEqual(outcomes,limit==="none" ? ["completed"] : ["timeout"]);
+    assert.deepEqual(result.map(r=>r.web?.free),limit==="none" ? [6] : []);
+  }
+  assert.deepEqual(deadlines,[39_000,39_000,39_000]);
 });
 
 void test("pilot diagnostics disclose only fixed outcomes and numeric usage even on provider failures", async () => {

@@ -11,6 +11,7 @@ import { registerSiteOutlets } from "../persistence/german-site-discovery.js";
 import type { PowerRegisterOutlet } from "../domain/local-site-power.js";
 import { registerEVSEs, type Alternative, type IdentityEvidence } from "../providers/preferred-sources/alternatives.js";
 import { motorwayEvidence, reviewMotorwayGroup } from "../providers/preferred-sources/review-groups.js";
+import { reviewedStationHint } from "../providers/preferred-sources/pages.js";
 import { reviewRenumbering } from "../persistence/renumbered-site-review.js";
 import { fresh, normalized } from "../providers/preferred-sources/shared-page.js";
 import type { ResearchSite, SiteProposal } from "../providers/preferred-sources/types.js";
@@ -77,11 +78,12 @@ function inventoryReceipt(candidate:Candidate,choice:number,qualityTier:"direct_
     observedAt:new Date(Math.max(...times)).toISOString()}};
 }
 
-function modelOption({operator,address,city,postalCode,meters,outlets,reviewGroup}:Alternative) {
+function modelOption({operator,address,city,postalCode,meters,outlets,reviewGroup,fetchedAt}:Alternative) {
   return {
     ...(reviewGroup && {reviewGroup}),
-    operator,address,city,postalCode,meters,powerKW:outlets.map(o=>o.powerKW).sort((a,b)=>a-b),
-    outlets:outlets.flatMap(({evseId,powerKW,state})=>evseId ? [{evseId,powerKW,state}] : []),
+    operator,address,city,postalCode,meters,fetchedAt,powerKW:outlets.map(o=>o.powerKW).sort((a,b)=>a-b),
+    outlets:outlets.flatMap(({evseId,powerKW,state,observedAt})=>evseId ?
+      [{evseId,powerKW,state,...(observedAt && {statusChangedAt:observedAt})}] : []),
     free:outlets.filter(o=>o.state==="available").length,blocked:outlets.filter(o=>o.state==="unavailable").length,
     unknown:outlets.filter(o=>o.state==="unknown").length,
   };
@@ -138,8 +140,8 @@ async function uncontested(pool:Pool, projectionId:string, rows:readonly PowerRe
   return unique.rowCount===1;
 }
 
-// Reconstruct public equipment here. Never send a search, coordinates, keys,
-// a profile, or qualified membership to the model.
+// Only a published register location can supply the public station pin.
+// Keep driver coordinates, routing, internal keys and qualifications private.
 async function candidate(pool: Pool, projectionId: string, anchor: string, key: string, index: number,
   sources:ResearchSources, signal:AbortSignal, now:()=>Date): Promise<Candidate | undefined> {
   const local = await registerSiteOutlets(pool, { projectionId, anchorLocationId: anchor });
@@ -197,13 +199,19 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   }
   const options = alternatives.map(modelOption);
   const side=motorwayEvidence(rows);
+  const pin = named ? rows.find(r=>r.street===named.street && r.number===named.houseNumber) : first;
+  if (!pin) return;
+  const reviewedStationURL=reviewedStationHint(rows,brand,[...numbers][0]);
   const site: ResearchSite = { key: "s" + index, brand, street: named?.street ?? first.street,
     houseNumber: named?.houseNumber ?? first.number ?? "",
-    ...(named && {serviceArea:named.serviceArea,...(options[0]!.unknown>0 && {pointUpdatesOnly:true})}),
+    stationPin:{latitude:pin.latitude,longitude:pin.longitude},
+    ...(reviewedStationURL && {reviewedStationURL}),
+    ...(named && {serviceArea:named.serviceArea,verifiedNamedSite:true}),
     ...(side && {serviceArea:side.own.street}),
     operator:first.operator,register,
     ...(!named && !sameAddress && {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
-    evidence:registerOnly ? [] : evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
+    evidence:registerOnly ? [] : evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state,observedAt})=>
+      ({evseId,powerKW,state,...(observedAt && {statusChangedAt:observedAt})}))),
     ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, powerKW: rows.map(row => row.power).sort((a,b) => a-b), options };
   const complete=local.every(row=>rows.includes(row) || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
@@ -211,6 +219,16 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   return {key,site,pointIds:rows.map(row => row.id),powers:rows.map(row=>row.power),alternatives,
     direct:!named && complete && unambiguous(rows,site,sameAddress),
     registerOnly,sameAddress:!named && sameAddress && !rows.some(row=>row.directional) && complete};
+}
+
+// The named-site proof applies to this exact public inventory. It cannot
+// establish that a new power group or a smaller live subset is the whole site.
+function matchesNamedInventory(site:ResearchSite,web:NonNullable<SiteProposal["web"]>) {
+  if (web.total!==site.powerKW.length || site.options.length!==1) return false;
+  const ratings = new Set(site.powerKW);
+  if (!web.groups?.length) return ratings.size===1;
+  return web.groups.length===ratings.size && [...ratings].every(kw=>
+    web.groups!.find(g=>g.powerKW===kw)?.total===site.powerKW.filter(p=>p===kw).length);
 }
 
 async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sources: ResearchSources,
@@ -253,7 +271,7 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
     const {web,choice,updates} = proposal;
-    if (site.pointUpdatesOnly && (web || !updates?.length || !updates.every(u=>
+    if (site.verifiedNamedSite && updates?.length && (web || !updates.every(u=>
       alternatives[0]?.outlets.some(o=>o.evseId===u.evseId && o.state==="unknown" && u.powerKW===o.powerKW)))) continue;
     if (candidate.registerOnly && (web || choice!==null || !updates?.length ||
         updates.some(u=>!site.register?.some(r=>r.evseId===u.evseId)))) continue;
@@ -276,7 +294,8 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
         ...(option && {base:{outlets,fetchedAt:option.fetchedAt,contentHash:option.contentHash,
           locationId:option.locationId,providerId:option.providerId,sourceUrl:option.sourceUrl}}),
       }});
-    } else if (web && choice===null && sameAddress && (web.total===pointIds.length || web.groups?.length) &&
+    } else if (web && choice===null && (sameAddress || (site.verifiedNamedSite && matchesNamedInventory(site,web))) &&
+        (web.total===pointIds.length || web.groups?.length) &&
         fresh(Date.parse(web.observedAt),+now())) {
       if (site.options.some(o=>o.free>web.free || o.blocked>web.total-web.free)) disagreements++;
       replies.set(key,{pointIds,source:site.brand,qualityTier:"web",status:{...web,

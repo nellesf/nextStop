@@ -139,16 +139,18 @@ Only the private site worker sends requests to OpenAI. A round bundles up
 to 20 [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
 with gaps in their availability. Each site has a temporary label in hash
 order. The input includes the public operator and brand, station address
-(including alternate public address labels at the same pin),
+(including verified alternative names and public address labels), the
+public register coordinates of the charging station for web research,
 full CCS power list and preferred domains. A URL hint can include a public
-Shell station number or a JET address. The instructions include the worker's
+station number or address from a verified operator detail page. The instructions include the worker's
 UTC request time and the maximum age of a dated snapshot.
 
 The worker can supply normalized public EVSE identifiers and ratings from
 the register. Nearby API options include operator, address, distance
 between public station pins, ratings and counts of free, unavailable and
 unknown outlets. Where available, the worker supplies the individual
-public IDs, powers and states. Unknown public IDs may include a searchable
+public IDs, powers, states, API fetch times and status change times.
+Unknown public IDs may include a searchable
 spelling with separators. A group under review can indicate a replacement
 of identifiers or the verified name of a motorway service area.
 Incomplete inventories may also supply
@@ -158,7 +160,7 @@ exclude internal point UUIDs, raw register records and source credentials.
 The worker excludes account and device IDs, driver coordinates, destination,
 route, driving distances, filters, internal keys and search tokens. Public
 sites and request timing can still suggest a travel area. Hosted web search
-can send station names, addresses and public EVSE IDs to a search partner
+can send station names, public station coordinates, addresses and EVSE IDs to a search partner
 and open third-party pages beyond the preferred operator domains. Use
 `store: false` and review provider retention separately before broader use.
 Neither the app nor the backend fetches operator websites during the

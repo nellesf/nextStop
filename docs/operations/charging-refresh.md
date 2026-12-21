@@ -103,9 +103,10 @@ Verify the iOS coordinator tests with simulated responses.
 Keep one shared budget ID and reconcile its reservations before increasing
 any allowance. The owner approved one additional call after 150 reservations
 for the JET Günzburg comparison, bringing the cumulative ceiling to 151 across
-all releases under that ID. This ceiling now applies to automation.
+all releases under that ID. The subsequent increase to 200 retains these
+151 reservations, leaving at most 49 more automated calls at activation.
 With `openaiResearch.deviceReviews` enabled, a manual v2 request using a
-signed Staging development-device token can proceed at 151/151 without
+signed Staging development-device token can proceed at 200/200 without
 writing a reservation. The owner manages spending separately. Manual calls
 are billable. Their per-call constraints are identical to automated calls.
 In `station_model_call`, distinguish `budget=device` from `budget=automation`.
@@ -117,8 +118,10 @@ bypass it. Both inventory matching and web research use
 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
 with `reasoning.effort` set to `max`. Limit each request to 48 KiB of
 public site input, 12 hosted tool calls, 8,192 output
-tokens, 768 KiB of response and 32 seconds. All sites share those limits.
-The parent task deadline may shorten the request. A reservation is consumed
+tokens, 768 KiB of response and up to 39 seconds. All sites share those limits.
+The inventory lookup and reservation consume time from the same deadline.
+Keep one second for publication. Check `elapsedMs` on `station_model_call`
+for the duration of the request. A reservation is consumed
 even on failure. These caps do not enforce a provider-side dollar limit.
 
 On cold starts the sites worker can skip a contiguous prefix of reservations

@@ -58,9 +58,13 @@ function researchSources(): ResearchSources | undefined {
     reserve: createCallBudget(process.env, undefined, summary => {
       process.stdout.write(JSON.stringify({event:"station_reservation_denied", ...summary}) + "\n");
     }),
-    research: (sites,signal,deviceReview) => researchSites(sites,signal,key,fetch, summary => {
-      process.stdout.write(JSON.stringify({event:"station_model_call",budget:deviceReview ? "device" : "automation",...summary}) + "\n");
-    }),
+    research: (sites,signal,deviceReview) => {
+      const started = performance.now();
+      return researchSites(sites,signal,key,fetch, summary => {
+        process.stdout.write(JSON.stringify({event:"station_model_call",budget:deviceReview ? "device" : "automation",
+          elapsedMs:Math.round(performance.now()-started),...summary}) + "\n");
+      });
+    },
     alternatives: async (rows,brand,signal) => {
       const center = rows[0];
       if (!center) return [];

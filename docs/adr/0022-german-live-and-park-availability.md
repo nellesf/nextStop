@@ -116,8 +116,10 @@ in production. Other operators and Switzerland retain their existing sources.
   observations do not establish an incorrect status.
 - Send [public station facts](../privacy/data-flow.md#optional-staging-operator-page-research)
   in one bundled Responses API request. Allow at most 12 hosted tool calls
-  and 32 seconds across all sites in the request, subject to the remaining
-  worker deadline. Prefer the operator's own pages. The hosted tool may
+  and use the remainder of the 40-second worker deadline across all sites
+  in the request, reserving one second for publication. Include the public
+  register station pin, available status change times, API fetch times and
+  validated station links. Prefer the operator's own pages. The hosted tool may
   search the wider public web, including third-party charging maps, by
   address, alternative spelling or public EVSE ID. The worker never fetches
   those pages directly.
@@ -188,6 +190,17 @@ in production. Other operators and Switzerland retain their existing sources.
   the station's charging section over unrelated update times for fuel prices.
   A fraction in an operator's availability table requires its verbatim
   heading and matching CCS rating when the cell lacks a status word.
+- On 2026-12-21 the owner approved complete live station counts for verified
+  sites with multiple public labels. Apply the existing named-site proof
+  within 200 m, including two distinct official EVSE anchors and checks
+  for conflicting keys, equipment, directions and competing locations.
+  The numbered address, exact verified service-area name and single API
+  address may identify that same station in the same city and postcode.
+  Require the same total and the same distribution of CCS powers. For mixed
+  ratings require explicit counts for each rating. Discard partial counters.
+  Use the live result once as an aggregate. Never infer which point is
+  occupied. A verified individual reading can still repair a missing ID.
+  Preserve the existing feed states if research fails.
 - Require a validated public HTTPS source URL from a completed hosted page
   action for each web report. Reject ambiguous reuse across stations.
   A search result snippet or a count of installed connectors is insufficient.
@@ -229,6 +242,8 @@ in production. Other operators and Switzerland retain their existing sources.
   budget to 150 cumulative calls on 2026-12-21, retaining prior usage.
   The owner then approved one further call for JET Günzburg with GPT-6.3
   Astra at maximum reasoning effort, for 151 cumulative calls.
+  The owner subsequently approved 200 cumulative automated calls under
+  that same budget ID. Retain all 151 prior reservations.
   See the [runbook](../operations/charging-refresh.md#operator-page-pilot).
 
 On 2026-12-21 the owner restricted this cumulative ceiling to automated

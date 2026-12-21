@@ -1,15 +1,21 @@
+import type { GeographicCoordinate } from "../../domain/geodesy.js";
+
 /** Only public station facts and request-local labels leave the worker. */
 export interface PublicOutlet {
   readonly evseId: string;
   readonly powerKW: number;
   readonly state?: "available" | "unavailable" | "unknown";
+  readonly statusChangedAt?: string;
 }
 export interface ResearchSite {
   readonly key: string;
   readonly brand: "jet" | "ewe" | "enbw" | "ionity" | "aral" | "shell" | "allego" | "lew" | "plenitude" | "other";
   readonly operator?: string;
   readonly serviceArea?: string;
-  readonly pointUpdatesOnly?: true;
+  /** The register name, civic address and single API inventory were proved to be one site. */
+  readonly verifiedNamedSite?: true;
+  readonly stationPin?: GeographicCoordinate;
+  readonly reviewedStationURL?: string;
   readonly coLocatedAddresses?: readonly string[];
   readonly register?: readonly PublicOutlet[];
   readonly evidence?: readonly PublicOutlet[];
@@ -23,6 +29,7 @@ export interface ResearchSite {
     readonly reviewGroup?: "motorway" | "renumbered" | "reissued" | "capacity";
     readonly operator: string; readonly address: string; readonly city: string; readonly postalCode: string;
     readonly meters: number; readonly powerKW: readonly number[];
+    readonly fetchedAt?: string;
     readonly outlets?: readonly PublicOutlet[];
     readonly free: number; readonly blocked: number; readonly unknown: number;
   }[];

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalizeOICPEVSEIdentity } from "../../domain/evse-identity.js";
 import { maximumLocalSiteOutlets } from "../../domain/local-site-proof.js";
-import { germanGeographicMatchRadiusMeters } from "../../domain/live-provider.js";
+import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../../domain/live-provider.js";
 import { citationKey, domains, jetAddress, openedCitation, stationHint } from "./pages.js";
 import { fresh, normalized, record } from "./shared-page.js";
 import type { PowerCount, ResearchSite, SiteProposal, VerifiedOutlet } from "./types.js";
@@ -13,10 +13,9 @@ const integer = (value:unknown, max=maximumLocalSiteOutlets):value is number =>
 
 function citation(item:Record<string,unknown>, site:ResearchSite, opened:Set<string>, now:number) {
   const url=openedCitation(site,item.url,opened);
-  if (!url) return;
+  if (!url || item.live!==true) return;
   const time=item.publishedAt;
-  // Undated values must be explicitly identified as dynamic observations.
-  const instant = time===null && item.live===true ? now : typeof time==="string" &&
+  const instant = time===null ? now : typeof time==="string" &&
     /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(time)
     ? Date.parse(time) : NaN;
   if (!fresh(instant,now)) return;
@@ -25,7 +24,7 @@ function citation(item:Record<string,unknown>, site:ResearchSite, opened:Set<str
 
 function fraction(label:unknown, free:number, total:number, powerKW?:number) {
   if (typeof label!=="string" || label.length>120 || !/\b(frei|verfügbar|available|free)\b/iu.test(label) ||
-    /\b(nicht|kein|not|unavailable|zuletzt|gestern|yesterday|belegt|occupied|historical|forecast)\b/iu.test(label)) return false;
+    /\b(nicht|kein\w*|not|unavailable|zuletzt|gestern|yesterday|belegt|occupied|historical|forecast|unbekannt\w*|unknown|offline|no|AC|CHAdeMO)\b/iu.test(label)) return false;
   const prefix=/^\s*(?:max\.\s*)?(\d{1,5})(?:[.,]0+)?\s*kW\s+/iu.exec(label);
   if (prefix && Number(prefix[1])!==powerKW) return false;
   const counts=/^\D*(\d+)\s*(?:\/|von|of)\s*(\d+)\D*$/iu.exec(label.slice(prefix?.[0].length ?? 0));
@@ -62,9 +61,15 @@ export function stationAddress(site: ResearchSite, web:Record<string,unknown>) {
   const canonical=site.brand==="jet" ? jetAddress : normalized;
   const address=canonical(streetAddress), town=cityName(city);
   if (town===cityName(site.city) && address===canonical(site.street+" "+site.houseNumber)) return true;
+  const option=site.options[0];
+  // The worker has independently proved the named site and the civic address
+  // describe one inventory. Do not strip house-number suffixes or side labels.
+  if (site.verifiedNamedSite && site.serviceArea && option && site.options.length===1 && !option.reviewGroup &&
+      town===cityName(site.city) && option.postalCode===site.postalCode &&
+      option.meters>=0 && option.meters<=germanLiveSiteMatchRadiusMeters &&
+      (address===canonical(site.serviceArea) || address===canonical(option.address))) return true;
   // Use only an independently observed spelling from the single isolated
   // inventory. Never fuzzy-match street names or neighbouring house numbers.
-  const option=site.options[0];
   return site.options.length===1 && !!option && !option.reviewGroup &&
     option.meters>=0 && option.meters<=germanGeographicMatchRadiusMeters &&
     option.postalCode===site.postalCode && option.powerKW.length===site.powerKW.length &&
@@ -82,14 +87,16 @@ function powerLabel(label:unknown, power:number) {
 // A civic address on a charging map can list multiple operators, even
 // with identical power and outlet counts. Check the operator of the count.
 function matchingOperator(site:ResearchSite,url:string,label:unknown) {
-  if (domains[site.brand].includes(new URL(url).hostname)) return true;
+  const official=domains[site.brand].includes(new URL(url).hostname);
+  if (official && !label) return true;
   if (typeof label!=="string" || !label.trim() || label.length>120) return false;
   const name=normalized(label);
   if (site.operator && name===normalized(site.operator)) return true;
   if (site.brand==="other") return false;
   if (site.brand==="ewe" && name==="de*ewe") return true;
   const words=name.split(/[^\p{L}\p{N}]+/u);
-  return words.includes(site.brand) && !Object.keys(domains).some(b=>b!==site.brand && words.includes(b));
+  return (words.includes(site.brand) || (official && site.brand==="aral" && name==="bp europa se")) &&
+    !Object.keys(domains).some(b=>b!==site.brand && words.includes(b));
 }
 
 type CounterIssue = "rejectedOperator" | "rejectedCount" | "rejectedLabel" | "rejectedGroups";

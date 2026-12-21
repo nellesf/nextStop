@@ -1,3 +1,5 @@
+import type { PowerRegisterOutlet } from "../../domain/local-site-power.js";
+import { researchBrand } from "../../domain/research-brands.js";
 import { normalized } from "./shared-page.js";
 import type { ResearchSite } from "./types.js";
 
@@ -19,8 +21,8 @@ export function jetAddress(value:string):string {
   return normalized(value).replace(/ (\d+) ([a-z])$/u," $1$2");
 }
 
-/** These are hints for OpenAI's hosted web tool. The worker never follows a link. */
-export function stationHint(site: ResearchSite): string | undefined {
+type Address = Pick<ResearchSite,"brand"|"city"|"street"|"houseNumber"|"stationNumber">;
+function addressHint(site: Address): string | undefined {
   if (site.brand === "shell" && site.stationNumber && /^\d{6,12}$/u.test(site.stationNumber)) {
     return "https://find.shell.com/de/fuel/" + site.stationNumber;
   }
@@ -28,6 +30,44 @@ export function stationHint(site: ResearchSite): string | undefined {
   if (!site.houseNumber || site.houseNumber==="0") return;
   const path = slug(site.city) + "/" + slug(jetAddress(site.street + " " + site.houseNumber));
   return /^[a-z0-9-]+\/[a-z0-9-]+$/u.test(path) ? "https://www.jet.de/tankstellen/" + path : undefined;
+}
+
+// A reviewed authority reference can also be a dataset, press release or
+// network map. Only operator detail pages with a known station key qualify.
+function detailPage(site:Address, value:unknown) {
+  const link=sourceURL(site.brand,value,site.stationNumber);
+  if (!link || link!==value || !domains[site.brand].includes(new URL(link).hostname)) return;
+  const key=citationKey(site.brand,link,site.stationNumber);
+  if (site.brand==="shell") return key;
+  if (site.brand==="jet" && key===citationKey("jet",addressHint(site))) return key;
+  if (site.brand!=="ewe" || !site.houseNumber || site.houseNumber==="0") return;
+  const path=/^\/laden-unterwegs\/ewe-go-ladestationen\/l\/([a-z0-9-]+)\/([a-z0-9-]+)\/[1-9]\d{0,14}$/u.exec(new URL(link).pathname);
+  const part=(s:string)=>normalized(s).normalize("NFD").replace(/\p{M}/gu,"").replace(/[^a-z0-9]+/gu,"-");
+  return path && path[1]===part(site.city) && path[2]===part(site.street+" "+site.houseNumber) ? link : undefined;
+}
+
+/** Reuse the reviewed operator page only if its proof covers the entire group. */
+export function reviewedStationHint(rows:readonly PowerRegisterOutlet[],brand:ResearchSite["brand"],stationNumber?:string) {
+  const proof=rows[0]?.locationReference.confirmedOperatorInventory;
+  if (!proof?.authorityReviewedAt || !Number.isFinite(Date.parse(proof.authorityReviewedAt))) return;
+  let link:string|undefined;
+  for (const row of rows) {
+    const ref=row.locationReference.confirmedOperatorInventory;
+    if (!ref || ref.authorityReviewedAt!==proof.authorityReviewedAt || ref.authorityUrl!==proof.authorityUrl ||
+        ref.providerId!==proof.providerId || ref.sourceRecordId!==proof.sourceRecordId ||
+        !Array.isArray(ref.registerLocationIds) || !ref.registerLocationIds.includes(row.location) ||
+        researchBrand(row.operator)!==brand) return;
+    const page=detailPage({brand,city:row.city,street:row.street,houseNumber:row.number,
+      ...(stationNumber && {stationNumber})},ref.authorityUrl);
+    if (!page || (link && page!==link)) return;
+    link=page;
+  }
+  return link;
+}
+
+/** These are hints for OpenAI's hosted web tool. The worker never follows a link. */
+export function stationHint(site: ResearchSite): string | undefined {
+  return detailPage(site, site.reviewedStationURL) ?? addressHint(site);
 }
 
 export function sourceURL(brand: ResearchSite["brand"], value: unknown, stationNumber?: string): string | undefined {
@@ -79,6 +119,8 @@ export function wrongJetStation(site:ResearchSite, value:unknown) {
 export function openedCitation(site:ResearchSite, value:unknown, opened:ReadonlySet<string>) {
   const key=citationKey(site.brand,value,site.stationNumber);
   if (!key || wrongJetStation(site,value)) return;
+  const reviewed=detailPage(site,site.reviewedStationURL);
+  if (reviewed && domains[site.brand].includes(new URL(key).hostname) && key!==reviewed) return;
   for (const raw of opened) {
     if (citationKey(site.brand,raw,site.stationNumber)===key) return sourceURL(site.brand,raw,site.stationNumber);
   }
