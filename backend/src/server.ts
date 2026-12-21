@@ -60,7 +60,7 @@ researchEnabled), refreshTransport.signal) : undefined;
 const candidateSearch =
   pool === undefined || signingKey === undefined
     ? undefined
-    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey), () => new Date(), availabilityCodec, demandLiveEnabled, undefined, researchEnabled, refreshTransport?.sites);
+    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey), () => new Date(), availabilityCodec, demandLiveEnabled, undefined, refreshTransport?.sites);
 
 const accessTokenSigningKey = process.env.SEARCH_ACCESS_TOKEN_SIGNING_KEY;
 const accessTokenCodec =

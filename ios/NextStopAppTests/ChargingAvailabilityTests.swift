@@ -376,6 +376,69 @@ final class ChargingAvailabilityTests: XCTestCase {
     }
   }
 
+  func testOptionalResearchLinksValidateTheExactHTTPSOriginWithoutChangingCounts() async throws {
+    let fixture = try Fixture()
+    let allowed = [
+      "www.jet.de", "www.ewe-go.de", "www.enbw.com", "www.ionity.eu", "maps.ionity.eu",
+      "www.aral.de", "tankstelle.aral.de", "find.shell.com", "www.allego.eu",
+    ].map { "https://\($0)/station/123" }
+    let malformed: [Any] = [
+      42, NSNull(), ["href": allowed[0]], "javascript:alert(1)", "http://www.jet.de/",
+      "https://www.jet.de.bad.invalid/", "https://notallowed@www.jet.de/",
+      "https://www.jet.de:8443/", "https://www.jet.de/?tracking", "https://www.jet.de/#section",
+      "https://www.jet.de@bad.invalid/", "https://www%2ejet.de/", "//www.jet.de/123",
+    ]
+    for sample in allowed.map({ $0 as Any }) + malformed {
+      let json = mutateAvailability(try fixture.responseObject()) { $0["researchURL"] = sample }
+      let data = try JSONSerialization.data(withJSONObject: json)
+      let service = HTTPChargingAvailabilityService(
+        baseURL: URL(string: "https://example.invalid"), accessTokenProvider: TokenProvider(),
+        load: { _ in (data, response(status: 200)) })
+      let batch = try await service.fetchAvailability(context: "context", candidates: fixture.selection)
+      let expected = allowed.first { $0 == sample as? String }
+      XCTAssertEqual(batch.singleOperatorSources[fixture.result.id]?.absoluteString, expected)
+      XCTAssertEqual(batch.candidates[fixture.result.id]?.knownAvailableCount, 2)
+    }
+  }
+
+  func testFootnoteNumbersFollowVisibleGroupsAndOnlyCiteContributingReadings() throws {
+    let first = try Fixture(), duplicate = try Fixture(), second = try Fixture(), third = try Fixture()
+    let grouped = RouteSearchResult(
+      candidate: first.result.candidate,
+      relatedCandidates: [duplicate.result.candidate, second.result.candidate],
+      matchingFoodPOI: try FoodPOI(
+        id: "cited-food", chain: .mcdonalds, name: "Synthetic restaurant",
+        coordinate: Coordinate(latitude: 52, longitude: 10), distanceFromPark: Meters(100),
+        openingStatus: .unknown), eligibleOperatorNames: ["Confirmed"])
+    let urls = ["one", "two", "three"].map { URL(string: "https://www.jet.de/\($0)")! }
+    func cited(_ index: Int) throws -> RideAvailabilityReading {
+      var reading = try first.reading(free: 0, occupied: 4, total: 4)
+      reading.researchURL = urls[index]
+      return reading
+    }
+    let readings = [
+      first.selection[0]: try cited(0), duplicate.selection[0]: try cited(0),
+      second.selection[0]: try cited(1), third.selection[0]: try cited(2),
+    ]
+    func displayed(at date: Date) -> [ChargingPointPresentation] {
+      ChargingPointPresentation.results(RideCandidateSearchOutcome(
+        results: [grouped, third.result],
+        coverage: CandidateSearchCoverage(
+          status: .complete, activeSourceIDs: [], unavailableSourceIDs: [], projectionUpdatedAt: first.now),
+        availabilityContext: "context", initialAvailability: readings, availabilityEvaluatedAt: date))
+    }
+    let points = displayed(at: first.now)
+    let sources = points.flatMap(\.citations)
+    XCTAssertEqual(sources.map(\.id), [1, 2, 3])
+    XCTAssertEqual(sources.map(\.rank), [1, 1, 2])
+    XCTAssertEqual(sources.map(\.url), urls)
+    XCTAssertEqual(sources.map(\.operatorName), ["Confirmed", "Confirmed", "Confirmed"])
+    XCTAssertEqual(points[0].operators.first?.citations.map(\.marker), ["[1]", "[2]"])
+    XCTAssertEqual(points[1].operators.first?.citations.map(\.marker), ["[3]"])
+    XCTAssertEqual(points[0].chargingPointCount, 12)
+    XCTAssertTrue(displayed(at: first.now.addingTimeInterval(301)).flatMap(\.citations).isEmpty)
+  }
+
   func testResponseRejectsWrongScopeTotalsFreshnessAndMalformedCounts() async throws {
     let fixture = try Fixture()
     let mutations: [([String: Any]) -> [String: Any]] = [
@@ -431,6 +494,7 @@ final class ChargingAvailabilityTests: XCTestCase {
       "availability": [
         "knownAvailable": 2, "knownUnavailable": 0, "unknown": 2, "total": 4,
         "complete": false, "observedAt": timestamp, "staleReportAt": timestamp,
+        "researchURL": "https://www.allego.eu/stations/example",
         "voltage800": ["total": 3, "reported": 2],
       ],
     ]
@@ -450,6 +514,7 @@ final class ChargingAvailabilityTests: XCTestCase {
         candidate["availability"] = [
           "knownAvailable": 2, "knownUnavailable": 2, "unknown": 2, "total": 6,
           "complete": false, "observedAt": timestamp,
+          "researchURL": "https://www.jet.de/wrong-aggregate",
           "voltage800": ["total": 3, "reported": 2],
         ]
       }
@@ -464,6 +529,9 @@ final class ChargingAvailabilityTests: XCTestCase {
     let decoded = try await decode([final, active])
     XCTAssertEqual(decoded.refresh(for: selection.id).retryAfterSeconds, 12)
     let rows = try XCTUnwrap(decoded.operators[selection.id])
+    XCTAssertTrue(decoded.singleOperatorSources.isEmpty)
+    XCTAssertEqual(rows["Confirmed"]?.researchURL?.absoluteString, "https://www.allego.eu/stations/example")
+    XCTAssertNil(rows["Missing"]?.researchURL)
     XCTAssertEqual(rows["Confirmed"]?.value.staleReportAt, fixture.now)
     XCTAssertEqual(rows["Confirmed"]?.value.voltage800, Voltage800Counts(total: 3, reported: 2))
     XCTAssertNil(rows["Missing"]?.value.voltage800)

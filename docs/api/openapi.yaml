@@ -1068,6 +1068,11 @@ components:
         unknown: { type: integer, minimum: 0 }
         total: { type: integer, minimum: 1 }
         complete: { type: boolean }
+        researchURL:
+          type: string
+          format: uri
+          maxLength: 1024
+          description: HTTPS citation for a web-based status on a single operator only. Never fetch automatically.
         voltage800:
           type: object
           additionalProperties: false

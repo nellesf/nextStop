@@ -60,7 +60,7 @@ export async function verifyLocalSitePower(pool: Pool) {
       VALUES ('tesla_de','315362',ARRAY['Tesla, Inc.'],ST_SetSRID(ST_MakePoint(10.030968,48.457062),4326)::geography)`);
     const secret = "local-power-seligweiler-integration-test-key";
     const codec = new AvailabilityContextCodec(secret);
-    const search = new PostGISCandidateSearch(pool,new SignedPaginationCodec(secret),()=>now,codec,true,randomUUID,false,dispatch);
+    const search = new PostGISCandidateSearch(pool,new SignedPaginationCodec(secret),()=>now,codec,true,randomUUID,dispatch);
     const availability = new PostgresCandidateAvailability(pool,dispatch);
     const find = (minimumPowerKW:250|300)=>search.search({requestId:randomUUID(),
       route:{type:"LineString",coordinates:[[10.35,48.471],[10.025,48.455],[9.985,48.481]]},

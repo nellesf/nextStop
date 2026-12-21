@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { maximumResearchSites, siteStatusLimits, type SiteStatusDispatch } from "../application/site-status-task.js";
 import type { AvailabilityContext } from "../application/candidate-availability.js";
-import { hasStationPageReader, researchBrand } from "../domain/research-brands.js";
+import { sourceURL } from "../providers/preferred-sources/pages.js";
+import { fresh } from "../providers/preferred-sources/shared-page.js";
+import { researchBrand } from "../domain/research-brands.js";
 import type { AvailabilityRow } from "./postgres-candidate-availability.js";
 
 const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -11,15 +13,15 @@ interface Reply {
   pointIds?: string[];
   source?: string;
   qualityTier?: string;
-  status?: { free: number; total: number; fetchedAt: string; observedAt?: string };
+  status?: { url?:string; contentHash?:string; powerKW?:number[]; free: number; total: number; fetchedAt: string; observedAt?: string };
 }
 
 function needsPage(row: AvailabilityRow) {
   return row.knownAvailable + row.knownUnavailable < row.total &&
-    row.researchPoints?.length === row.total && hasStationPageReader(researchBrand(row.operatorName));
+    row.researchPoints?.length === row.total && researchBrand(row.operatorName)!==undefined;
 }
 
-function withReply(row: AvailabilityRow, reply: Reply, now: Date): AvailabilityRow {
+function withReply(row: AvailabilityRow, reply: Reply, now: Date, minKW:number): AvailabilityRow {
   const { status, pointIds } = reply;
   const brand = researchBrand(row.operatorName);
   // Never finish filtering early on a page aggregate while a publisher
@@ -28,29 +30,38 @@ function withReply(row: AvailabilityRow, reply: Reply, now: Date): AvailabilityR
   if (reply.pending || (status && Date.parse(status.fetchedAt) > +now)) {
     return { ...row, siteRefreshPending: true, unresolvedSitePending: true };
   }
-  // Use one verified whole-site reading, never a sum. The exact same set must
-  // accommodate BOTH confirmed free and unavailable EVSEs from the feed.
-  if (!status || reply.qualityTier !== "operator" || reply.source !== brand ||
+  // A review is an atomic decision on this exact outlet set. Never add a
+  // website count to the known subset. A fresh review can correct the feed.
+  if (!status || !brand || reply.source !== brand ||
       !Array.isArray(pointIds) || !row.researchPoints || pointIds.length !== row.total ||
       new Set(pointIds).size !== row.total || pointIds.some((id,i) => id !== row.researchPoints?.[i]) ||
-      status.total !== row.total || !Number.isSafeInteger(status.free) || status.free < row.knownAvailable ||
-      status.total - status.free < row.knownUnavailable || !Number.isFinite(Date.parse(status.fetchedAt))) return row;
-  const observed = Date.parse(status.observedAt ?? status.fetchedAt);
-  if (!Number.isFinite(observed) || (row.observedAt && observed < +row.observedAt)) return row;
+      !Array.isArray(status.powerKW) || status.powerKW.length!==row.total ||
+      status.powerKW.some(power=>!Number.isSafeInteger(power) || power<minKW) ||
+      !/^[a-f0-9]{64}$/u.test(status.contentHash ?? "") || !fresh(Date.parse(status.fetchedAt),+now) ||
+      status.total !== row.total || !Number.isSafeInteger(status.free) || status.free<0 || status.free>status.total) return row;
+  const observed = Date.parse(status.observedAt ?? "");
+  if (!Number.isFinite(observed) || observed > Date.parse(status.fetchedAt)+10_000) return row;
+  const web = reply.qualityTier==="web";
+  const url = web ? sourceURL(brand,status.url) : undefined;
+  if (web ? !url || !fresh(observed,+now) : reply.qualityTier!=="reviewed_api") return row;
   return { ...row, knownAvailable: status.free, knownUnavailable: status.total - status.free,
-    observedAt: new Date(observed), staleReportAt: null };
+    ...(url && {researchURL:url}), observedAt:new Date(observed),staleReportAt:null };
 }
 
 /** A signed search reuses each site's reply across polls and replacement pages.
  * Neither route order nor the nonce leaves the API. No provider I/O happens here. */
 export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, context: AvailabilityContext,
   now: Date, rows: AvailabilityRow[]): Promise<AvailabilityRow[]> {
+  // Stale publisher snapshots are not live readings. A status-change
+  // timestamp on its own does not indicate a stale snapshot.
+  rows = rows.map(row=>row.staleReportAt ? {...row,knownAvailable:0,knownUnavailable:0,
+    staleReportAt:null,observedAt:null} : row);
   if (!context.nonce || context.expiresAt <= +now) return rows;
   const keys = new Map<string,string>();
   for (const row of rows) {
     const anchor = row.researchAnchor;
     if (anchor && needsPage(row)) {
-      keys.set(anchor, digest(["preferred-v1",context.nonce,context.expiresAt,context.projectionId,anchor]));
+      keys.set(anchor, digest(["preferred-review-v2",context.nonce,context.expiresAt,context.projectionId,anchor]));
     }
   }
   if (!keys.size || keys.size > maximumResearchSites) return rows;
@@ -76,6 +87,6 @@ export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, c
   }
   return rows.map(row => {
     const key = row.researchAnchor && keys.get(row.researchAnchor);
-    return key ? withReply(row, replies.get(key) ?? {}, now) : row;
+    return key ? withReply(row, replies.get(key) ?? {}, now,context.minimumPowerKW) : row;
   });
 }

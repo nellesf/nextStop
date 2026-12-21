@@ -135,21 +135,27 @@ destination, power filter and device identifiers stay out of provider requests.
 
 ### Optional Staging operator page research
 
-Only the private site worker can send a research request to OpenAI. A round
-contains shuffled public station addresses, brands, complete CCS power lists
-and temporary labels. It contains no account or device ID, user coordinate,
-destination, route line, travel distances, selected threshold, persistent
-station ID or search context. The combination of public sites and request
-time can still suggest a travel area. Web search may involve a search partner.
-Use `store: false` and review provider retention separately before broader use.
-Server-side GETs to verified operator domains expose the station and request
-time. No authentication header or app payload accompanies them.
+Only the private site worker sends requests to OpenAI. Each round includes
+public brands, station addresses, full CCS power lists, allowed domains
+and temporary labels in hash order. A URL hint can include a public Shell
+station number or a JET address. Nearby API options include operator and
+address, distance between public station pins, powers and counts of free,
+unavailable and unknown outlets.
 
-Keep the operator URL, content hash, timestamps and normalized counts in the
-same short-lived, backup-excluded site receipts. Do not retain prompts, model
-output, web documents or search terms. The budget markers are empty JSON
-objects with an administrative batch ID and ordinal. Diagnostics contain
-only coarse outcomes and counts.
+The worker excludes account and device IDs, driver coordinates, destination,
+route, driving distances, filters, internal keys and search tokens. Public
+sites and request timing can still suggest a travel area. Hosted web search
+may involve a search partner. Use `store: false` and review provider retention
+separately before broader use. Neither the app nor the backend fetches
+operator pages during the search. Tapping a numbered source on iPhone opens
+the public URL and exposes the visit to that website.
+
+Keep the selected URL, evidence hash, source metadata, timestamps and counts
+in short-lived, backup-excluded receipts. Only accepted web readings supply
+a citation URL to the app. Do not retain prompts, raw model output, web
+documents or search terms. The budget markers are empty JSON objects with
+an administrative batch ID and ordinal. Diagnostics contain coarse outcomes,
+counts, HTTP status and numeric usage when available.
 
 ## Retention and logging
 

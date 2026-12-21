@@ -778,6 +778,31 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let validUntil: String?
     let staleReportAt: String?
     let voltage800: Voltage800DTO?
+    let researchURL: ResearchURLDTO?
+
+    /// An invalid optional citation never invalidates the operator's counts.
+    struct ResearchURLDTO: Decodable, Equatable {
+      private static let hosts: Set<String> = [
+        "www.jet.de", "www.ewe-go.de", "www.enbw.com", "www.ionity.eu", "maps.ionity.eu",
+        "www.aral.de", "tankstelle.aral.de", "find.shell.com", "www.allego.eu",
+      ]
+      let url: URL?
+
+      init(from decoder: Decoder) {
+        guard let raw = try? String(from: decoder), raw.utf8.count <= 2_048,
+          let parts = URLComponents(string: raw, encodingInvalidCharacters: false),
+          parts.scheme?.lowercased() == "https",
+          let host = parts.percentEncodedHost?.lowercased(), Self.hosts.contains(host),
+          parts.user == nil, parts.password == nil, parts.port == nil,
+          parts.query == nil, parts.fragment == nil,
+          let destination = parts.url, destination.host()?.lowercased() == host
+        else {
+          url = nil
+          return
+        }
+        url = destination
+      }
+    }
 
     /// Equipment is optional, so a malformed hint cannot discard an otherwise valid reading.
     struct Voltage800DTO: Decodable, Equatable {

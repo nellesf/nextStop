@@ -1,6 +1,6 @@
 import { createCallBudget } from "./providers/preferred-sources/budget.js";
 import { researchSites } from "./providers/preferred-sources/openai.js";
-import { readVerifiedOperatorPage } from "./providers/preferred-sources/pages.js";
+import { alternatives } from "./providers/preferred-sources/alternatives.js";
 import type { ResearchSources } from "./jobs/preferred-sites.js";
 import { GermanSiteStatusClient } from "./providers/mobilithek/site-status.js";
 import { publishSiteStatus } from "./jobs/site-status.js";
@@ -49,6 +49,7 @@ const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresL
     ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
   }), parallel ? 2 : 1);
 const viaFrei = new ViaFreiClient();
+const german = new GermanSiteStatusClient();
 function researchSources(): ResearchSources | undefined {
   if (!sitesOnly || process.env.NEXTSTOP_OPENAI_RESEARCH !== "true") return;
   const key = process.env.OPENAI_API_KEY;
@@ -58,12 +59,16 @@ function researchSources(): ResearchSources | undefined {
     research: (sites,signal) => researchSites(sites,signal,key,fetch, summary => {
       process.stdout.write(JSON.stringify({event:"station_model_call",...summary}) + "\n");
     }),
-    verify: readVerifiedOperatorPage,
+    alternatives: async (rows,brand,signal) => {
+      const center = rows[0];
+      if (!center || signal.aborted) return [];
+      return alternatives(rows,brand,await german.discover(center,signal));
+    },
     report: counts => process.stdout.write(JSON.stringify({event:"station_research",...counts}) + "\n"),
   };
 }
 const preferred = researchSources();
-const sources = { ...(preferred && {preferred}), viaFrei, swiss: swissLiveClient, german: new GermanSiteStatusClient() };
+const sources = { ...(preferred && {preferred}), viaFrei, swiss: swissLiveClient, german };
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), (provider, error) => {
   process.stderr.write(JSON.stringify({ event: "live_task_refresh_failed", provider, ...relayFailure(error) }) + "\n");
 }, (site) => refreshViaFreiSite(pool, site, viaFrei),

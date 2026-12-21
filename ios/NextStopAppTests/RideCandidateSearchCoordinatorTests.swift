@@ -1331,7 +1331,8 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
         "Operator": .init(
           value: try ParkAvailability(knownAvailableCount: 1, knownUnavailableCount: 1,
             unknownCount: 0, totalCount: 2, lastLiveObservationAt: start, staleReportAt: start),
-          refresh: .init(pending: true, retryAfterSeconds: 2)),
+          refresh: .init(pending: true, retryAfterSeconds: 2),
+          researchURL: URL(string: "https://find.shell.com/operator")),
         "Other": .init(
           value: try ParkAvailability(knownAvailableCount: 0, knownUnavailableCount: 0,
             unknownCount: 2, totalCount: 2),
@@ -1347,6 +1348,9 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     let result = try XCTUnwrap(outcome.results.first)
     XCTAssertEqual(outcome.initialOperatorAvailability.count, 2)
     let snapshot = RideAvailabilitySnapshot(outcome)
+    let citations = ChargingPointPresentation.results(outcome).flatMap(\.citations)
+    XCTAssertEqual(citations.map(\.operatorName), ["Operator"])
+    XCTAssertEqual(citations.first?.url.absoluteString, "https://find.shell.com/operator")
     let first = snapshot.availability(for: result, operatorName: "Operator")
     XCTAssertEqual(first.knownAvailableCount, 1)
     XCTAssertEqual(first.knownUnavailableCount, 1)
@@ -1769,6 +1773,9 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     let live = FilterAvailabilityStub(now: start, pendingRequests: [1, 2, 3], retryAfterSeconds: 45) {
       pass, _ in pass == 1 ? (1, 2) : (0, 0)
     }
+    live.configureResponse = { pass, response in
+      if pass == 1 { response.singleOperatorSources[park.id] = URL(string: "https://www.jet.de/first") }
+    }
     let coordinator = liveCoordinator(parks: [park], live: live) { live.now.addTimeInterval($0) }
     let outcome = try await coordinator.search(
       preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
@@ -1777,6 +1784,8 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     XCTAssertEqual(status.knownAvailableCount, 1)
     XCTAssertEqual(status.knownUnavailableCount, 2)
     XCTAssertEqual(status.unknownCount, 1)
+    XCTAssertEqual(ChargingPointPresentation.results(outcome).first?.citations.first?.url.absoluteString,
+      "https://www.jet.de/first")
     XCTAssertEqual(live.requests.count, 3)
     XCTAssertTrue(outcome.liveCheckTimedOut)
   }

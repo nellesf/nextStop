@@ -17,8 +17,10 @@ const site: AvailabilityRow = {
   siteRetryAt:null,missingStatusSiteIds:[],refreshProviders:[],unresolvedProviders:[],unresolvedSwissEVSEKeys:[],
   unresolvedSiteIds:[],unresolvedSitePending:false,
 };
-const status = { total:8,free:6,fetchedAt:now.toISOString() };
-const reply = {qualityTier:"operator",source:"shell",status,pointIds:site.researchPoints};
+const url="https://find.shell.com/de/fuel/10025545";
+const status = { total:8,free:6,fetchedAt:now.toISOString(),observedAt:now.toISOString(),
+  contentHash:"f".repeat(64),powerKW:Array<number>(8).fill(300),url };
+const reply = {qualityTier:"web",source:"shell",status,pointIds:site.researchPoints};
 
 function run(rows: AvailabilityRow[], receipt?: object) {
   const calls: PreferredTask[] = [];
@@ -50,21 +52,39 @@ void test("one discovery batch contains only unresolved, verifiable operators af
 void test("a verified complete Shell count covers the same eight EVSEs exactly once", async () => {
   const {result,calls} = await run([site],reply);
   assert.equal(calls.length,0);
-  assert.deepEqual(result,[{...site,knownUnavailable:2,observedAt:now}]);
+  assert.deepEqual(result,[{...site,knownUnavailable:2,observedAt:now,researchURL:url}]);
   const newer = await run([site],{...reply,status:{...status,free:7}});
   assert.equal(newer.result[0]?.knownAvailable,7);
   assert.equal(newer.result[0]?.knownUnavailable,1);
   assert.equal((await run([site],{pending:true})).result[0]?.unresolvedSitePending,true);
 });
 
-void test("contradictions, older readings, unsupported sources and mismatches keep the original individual counts", async () => {
-  const partial = {...site,knownUnavailable:1};
-  for (const change of [{source:"jet"},{qualityTier:"model"},{status:{...status,free:5}},
-    {status:{...status,free:8}},{status:{...status,total:7}},{status:{...status,free:6.5}},
-    {status:{...status,observedAt:new Date(+now-2000).toISOString()}},
+void test("current decisions may correct a partial feed, but stale or out-of-scope answers cannot",async ()=>{
+  const partial={...site,knownUnavailable:1};
+  for (const free of [5,8]) {
+    const {result}=await run([partial],{...reply,status:{...status,free}});
+    assert.equal(result[0]?.knownAvailable,free);
+    assert.equal(result[0]?.knownUnavailable,8-free);
+    assert.equal(result[0]?.researchURL,url);
+  }
+  for(const change of [{source:"jet"},{qualityTier:"model"},{status:{...status,free:-1}},
+    {status:{...status,free:9}},{status:{...status,total:7}},{status:{...status,free:6.5}},
+    {status:{...status,url:"https://evil.invalid/foo"}},{status:{...status,powerKW:[150,...status.powerKW.slice(1)]}},
+    {status:{...status,observedAt:new Date(+now-61_000).toISOString()}},
     {pointIds:["a",...site.researchPoints!.slice(1)]}]) {
     const {result,calls} = await run([partial],{...reply,...change});
     assert.equal(calls.length,0);
     assert.deepEqual(result,[partial]);
+  }
+});
+void test("published stale and partially unknown operators all trigger review before filtering",async ()=>{
+  for(const operatorName of ["IONITY GmbH","Allego GmbH","BP Europa SE","EnBW mobility+ AG und Co.KG","JET Tankstellen Deutschland GmbH",
+    "EWE Go GmbH","Shell Deutschland GmbH"]) {
+    assert.equal((await run([{...site,operatorName,knownAvailable:7}])).calls.length,1);
+    const stale={...site,operatorName,knownAvailable:8,staleReportAt:now};
+    const pending=await run([stale]);
+    assert.equal(pending.calls.length,1);
+    assert.equal(pending.result[0]?.knownAvailable,0);
+    assert.equal((await run([stale],{})).result[0]?.knownAvailable,0);
   }
 });

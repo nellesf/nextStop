@@ -67,6 +67,7 @@
   private struct WireReply: Decodable {
     struct Value: Decodable {
       let knownAvailable, knownUnavailable, unknown, total: Int
+      let researchURL: String?
     }
     struct Operator: Decodable {
       let operatorName: String
@@ -155,6 +156,8 @@
               replies[park.id, default: [:]][name] = (park.availability, reply.generatedAt)
             }
           } else {
+            XCTAssertTrue(
+              park.availability.researchURL == nil, "A shared total must not cite a single operator")
             for row in park.operators ?? [] where !(row.refreshPending ?? pending) {
               replies[park.id, default: [:]][row.operatorName] = (
                 row.availability, reply.generatedAt
@@ -192,6 +195,12 @@
       XCTAssertEqual(blocked, live.knownUnavailableCount, op.name)
       XCTAssertEqual(unknown, live.unknownCount, op.name)
       XCTAssertEqual(op.chargingPointCount, free + blocked > 0 ? free + blocked : total, op.name)
+      var cited: [String] = []
+      for (value, _) in records {
+        if let source = value.researchURL, !cited.contains(source) { cited.append(source) }
+      }
+      XCTAssertTrue(op.citations.map { $0.url.absoluteString } == cited, "Citation mismatch for \(op.name)")
+      XCTAssertTrue(op.citations.allSatisfy { $0.operatorName == op.name })
       let sites = row.locationLookups.filter { $0.operatorName == op.name }
       let addresses = Set(
         sites.map { site in
@@ -204,6 +213,7 @@
         "shown": op.chargingPointCount, "raw": live.totalCount,
         "free": live.knownAvailableCount, "blocked": live.knownUnavailableCount,
         "unknown": live.unknownCount, "text": op.status ?? "", "voltageHint": op.voltageHint ?? "",
+        "citationNumbers": op.citations.map(\.id),
         "api": wire,
       ]
       if let site = sites.first {
@@ -283,12 +293,19 @@
       let reads = readCount
       let finish = try XCTUnwrap(displayed)
       let snapshot = RideAvailabilitySnapshot(outcome)
+      let presentations = ChargingPointPresentation.results(outcome)
+      let footnotes = presentations.flatMap(\.citations)
+      XCTAssertEqual(footnotes.map(\.id), footnotes.indices.map { $0 + 1 })
       let distances = outcome.results.map { $0.candidate.actualDrivingDistance.value }
       XCTAssertEqual(distances, distances.sorted())
       XCTAssertLessThanOrEqual(distances.count, SearchConfiguration.maximumResultCount)
       XCTAssertFalse(outcome.liveCheckTimedOut)
       for (i, row) in outcome.results.enumerated() {
-        let points = ChargingPointPresentation(row, availability: snapshot.availability)
+        let points = presentations[i]
+        for citation in points.citations {
+          XCTAssertEqual(citation.rank, i + 1)
+          XCTAssertEqual(citation.marker, "[\(citation.id)]")
+        }
         let operators = points.operators.map { operatorEvidence($0, in: row, snapshot: snapshot) }
         let park: [String: Any] = [
           "rank": i + 1, "m": distances[i], "raw": row.chargingPointCount,

@@ -4,12 +4,28 @@ import NextStopCore
 /// One presentation snapshot for the operator rows and their park or restaurant total.
 /// Search and navigation keep the original counts.
 struct ChargingPointPresentation {
+  struct Citation: Identifiable, Equatable {
+    let id: Int
+    let rank: Int
+    let operatorName: String
+    let url: URL
+
+    var marker: String { "[\(id)]" }
+
+    var label: String {
+      String.localizedStringWithFormat(
+        NSLocalizedString("ride.result.citation.format", comment: "Stop and operator for an availability source"),
+        Int64(rank), operatorName, url.host() ?? "")
+    }
+  }
+
   struct OperatorRow: Identifiable {
     var id: String { name }
     let name: String
     let chargingPointCount: Int
     let voltageHint: String?
     let status: String?
+    let citations: [Citation]
 
     var chargingPointLabel: String {
       LocalizedFormat.withVoltageHint(
@@ -20,6 +36,23 @@ struct ChargingPointPresentation {
   let operators: [OperatorRow]
   let voltageHint: String?
   let chargingPointCount: Int
+  var citations: [Citation] { operators.flatMap(\.citations) }
+
+  /// Assign numbers after all filtering and grouping, in the same order as the visible rows.
+  static func results(_ outcome: RideCandidateSearchOutcome) -> [Self] {
+    let snapshot = RideAvailabilitySnapshot(outcome)
+    var number = 0
+    return outcome.results.enumerated().map { index, result in
+      Self(result, evidence: { result, name in
+        let evidence = snapshot.evidence(for: result, operatorName: name)
+        let citations = evidence.sources.map { url in
+          number += 1
+          return Citation(id: number, rank: index + 1, operatorName: name, url: url)
+        }
+        return (evidence.value, citations)
+      })
+    }
+  }
 
   init(
     _ result: RouteSearchResult,
@@ -27,9 +60,19 @@ struct ChargingPointPresentation {
     locale: Locale = .current,
     localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
   ) {
+    self.init(
+      result, evidence: { (availability($0, $1), []) }, locale: locale, localize: localize)
+  }
+
+  private init(
+    _ result: RouteSearchResult,
+    evidence: (RouteSearchResult, String) -> (ParkAvailability, [Citation]),
+    locale: Locale = .current,
+    localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
+  ) {
     var capableCount = 0
     operators = result.operatorChargingPoints.map { summary in
-      let reading = availability(result, summary.name)
+      let (reading, citations) = evidence(result, summary.name)
       let reported = reading.knownAvailableCount + reading.knownUnavailableCount
       let displayed = reported > 0 ? reported : summary.chargingPointCount
       // The hint describes the displayed equipment, including occupied outlets.
@@ -41,7 +84,8 @@ struct ChargingPointPresentation {
         voltageHint: LocalizedFormat.voltageHint(
           capable, displayed: displayed, locale: locale, localize: localize),
         status: LocalizedFormat.availability(
-          reading, showAllUnknown: true, locale: locale, localize: localize)
+          reading, showAllUnknown: true, locale: locale, localize: localize),
+        citations: citations
       )
     }
     chargingPointCount = operators.reduce(0) { $0 + $1.chargingPointCount }

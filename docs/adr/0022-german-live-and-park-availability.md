@@ -73,41 +73,48 @@ following rules replace the monthly German catalogue downloads and their
   the event, not the fetch. The publisher may lag behind the physical site.
   Keep the source's freshness flag on each receipt.
 
-### Optional operator page discovery (owner decision, 2026-12-20)
+### Optional Staging availability review
 
-Test bundled OpenAI discovery with simulated replies first. Preserve existing
-EVSE feeds, Swiss requests, distance ordering, restaurant and preferred-operator
-grouping, power qualification, fallback for unknown status and the final
-park-wide minimum. The experiment is disabled by default and unavailable in
-production. Live use requires a separate Staging opt-in.
+The owner approved an extension of the 2026-12-20 pilot for EnBW, JET,
+EWE Go, IONITY, Aral pulse, Shell Recharge and Allego. It is disabled by
+default and unavailable in production. Other operators and Switzerland
+retain their existing sources.
 
-- Wait for five distance-qualified groups or the end of the search range.
-  Defer a partially enriched page while a nearer candidate can still appear.
-  Resolve only the missing slots when a park fails. Keep the final search
-  snapshot until the next explicit refresh.
-- The API may add one private research task to a round of at most 20 eligible
-  public operator sites. Require at least one potentially verifiable station
-  page. Rounds without one and larger rounds use the existing feeds. Individual
-  readings take precedence and pending feeds must finish before an aggregate
-  can resolve the operator. Hide route order
-  by sorting per-site hashes. Claim each unseen receipt atomically before
-  reserving one model call, including on partial redelivery. Neither an empty
-  reply nor an error authorizes a second model call for that receipt.
-- Send only the public brand, station address, complete CCS power inventory
-  and request-local labels. No driver data, route, criteria, search token,
-  coordinates, database or register keys. Nearby same-operator installations
-  with conflicting addresses or ambiguous equipment are excluded.
-- Official site URLs are proposals. Allow specific HTTPS station paths only,
-  verify address and equipment against the public register, and count a verified
-  aggregate only for a complete match to the qualified EVSE IDs. Reject a
-  total for the whole site when a power filter selected only a subset. Keep
-  existing independent readings, including occupied outlets. Never sum two
-  sources for the same operator or use generated numbers as status.
-- The pilot uses separate API and worker switches, the existing private site
-  queue and schema 32 receipts. Reserve a durable numbered call slot in the
-  Staging bucket before a paid request. No automatic retries. Keep keys out
-  of app builds and request diagnostics. See the [runbook](../operations/charging-refresh.md#operator-page-pilot)
-  for bounds, evidence and release checks.
+- Wait for five distance-qualified groups or the end of the range. Let the
+  publisher requests settle first. Review missing, partial and stale results
+  only. A complete feed result needs no model call. A refill checks new
+  sites only. Freeze the results after filtering until explicit refresh.
+- Bundle up to 20 eligible public sites into one private task per round.
+  Larger batches fall back to the feeds. Sort by per-site hash to hide route
+  order. Atomically claim unseen receipts before reserving one paid call.
+  Polls and partial redeliveries reuse those receipts even after failure.
+- The worker checks nearby MobiData records for operator identity, equipment
+  and competing sites. It sends public station details and any candidate
+  counts to OpenAI under the [data boundaries](../privacy/data-flow.md#optional-staging-operator-page-research).
+  Only the hosted web search tool may open operator pages during a search.
+- The model decides which complete reading to use. It can select a fresh
+  API option by index only if every outlet has a known state. Alternatively
+  it can report a live count from an opened official station page, including
+  when this contradicts the feed. Require a matching HTTPS station URL in
+  the tool history, a matching address and a short availability label with
+  the reported free and total counts. Reject duplicate or ambiguous replies.
+- Require a snapshot at most 60 seconds old with up to 10 seconds of clock
+  skew. For API options use fetch time. An EVSE's last change may be older.
+  For web counts use the publication time when supplied. For an explicitly
+  live counter without a time, record when the model response was read.
+  The backend cannot independently verify the extracted text or the age of
+  an undated counter. The result can be wrong even when these checks pass.
+- Apply an accepted decision to the exact selected EVSE set only. Check
+  point IDs, total and minimum power before replacing the entire operator
+  count, including conflicting partial readings. Never sum overlapping
+  sources or apply a whole-site count to a subset. Without an accepted
+  decision keep valid feed readings and leave gaps unknown. The park-wide
+  minimum, routing and grouping rules remain unchanged.
+- For web counts, show numbered links by the relevant operator in iPhone
+  results and in the source list below. API selections retain feed credit.
+  Keep separate API and worker switches, the private site queue and
+  short-lived receipts. Reserve a durable numbered call slot in the Staging
+  bucket before each paid request. See the [runbook](../operations/charging-refresh.md#operator-page-pilot).
 
 ### ViaFrei freshness (owner decision, 2026-12-20)
 

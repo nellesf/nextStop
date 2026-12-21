@@ -12,7 +12,3 @@ const operators = {
 export function researchBrand(operator: string) {
   return Object.hasOwn(operators, operator) ? operators[operator as keyof typeof operators] : undefined;
 }
-
-export function hasStationPageReader(brand: ReturnType<typeof researchBrand>): boolean {
-  return brand === "jet" || brand === "ewe" || brand === "shell";
-}

@@ -83,6 +83,7 @@ struct ChargingAvailabilityRefresh: Sendable {
 struct OperatorAvailabilityReading: Sendable {
   let value: ParkAvailability
   let refresh: ChargingAvailabilityRefresh?
+  var researchURL: URL? = nil
 }
 
 struct ChargingAvailabilityBatch: Sendable {
@@ -95,6 +96,7 @@ struct ChargingAvailabilityBatch: Sendable {
   let candidates: [UUID: ParkAvailability]
   var candidateRefresh: [UUID: ChargingAvailabilityRefresh] = [:]
   var operators: [UUID: [String: OperatorAvailabilityReading]] = [:]
+  var singleOperatorSources: [UUID: URL] = [:]
 
   func refresh(for id: UUID) -> ChargingAvailabilityRefresh {
     candidateRefresh[id] ?? ChargingAvailabilityRefresh(
@@ -279,6 +281,7 @@ private struct AvailabilityResponseDTO: Decodable {
     var values: [UUID: ParkAvailability] = [:]
     var refreshes: [UUID: ChargingAvailabilityRefresh] = [:]
     var operators: [UUID: [String: OperatorAvailabilityReading]] = [:]
+    var singleOperatorSources: [UUID: URL] = [:]
     for candidate in candidates {
       guard let selection = expected[candidate.id],
         candidate.operatorNames.count == selection.operatorNames.count,
@@ -288,6 +291,9 @@ private struct AvailabilityResponseDTO: Decodable {
       let aggregate = try validatedValue(candidate.availability, generated: generated, expires: expires)
       values[candidate.id] = aggregate
       refreshes[candidate.id] = candidate.refresh
+      if selection.operatorNames.count == 1, aggregate.unknownCount < aggregate.totalCount {
+        singleOperatorSources[candidate.id] = candidate.availability.researchURL?.url
+      }
       if let rows = candidate.operators, selection.operatorNames.count > 1 {
         operators[candidate.id] = try? validatedOperators(
           rows, selection: selection, aggregate: aggregate, generated: generated, expires: expires)
@@ -296,7 +302,7 @@ private struct AvailabilityResponseDTO: Decodable {
     return ChargingAvailabilityBatch(
       generatedAt: generated, contextExpiresAt: expires,
       refreshPending: refreshPending, retryAfterSeconds: retryAfterSeconds, candidates: values,
-      candidateRefresh: refreshes, operators: operators
+      candidateRefresh: refreshes, operators: operators, singleOperatorSources: singleOperatorSources
     )
   }
 
@@ -319,7 +325,9 @@ private struct AvailabilityResponseDTO: Decodable {
       free -= value.knownAvailableCount
       unavailable -= value.knownUnavailableCount
       unknown -= value.unknownCount
-      result[row.operatorName] = OperatorAvailabilityReading(value: value, refresh: row.refresh)
+      result[row.operatorName] = OperatorAvailabilityReading(
+        value: value, refresh: row.refresh,
+        researchURL: value.unknownCount < value.totalCount ? row.availability.researchURL?.url : nil)
     }
     guard free == 0, unavailable == 0, unknown == 0 else {
       throw ChargingAvailabilityError.invalidResponse

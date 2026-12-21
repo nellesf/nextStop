@@ -19,6 +19,7 @@ import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityC
   type OperatorRefreshScope } from "../application/candidate-availability.js";
 
 export interface AvailabilityRow {
+  readonly researchURL?: string;
   readonly researchAnchor?: string;
   readonly researchPoints?: string[];
   readonly targets?: SiteStatusTarget[];
@@ -59,6 +60,7 @@ function availability(rows: readonly AvailabilityRow[], context: AvailabilityCon
   }
   const unknown = total - knownAvailable - knownUnavailable;
   return { knownAvailable, knownUnavailable, unknown, total, complete: unknown === 0,
+    ...(rows.length===1 && rows[0]?.researchURL && {researchURL:rows[0].researchURL}),
     ...(voltage800 > 0 && { voltage800: { total: voltage800, reported: reported800 } }),
     ...(Number.isFinite(staleReport) ? { staleReportAt: new Date(staleReport).toISOString() } : {}),
     ...(context.germanStatusPolicy === "lastReported" && Number.isFinite(observed) ? { validUntil: new Date(validUntil).toISOString() } : {}),

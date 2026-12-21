@@ -681,6 +681,7 @@ struct RideAvailabilityReading: Equatable, Sendable {
   let value: ParkAvailability
   let expiresAt: Date
   let refreshPending: Bool
+  var researchURL: URL? = nil
 }
 
 /// One window for the selections submitted together, including all status polls.
@@ -1029,7 +1030,9 @@ private final class SearchAvailabilityLookup {
         pending.insert(selection)
         continue
       }
-      readings[selection] = reading(value, refresh: refresh, response: response)
+      readings[selection] = reading(
+        value, refresh: refresh, response: response,
+        researchURL: expired ? nil : response.singleOperatorSources[selection.id])
       breakdowns[selection] = nil
       var terminalUnknown = 0
       if !expired, let rows = response.operators[selection.id], let expected = operators[selection.id],
@@ -1043,7 +1046,8 @@ private final class SearchAvailabilityLookup {
         var details: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
         for key in expected {
           guard let row = rows[key.operatorNames[0]] else { continue }
-          details[key] = reading(row.value, refresh: row.refresh ?? refresh, response: response)
+          details[key] = reading(
+            row.value, refresh: row.refresh ?? refresh, response: response, researchURL: row.researchURL)
           // Only explicitly final unknowns can qualify while another operator is pending.
           if row.refresh?.pending == false { terminalUnknown += row.value.unknownCount }
         }
@@ -1061,11 +1065,12 @@ private final class SearchAvailabilityLookup {
   }
 
   private func reading(
-    _ value: ParkAvailability, refresh: ChargingAvailabilityRefresh, response: ChargingAvailabilityBatch
+    _ value: ParkAvailability, refresh: ChargingAvailabilityRefresh, response: ChargingAvailabilityBatch,
+    researchURL: URL?
   ) -> RideAvailabilityReading {
     return RideAvailabilityReading(
       value: value, expiresAt: min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt),
-      refreshPending: refresh.pending)
+      refreshPending: refresh.pending, researchURL: researchURL)
   }
 
   /// Bound a stalled request independently of the wait for the provider's publication.

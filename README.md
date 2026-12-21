@@ -56,8 +56,12 @@ readings by site ID and can discover an unmapped German site on demand.
 [ADR 0022](docs/adr/0022-german-live-and-park-availability.md#search-scoped-site-reads)
 describes the matching rules and limits. The optional
 [Staging pilot](deploy/gcp-run/README.md#optional-openai-pilot-on-staging)
-groups public station lookups by search round. Only independently verified
-operator readings can affect a result. For Switzerland the backend
+uses one OpenAI request per eligible round to review missing or partial
+readings for seven German operators. An accepted complete reading replaces
+the partial count before filtering. The iPhone links web-based counts to
+the operator pages opened by the hosted search tool. See the
+[review rules and limitations](docs/adr/0022-german-live-and-park-availability.md#optional-staging-availability-review).
+For Switzerland the backend
 uses the [BFE OCPI REST API](docs/operations/charging-refresh.md#swiss-ocpi-refresh)
 to join public charging points to their current status. The backend builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned

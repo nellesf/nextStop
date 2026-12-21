@@ -11,21 +11,22 @@ import { publishSiteStatus } from "../../src/jobs/site-status.js";
 import { PostgresCandidateAvailability } from "../../src/persistence/postgres-candidate-availability.js";
 import { ProjectionWriter } from "../../src/persistence/projection-writer.js";
 import { bundesnetzagenturDescriptor } from "../../src/providers/bundesnetzagentur/descriptor.js";
-import { researchSites } from "../../src/providers/preferred-sources/openai.js";
-import { readVerifiedOperatorPage } from "../../src/providers/preferred-sources/pages.js";
+import type { ResearchSite } from "../../src/providers/preferred-sources/types.js";
 
 export async function verifyPreferredAvailability(pool: Pool) {
   const projectionId = randomUUID(), now = new Date("2026-12-20T08:30:00Z");
   const time = now.toISOString(), hash = "b".repeat(64), providerId = bundesnetzagenturDescriptor.id;
   const jet = "JET Tankstellen Deutschland GmbH", ewe = "EWE Go GmbH", enbw = "EnBW mobility+ AG und Co.KG";
-  const tesla = "Tesla Germany GmbH", operators = [jet,jet,jet,jet,ewe,enbw,tesla];
+  const tesla = "Tesla Germany GmbH", shell = "Shell Deutschland GmbH", ionity = "IONITY GmbH";
+  const aral = "BP Europa SE", allego = "Allego GmbH";
+  const operators = [jet,jet,jet,jet,ewe,enbw,tesla,shell,ionity,aral,allego];
   const stations = operators.map((name): NormalizedLocationObservation => {
     const sourceReference = { providerId, sourceRecordId: randomUUID(), qualityTier: "authority" as const,
       observedAt: time, fetchedAt: time, contentHash: hash };
-    return {rawPayload:{},location:{ name,operatorName:name,id:randomUUID(),sourceReference,active:true,
+    return {rawPayload:{},location:{ name:name===aral ? "Aral Pulse" : name,operatorName:name,id:randomUUID(),sourceReference,active:true,
       coordinate:{latitude:48.45,longitude:10.28},
       address:{postalCode:"89312",city:"Günzburg",street:"Lochfelbenstr.",houseNumber:"39"},
-      chargingPoints: Array.from({length:name === jet ? 2 : 1},() => ({
+      chargingPoints: Array.from({length:name === jet || name === shell ? 2 : 1},() => ({
         id:randomUUID(),identityDecision:"unresolved", maximumPowerKW:400, sourceReference,
         connectors:[{sourceValue:registerCCS,maximumPowerKW:400}],availability:{state:"unknown",isLive:false}
       })) }};
@@ -33,7 +34,7 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const locations = stations.map(s => s.location), parks = buildChargingParkProjection(locations);
   const campuses = buildChargingCampusProjection(locations,parks);
   const codec = new AvailabilityContextCodec("test-research-only-not-a-real-signing-key");
-  const tasks: SiteStatusTask[] = [], requests: string[][] = [];
+  const tasks: SiteStatusTask[] = [], requests: (readonly ResearchSite[])[] = [];
   const queue = { enqueueSite(task: SiteStatusTask) { tasks.push(task); return Promise.resolve(true); } };
   const makeService = (enabled:boolean) => new CandidateAvailability(codec,
     new PostgresCandidateAvailability(pool,queue,enabled), {signal:()=>assert.fail("Unexpected bulk request")}, () => now);
@@ -42,44 +43,43 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const token = context(), service = makeService(true);
   const query = (operatorNames:string[], signed=token) => ({context:signed,candidates:[{id:campuses[0]!.id,operatorNames}]});
   const rounds = () => tasks.filter((t):t is PreferredTask => t.providerId === "preferred_sources");
-  const page = "https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39";
-  const ewePage = "https://www.ewe-go.de/laden-unterwegs/ewe-go-ladestationen/l/guenzburg/lochfelbenstrasse-39/123";
-  const address = {id:123,name:"EWE Go Ladestation",city:"Günzburg",country:"DE",zip:"89312",streetAndNumber:"Lochfelbenstr. 39"};
-  const plug = {standard:"IEC_62196_T2_COMBO",powerType:"DC",maxPower:400000};
-  const detail = {...address,evData:[{supplyEquipments:[{uid:"charger1",status:"CHARGING",connectors:[plug]}]}]};
-  const queries = [
-    {queryKey:["getAllLocations"],state:{status:"success",data:[address],dataUpdatedAt:+now}},
-    {queryKey:["getDetailedLocations"],state:{status:"success",data:[detail],dataUpdatedAt:+now}},
-  ];
-  const widget = "<script>window.__ubSfSsr="+JSON.stringify({renderedAt:time,state:{queries:{queries}}})+"</script>";
-  const station = {"@type":"GasStation",brand:{name:jet},url:page,address:{addressCountry:"DE",addressLocality:"Günzburg",
-    postalCode:"89312",streetAddress:"Lochfelbenstraße 39"}};
-  const field = (label:string,value:string) => '<h6 class="lable">'+label+'</h6> </div> <div class="col-lg col-6"> <div class="value text-end">'+value+"</div>";
-  const html = '<script type="application/ld+json">'+JSON.stringify([station])+"</script>"+
-    field("Leistung","max. 400 kW")+field("Ladepunkte","6/8 frei")+'<span class="service-label">Ladestation (6/8)</span>';
-  const payloads:string[] = [];
-  const reports:unknown[] = [];
-  const movedPage = page + "-sued";
-  let reservations = 0, brokenPage = false, moved = false;
+  const changed = new Date(+now-7_200_000).toISOString();
+  const jetURL = "https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39";
+  const brands = ["jet","ewe","enbw","shell","ionity","aral","allego"] as const;
+  const reports: unknown[] = [];
+  let reservations = 0, budget = true;
+  const reservationCount = () => reservations;
+  let mode: "approve" | "reject" | "bad-index" | "duplicate" | "stale" | "stale-web" | "partial" = "approve";
+  let duringResearch: (() => Promise<void>) | undefined;
   const preferred: ResearchSources = {
     report: counts => reports.push(counts),
-    reserve: () => Promise.resolve(++reservations <= 3),
-    research: (sites,signal) => researchSites(sites,signal,"fake-key",(_url,init) => {
-      requests.push(sites.map(s => s.brand).sort());
-      payloads.push(typeof init?.body === "string" ? init.body : "");
-      const hit = sites.find(s => s.brand === "jet");
-      const other = sites.find(s => s.brand === "ewe");
-      const claims = hit ? [{key:hit.key,url:moved ? movedPage : page,free:4,total:8}]
-        : other ? [{key:other.key,url:ewePage,free:null,total:null}] : [];
-      return Promise.resolve(Response.json({status:"completed",output:[
-        {type:"web_search_call",status:"completed",action:{type:"search",sources:claims.map(({url}) => ({type:"url",url}))}},
-        {type:"message",status:"completed",role:"assistant",content:[{type:"output_text",text:JSON.stringify({sites:claims})}]}
-      ]}));
-    }),
-    verify: (site,hint,signal) => readVerifiedOperatorPage(site,hint,signal,url =>
-      Promise.resolve(new Response(brokenPage || (moved && url === page) ? "offline" :
-        url === ewePage ? widget : moved ? html.replace(page,movedPage) : html,
-        {headers:{"content-type":"text/html",date:now.toUTCString()}})),() => now),
+    reserve: () => { reservations++; return Promise.resolve(budget); },
+    alternatives: (rows,brand) => {
+      if (brand==="jet") return Promise.resolve([]);
+      const locationId = String(321000 + brands.indexOf(brand));
+      const first = rows[0]!;
+      return Promise.resolve([{
+        operator:first.operator, address:first.street+" "+first.number, postalCode:first.postal, city:first.city, meters:12,
+        providerId:brand==="enbw" ? "enbw" : brand==="ewe" ? "ewe_go" : "ionity_ecomovement",
+        locationId, contentHash:hash, sourceUrl:"https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/"+locationId,
+        fetchedAt:mode==="stale" ? new Date(+now-61_000).toISOString() : time,
+        outlets:rows.map(row => ({
+          powerKW:row.power, observedAt:changed,
+          state:mode==="partial" ? "unknown" as const : brand==="enbw" ? "unavailable" as const : "available" as const,
+        })),
+      }]);
+    },
+    research: async sites => {
+      requests.push(sites);
+      await duringResearch?.();
+      if (mode==="duplicate") return sites.flatMap(({key})=>[{key,choice:0},{key,choice:0}]);
+      return sites.map(site => site.brand==="jet"
+        ? {key:site.key,choice:null,web:{
+          url:jetURL,
+          free:6,total:8,observedAt:mode==="stale-web" ? changed : time,contentHash:hash,
+        }}
+        : {key:site.key,choice:mode==="reject" ? null : mode==="bad-index" ? 9 : 0});
+    },
   };
   const finishFeeds = () => pool.query(`
     INSERT INTO nextstop.site_status_receipts(receipt_key,expires_at,payload)
@@ -88,6 +88,14 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const processRound = (task:PreferredTask) => publishSiteStatus(pool,task,{
     preferred,german:{read:()=>assert.fail()},swiss:{readTargeted:()=>assert.fail()},viaFrei:{read:()=>assert.fail()},
   },error=>{throw error;},()=>now);
+  const prepareRound = async (names:string[]) => {
+    const request = query(names,context()), prior = rounds().length;
+    await service.read(request);
+    await finishFeeds();
+    await service.read(request);
+    assert.equal(rounds().length,prior+1);
+    return {request,task:rounds().at(-1)!};
+  };
   const writer = new ProjectionWriter(pool);
   try {
     await writer.create({id:projectionId,sourceDatasetHash:hash,sourceObservedAt:time,builtAt:time,
@@ -95,80 +103,128 @@ export async function verifyPreferredAvailability(pool: Pool) {
     await writer.writeObservations(projectionId,stations);
     await writer.writeParks(projectionId,parks);
     await writer.writeCampuses(projectionId,campuses);
-    await writer.publish(projectionId,{locationCount:stations.length,chargingPointCount:11,parkCount:parks.length,campusCount:campuses.length,
+    const chargingPointCount = locations.reduce((n,l)=>n+l.chargingPoints.length,0);
+    await writer.publish(projectionId,{locationCount:stations.length,chargingPointCount,parkCount:parks.length,campusCount:campuses.length,
       quarantineCount:0,conflictCount:0},time);
-    await service.read(query([enbw,tesla]));
-    assert.equal(rounds().length,0);
     const first = query([jet,enbw,tesla]);
     await makeService(false).read(first);
-    assert.equal(rounds().length,0);
-    const pending = await service.read(first);
-    assert.equal(pending.candidates[0]?.refreshPending,true);
-    assert.equal(rounds().length,0);
     await finishFeeds();
-    const waiting = (await service.read(first)).candidates[0]!;
+    await makeService(false).read(first);
+    assert.equal(rounds().length,0);
+    const fresh = query([jet,enbw,tesla],context());
+    assert.equal((await service.read(fresh)).candidates[0]?.refreshPending,true);
+    assert.equal(rounds().length,0,"the primary feeds have not settled");
+    await finishFeeds();
+    const waiting = (await service.read(fresh)).candidates[0]!;
     assert.equal(waiting.operators?.find(o => o.operatorName === jet)?.refreshPending,true);
     assert.equal(waiting.availability.knownAvailable,0);
-    assert.deepEqual(rounds().map(t => t.sites.length),[1]);
+    assert.deepEqual(rounds().map(t => t.sites.length),[2],"Tesla is unsupported");
     const round = rounds()[0]!;
+    // Reject duplicate anchors or keys before claiming any work.
+    const [a,b] = round.sites;
+    assert.ok(a && b);
+    await processRound({...round,sites:[a,{...b,key:a.key}]});
+    await processRound({...round,sites:[a,{...b,anchor:a.anchor}]});
+    assert.equal(reservationCount(),0);
+    let observedPending: boolean | undefined;
+    duringResearch = async () => {
+      observedPending = (await service.read(fresh)).candidates[0]?.refreshPending;
+    };
     await processRound(round);
+    duringResearch = undefined;
     await processRound(round);
-    assert.equal(reservations,0);
-    assert.deepEqual(requests,[]);
-    assert.deepEqual(reports,[{reserved:false,requested:1,proposed:0,verified:1,disagreements:0}]);
-    const status = (await service.read(first)).candidates[0]!;
-    assert.deepEqual([status.availability.knownAvailable,status.availability.knownUnavailable,status.availability.unknown],[6,2,2]);
-    assert.equal(status.operators?.find(o => o.operatorName === jet)?.refreshPending,false);
-    assert.equal(rounds().length,1);
-    await service.read(query([jet,ewe]));
-    await finishFeeds();
-    await service.read(query([jet,ewe]));
-    const refill = rounds().at(-1)!;
-    assert.equal(refill.sites.length,1);
-    await processRound({...refill,sites:[...round.sites,...refill.sites]});
-    assert.deepEqual(requests,[["ewe"]]);
-    assert.equal(payloads.length,1);
-    assert.ok(payloads[0]?.includes("Günzburg"));
-    for (const secret of [projectionId, token, campuses[0]!.id, ...locations.map(l => l.id)]) {
-      assert.ok(!payloads[0]!.includes(secret));
+    assert.equal(observedPending,true,"a claimed round is pending until publication");
+    assert.equal(reservationCount(),1);
+    assert.equal(requests.length,1);
+    assert.deepEqual(requests[0]!.map(site=>site.brand).sort(),["enbw","jet"]);
+    // JET only has web evidence. EnBW can be answered by choosing a complete local API inventory.
+    assert.deepEqual(requests[0]!.find(site=>site.brand==="jet")!.options,[]);
+    const offered = requests[0]!.find(site=>site.brand==="enbw")!.options[0]!;
+    assert.deepEqual([offered.free,offered.blocked,offered.unknown,offered.powerKW.length],[0,1,0,1]);
+    const input = JSON.stringify(requests[0]);
+    for (const id of [projectionId,fresh.context,campuses[0]!.id,...locations.map(l=>l.id),...round.sites.map(s=>s.key)]) {
+      assert.ok(!input.includes(id));
     }
-    // The operator page identified by the model supplies an occupied EVSE
-    // even though the model supplied no counts.
+    const status = (await service.read(fresh)).candidates[0]!;
+    assert.deepEqual([status.availability.knownAvailable,status.availability.knownUnavailable,status.availability.unknown],[6,3,1]);
+    const jetRow = status.operators?.find(o => o.operatorName === jet);
+    assert.equal(jetRow?.refreshPending,false);
+    assert.equal(jetRow?.availability.researchURL,jetURL);
+    assert.equal(status.operators?.find(o => o.operatorName === enbw)?.availability.researchURL,undefined);
+    assert.equal(status.availability.researchURL,undefined,"a single citation cannot represent a mixed park");
+    assert.equal(status.operators?.find(o => o.operatorName === enbw)?.availability.knownUnavailable,1);
+    assert.equal(rounds().length,1);
+    assert.equal(reports.length,1);
+
+    // Refill in the same search. Partial redelivery must not reserve or research the first two sites again.
+    const extended = query([jet,enbw,ewe,shell,ionity,aral,allego],fresh.context);
+    await service.read(extended);
     await finishFeeds();
-    const combined = (await service.read(query([jet,ewe]))).candidates[0]!.availability;
-    assert.deepEqual([combined.knownAvailable,combined.knownUnavailable,combined.unknown],[6,3,0]);
-    assert.equal((await service.read(query([jet]))).candidates[0]?.availability.knownAvailable,6);
-    // Mismatched membership must invalidate an otherwise good aggregate.
+    // A settled feed can still be partial. Preserve its confirmed free point while waiting for the whole site.
+    const shellLocation = locations.find(l => l.operatorName===shell)!;
+    const shellTask = tasks.find(t => t.providerId==="german_nearby" && t.anchorLocationId===shellLocation.id);
+    assert.ok(shellTask && shellTask.providerId==="german_nearby");
+    const localSite = {
+      providerId:"ionity_ecomovement",locationId:"321003",contentHash:hash,fetchedAt:time,
+      register:shellLocation.chargingPoints.map(p=>({id:p.id,power:p.maximumPowerKW})),
+      outlets:["available","unknown"].map(state=>({power:400,state,observedAt:changed})),
+    };
+    await pool.query("UPDATE nextstop.site_status_receipts SET payload=$2 WHERE receipt_key=$1",
+      [shellTask.receiptKey,JSON.stringify({localSite})]);
+    const partial = (await service.read(extended)).candidates[0]!.operators!.find(o=>o.operatorName===shell)!;
+    assert.deepEqual([partial.availability.knownAvailable,partial.availability.unknown,partial.refreshPending],[1,1,true]);
+    const refill = rounds().at(-1)!;
+    assert.equal(refill.sites.length,5);
+    await processRound({...refill,sites:[...round.sites,...refill.sites]});
+    await processRound(refill);
+    assert.equal(requests.length,2);
+    assert.equal(reservationCount(),2);
+    assert.deepEqual(requests[1]!.map(site=>site.brand).sort(),["allego","aral","ewe","ionity","shell"]);
+    const combined = (await service.read(extended)).candidates[0]!.availability;
+    assert.deepEqual([combined.knownAvailable,combined.knownUnavailable,combined.unknown],[12,3,0]);
+    const single = (await service.read(query([jet],fresh.context))).candidates[0]!.availability;
+    assert.equal(single.knownAvailable,6);
+    assert.equal(single.researchURL,jetURL);
+
+    // A changed registered membership invalidates even a valid previous selection.
     const key = round.sites.find(s => locations.some(l => l.name === jet && s.anchor === l.id))!.key;
     await pool.query("UPDATE nextstop.site_status_receipts SET payload=jsonb_set(payload,'{pointIds,0}',to_jsonb($2::text)) WHERE receipt_key=$1",[key,randomUUID()]);
-    assert.equal((await service.read(query([jet]))).candidates[0]?.availability.unknown,8);
-    brokenPage = true;
-    const another = query([jet],context());
-    await service.read(another);
-    await finishFeeds();
-    await service.read(another);
-    await processRound(rounds().at(-1)!);
-    assert.equal(requests.length,2);
-    assert.equal((await service.read(another)).candidates[0]?.availability.unknown,8);
-    brokenPage = false;
-    const alternate = query([jet],context());
-    moved = true;
-    await service.read(alternate);
-    await finishFeeds();
-    await service.read(alternate);
-    await processRound(rounds().at(-1)!);
-    assert.equal((await service.read(alternate)).candidates[0]?.availability.knownAvailable,6);
-    assert.deepEqual(reports.at(-1),{reserved:true,requested:1,proposed:1,verified:1,disagreements:1});
-    moved = false;
-    const noBudget = query([jet,ewe],context());
-    await service.read(noBudget);
-    await finishFeeds();
-    await service.read(noBudget);
-    await processRound(rounds().at(-1)!);
-    assert.equal(requests.length,3);
-    assert.equal(reservations,4);
-    const limited = (await service.read(noBudget)).candidates[0]!.availability;
-    assert.deepEqual([limited.knownAvailable,limited.unknown],[6,1]);
+    assert.equal((await service.read(query([jet],fresh.context))).candidates[0]?.availability.unknown,8);
+
+    // A missing choice, an invented index and a stale API snapshot must never become a free count.
+    // The successful example above used an old status-change time with a newly fetched snapshot.
+    for (const reject of ["reject","bad-index","duplicate","partial","stale"] as const) {
+      mode = reject;
+      const {request,task} = await prepareRound([ionity]);
+      const before: number = requests.length;
+      await processRound(task);
+      if (reject!=="stale") assert.equal(requests.length,before+1);
+      const rejected = (await service.read(request)).candidates[0]!;
+      assert.equal(rejected.refreshPending,false);
+      assert.equal(rejected.availability.unknown,1);
+      assert.equal(rounds().at(-1),task);
+    }
+
+    // An outdated website count must not look fresh simply because the model returned it now.
+    mode = "stale-web";
+    const web = await prepareRound([jet]);
+    await processRound(web.task);
+    assert.deepEqual(requests.at(-1)?.[0]?.options,[]);
+    const fromWeb = (await service.read(web.request)).candidates[0]!.availability;
+    assert.deepEqual([fromWeb.knownAvailable,fromWeb.knownUnavailable,fromWeb.unknown],[0,0,8]);
+    assert.equal(fromWeb.researchURL,undefined);
+
+    budget = false;
+    mode = "approve";
+    const limited = await prepareRound([jet,ewe]);
+    const priorReservations = reservationCount(), priorRequests = requests.length;
+    await processRound(limited.task);
+    await processRound(limited.task);
+    assert.equal(reservationCount(),priorReservations+1);
+    assert.equal(requests.length,priorRequests);
+    const final = (await service.read(limited.request)).candidates[0]!;
+    assert.equal(final.refreshPending,false);
+    assert.deepEqual([final.availability.knownAvailable,final.availability.unknown],[0,9]);
   } finally {
     await pool.query("DELETE FROM nextstop.site_status_receipts WHERE receipt_key=ANY($1)",[tasks.flatMap(t => t.providerId === "preferred_sources" ? t.sites.map(s => s.key) : [t.receiptKey])]);
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1",[projectionId]);

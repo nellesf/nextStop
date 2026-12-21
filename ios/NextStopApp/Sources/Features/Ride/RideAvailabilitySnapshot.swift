@@ -11,6 +11,14 @@ struct RideAvailabilitySnapshot: Sendable {
   }
 
   func availability(for result: RouteSearchResult, operatorName: String) -> ParkAvailability {
+    evidence(for: result, operatorName: operatorName).value
+  }
+
+  /// Carry the sources of exactly the readings contributing to the displayed count.
+  /// A restaurant can group several distinct sites run by the same operator.
+  func evidence(for result: RouteSearchResult, operatorName: String)
+    -> (value: ParkAvailability, sources: [URL])
+  {
     let evaluatedAt = outcome.availabilityEvaluatedAt
     var total = 0
     var available = 0
@@ -21,6 +29,7 @@ struct RideAvailabilitySnapshot: Sendable {
     var deadlines: [Date] = []
     var hasReportedValidity = false
     var staleReports: [Date] = []
+    var sources: [URL] = []
     for candidate in result.candidates {
       guard result.eligibleOperatorNames?.contains(operatorName) ?? true,
         let summary = candidate.park.operatorChargingPoints.first(where: { $0.name == operatorName }
@@ -30,17 +39,20 @@ struct RideAvailabilitySnapshot: Sendable {
       total += count
       let value: ParkAvailability
       let expiry: Date?
+      let source: URL?
       if outcome.availabilityContext != nil {
         let selection = ChargingAvailabilitySelection(
           id: candidate.id, operatorNames: [operatorName], expectedChargingPoints: count)
         guard let reading = outcome.initialReading(for: selection) else { continue }
         value = reading.value
         expiry = reading.expiresAt
+        source = reading.researchURL
       } else {
         // A legacy park snapshot can identify an operator only if it owns this whole park.
         guard count == candidate.park.chargingPointCount else { continue }
         value = candidate.park.availability
         expiry = value.effectiveExpiry
+        source = nil
       }
       guard value.totalCount == count,
         value.knownAvailableCount >= 0, value.knownAvailableCount <= count,
@@ -55,17 +67,19 @@ struct RideAvailabilitySnapshot: Sendable {
       available += value.knownAvailableCount
       unavailable += value.knownUnavailableCount
       if value.unknownCount < count, let observed = value.lastLiveObservationAt {
+        if let source, !sources.contains(source) { sources.append(source) }
         observations.append(observed)
         deadlines.append(expiry)
         hasReportedValidity = hasReportedValidity || value.validUntil != nil
         if let staleReport = value.staleReportAt { staleReports.append(staleReport) }
       }
     }
-    return try! ParkAvailability(
+    let value = try! ParkAvailability(
       knownAvailableCount: available, knownUnavailableCount: unavailable,
       unknownCount: total - available - unavailable, totalCount: total,
       lastLiveObservationAt: observations.max(),
       validUntil: hasReportedValidity ? deadlines.min() : nil, staleReportAt: staleReports.min(),
       voltage800: capable > 0 ? Voltage800Counts(total: capable, reported: reportedCapable) : nil)
+    return (value, sources)
   }
 }

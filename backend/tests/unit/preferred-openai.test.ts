@@ -6,16 +6,18 @@ import type { ResearchSite } from "../../src/providers/preferred-sources/types.j
 
 const jet: ResearchSite = {
   key: "s0", brand: "jet", street: "Lochfelbenstraße", houseNumber: "39",
-  postalCode: "89312", city: "Günzburg", powerKW: Array<number>(8).fill(300),
+  postalCode: "89312", city: "Günzburg", powerKW: Array<number>(8).fill(300), options:[],
 };
 const page = "https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39";
-const claim = { key: jet.key, url: page, free: 6, total: 8 };
+const web = {url:page,free:6,total:8,streetAddress:"Lochfelbenstr. 39",city:"Günzburg",postalCode:"89312",
+  label:"6/8 frei",publishedAt:null};
+const claim = {key:jet.key,choice:null,web};
 const testKey = "test-key-not-for-network";
 
 function envelope(sites: unknown[], sources: string[] = [page], citations: string[] = []) {
   return { status: "completed", output: [
     { type: "web_search_call", status: "completed",
-      action: { type: "search", sources: sources.map(url => ({ type: "url", url })) } },
+      action: { type: "open_page", url:sources[0] } },
     { type: "message", status: "completed", role: "assistant", content: [
       { type: "output_text", text: JSON.stringify({ sites }),
         annotations: citations.map(url => ({ type: "url_citation", url })) },
@@ -35,7 +37,8 @@ void test("one bounded web search request for all seven operators, only public s
     requests.push(new Request(url, init));
     return Promise.resolve(Response.json(envelope([claim])));
   });
-  assert.deepEqual(proposals, [claim]);
+  assert.equal(proposals[0]?.web?.free,6);
+  assert.equal(proposals[0]?.web?.url,page);
   assert.equal(requests.length, 1);
   const [request] = requests;
   assert.ok(request);
@@ -64,17 +67,41 @@ void test("one bounded web search request for all seven operators, only public s
     ] },
   }]);
   assert.deepEqual((JSON.parse(body.input) as { sites: unknown[] }).sites,
-    brands.map((brand, i) => ({ ...jet, brand, key: "s" + i })));
+    brands.map((brand, i) => ({ ...jet, brand, key: "s" + i, ...(brand==="jet" && {hint:page}) })));
 });
 
-void test("keeps a cited station link for independent checking without a numeric claim, strips only known tracking", async () => {
-  const linkOnly = { ...claim, free: null, total: null };
-  assert.deepEqual(await research(Response.json(envelope([linkOnly], [], [page + "/?utm_source=chatgpt.com"]))), [linkOnly]);
-  assert.deepEqual(await research(Response.json(envelope([{ ...linkOnly, url: page + "?utm_source=chatgpt.com" }]))), [linkOnly]);
-  const ewe = { ...jet, brand: "ewe" as const, key: "s1" };
-  const ewePage = "https://www.ewe-go.de/laden-unterwegs/ewe-go-ladestationen/l/guenzburg/lochfelbenstrasse-39/12";
-  const result = { ...linkOnly, key: "s1", url: ewePage };
-  assert.deepEqual(await research(Response.json(envelope([result, claim], [ewePage, page])), [jet, ewe]), [claim, result]);
+void test("links alone and search snippets cannot determine live occupancy", async () => {
+  const hints=envelope([claim],[],[page]);
+  assert.deepEqual(await research(Response.json(hints)),[]);
+  assert.deepEqual(await research(Response.json(envelope([{...claim,web:null}]))),[]);
+  assert.equal((await research(Response.json(envelope([claim],[page+"/?utm_source=chatgpt.com"]))))[0]?.web?.url,page);
+  const old=new Date(Date.now()-120_000).toISOString();
+  for (const change of [{publishedAt:old},{publishedAt:"yesterday"},{publishedAt:new Date(Date.now()+60_000).toISOString()},
+    {postalCode:"12345"},{streetAddress:"Lochfelbenstraße 19"},{label:"5/8 frei"},{label:"6/8 nicht frei"},{label:"8 plugs"}]) {
+    assert.deepEqual(await research(Response.json(envelope([{...claim,web:{...web,...change}}]))),[]);
+  }
+});
+
+void test("an opened live count must be recent and clearly name the free fraction", async () => {
+  const now = Date.parse("2026-12-21T07:30:00Z");
+  const attempt = (age: number, label = "6 von 8 verfügbar") => researchSites(
+    [jet], new AbortController().signal, testKey, () => Promise.resolve(Response.json(envelope([
+      {...claim, web: {...web, label, publishedAt: new Date(now - age).toISOString()}},
+    ]))), undefined, () => now);
+  assert.equal((await attempt(60_000))[0]?.web?.free, 6);
+  assert.deepEqual(await attempt(60_001), []);
+  assert.deepEqual(await attempt(1_000, "6 belegt, 8 frei"), []);
+});
+
+void test("model can select only an offered complete alternative",async ()=>{
+  const option={operator:"JET",address:"Lochfelbenstr. 39",postalCode:"89312",city:"Günzburg",
+    meters:0,powerKW:jet.powerKW,free:7,blocked:1,unknown:0};
+  const proposed={key:"s0",choice:0,web:null};
+  const choose=(choice:unknown,unknown=0)=>research(Response.json(envelope([{...proposed,choice}],[])),
+    [{...jet,options:[{...option,unknown}]}]);
+  assert.deepEqual(await choose(0),[{key:"s0",choice:0}]);
+  for (const bad of [1,-1,1.5,"0",null]) assert.deepEqual(await choose(bad),[]);
+  assert.deepEqual(await choose(0,1),[]);
 });
 
 void test("discards invented, conflicting, mixed-brand and uncorroborated discoveries", async () => {
@@ -84,12 +111,12 @@ void test("discards invented, conflicting, mixed-brand and uncorroborated discov
     "https://www.jet.de:8443/path", "http://www.jet.de/path", page + "#hash", page + "?token=bad",
     "https://www.jet.de/", "https://www.jet.de/abc/../path", "https://127.0.0.1/local",
   ]) {
-    assert.deepEqual(await research(Response.json(envelope([{ ...claim, url }], [url]))), [], url);
+    assert.deepEqual(await research(Response.json(envelope([{ ...claim, web:{ ...web,url } }], [url]))), [], url);
   }
   for (const rows of [
-    [{ ...claim, key: "s9" }], [claim, { ...claim, free: 4 }], [{ ...claim, free: -1 }],
-    [{ ...claim, total: 7 }], [{ ...claim, free: 9 }], [{ ...claim, free: 4.5 }],
-    [{ ...claim, free: "6" }], [{ ...claim, total: null }], [claim, { ...claim, key: "s1" }],
+    [{ ...claim, key: "s9" }], [claim, { ...claim, web:{ ...web,free: 4 } }], [{ ...claim, web:{ ...web,free: -1 } }],
+    [{ ...claim, web:{ ...web,total: 7 } }], [{ ...claim, web:{ ...web,free: 9 } }], [{ ...claim, web:{ ...web,free: 4.5 } }],
+    [{ ...claim, web:{ ...web,free: "6" } }], [{ ...claim, web:{ ...web,total: null } }], [claim, { ...claim, key: "s1" }],
   ]) assert.deepEqual(await research(Response.json(envelope(rows))), []);
   assert.deepEqual(await research(Response.json(envelope([claim], [page + "0"]))), []);
   assert.deepEqual(await research(Response.json(envelope([claim], []))), []);

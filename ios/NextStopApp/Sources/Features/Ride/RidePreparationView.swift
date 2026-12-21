@@ -230,7 +230,7 @@ struct RidePreparationView: View {
 
   private func resultsContent(_ outcome: RideCandidateSearchOutcome) -> some View {
     let results = outcome.results
-    let snapshot = RideAvailabilitySnapshot(outcome)
+    let presentations = ChargingPointPresentation.results(outcome)
     return VStack(alignment: .leading, spacing: 12) {
       coverageNotice(outcome.coverage)
 
@@ -239,11 +239,12 @@ struct RidePreparationView: View {
       ForEach(Array(results.enumerated()), id: \.element.applePlaceGroupID) { index, result in
         resultCard(
           result,
-          points: ChargingPointPresentation(result, availability: snapshot.availability),
+          points: presentations[index],
           position: index + 1
         )
       }
 
+      researchSources(presentations.flatMap(\.citations))
       attributionContent(outcome.attributions)
 
       Button {
@@ -315,6 +316,30 @@ struct RidePreparationView: View {
       .padding(.horizontal, 10)
       .background(Color.nextStopHighlight, in: Capsule())
       .fixedSize(horizontal: true, vertical: false)
+  }
+
+  @ViewBuilder
+  private func researchSources(_ citations: [ChargingPointPresentation.Citation]) -> some View {
+    if !citations.isEmpty {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("ride.result.citations.title")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+        ForEach(citations) { source in
+          Link(destination: source.url) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(verbatim: source.marker).fontWeight(.semibold)
+              Text(verbatim: source.label).multilineTextAlignment(.leading)
+              Image(systemName: "arrow.up.right").accessibilityHidden(true)
+            }
+            .font(.caption)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+          }
+          .tint(Color(.link))
+        }
+      }
+    }
   }
 
   @ViewBuilder
@@ -540,11 +565,15 @@ struct RidePreparationView: View {
           .foregroundStyle(.secondary)
 
         if let status = chargingOperator.status {
-          Text(verbatim: status)
-            .font(.caption.weight(.medium).monospacedDigit())
+          if chargingOperator.citations.isEmpty {
+            Text(verbatim: status)
+              .font(.caption.weight(.medium).monospacedDigit())
+          } else {
+            sourcedStatus(status, citations: chargingOperator.citations)
+          }
         }
       }
-      .accessibilityElement(children: .combine)
+      .accessibilityElement(children: chargingOperator.citations.isEmpty ? .combine : .contain)
       .frame(maxWidth: .infinity, alignment: .leading)
       .layoutPriority(1)
 
@@ -567,6 +596,36 @@ struct RidePreparationView: View {
     }
     .padding(.vertical, 5)
     .frame(minHeight: 48)
+  }
+
+  private func sourcedStatus(
+    _ status: String, citations: [ChargingPointPresentation.Citation]
+  ) -> some View {
+    let markers = ForEach(citations) { source in
+      Link(destination: source.url) {
+        Text(verbatim: source.marker)
+          .fontWeight(.bold)
+          .underline()
+          .frame(minWidth: 28, minHeight: 28)
+          .contentShape(Rectangle())
+      }
+      .tint(Color(.link))
+      .accessibilityLabel(Text(verbatim: "\(source.marker) \(source.label)"))
+    }
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 2) {
+        Text(verbatim: status)
+        markers
+      }
+      .fixedSize(horizontal: true, vertical: false)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(verbatim: status)
+        LazyVGrid(
+          columns: [GridItem(.adaptive(minimum: 44), spacing: 2)], alignment: .leading, spacing: 0
+        ) { markers }
+      }
+    }
+    .font(.caption.weight(.medium).monospacedDigit())
   }
 
   private func failureCard(_ failure: RidePreparationFailure) -> some View {

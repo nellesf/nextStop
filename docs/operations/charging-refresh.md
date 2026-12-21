@@ -110,29 +110,30 @@ request to 12 KiB of public input, six web-tool calls, 4,096 output tokens,
 512 KiB of response and 20 seconds. A call reservation is consumed even on
 failure. These technical caps do not enforce a provider-side dollar limit.
 
-The site worker checks official HTTPS pages with no redirects or cookies.
-Allow ten seconds and 1 MiB per document within the existing task deadline.
-Reject stale HTTP snapshots, incomplete equipment, ambiguous addresses and
-conflicting group counts. After the feeds settle, consider both missing
-and partial readings. A page must describe the entire signed selection
-and its totals must accommodate every known free and unavailable point.
-Never add its counts to another source. A JET address or unambiguous
-Shell station number can supply the URL without model output. Only send
-the remaining sites with a working page reader to discovery. A failed
-JET lookup can use a different verified station URL. Do not retry the
-same document under another Shell slug. In the aggregate `station_research`
-event compare `requested`, `reserved`, `proposed`, `verified` and
+Wait for publisher requests to finish. For missing or partial readings
+the worker shares ten seconds across all nearby MobiData lookups
+before one bundled review. Only OpenAI's hosted tool opens operator pages.
+An accepted model decision selects a complete API option or supplies a web
+count covering the same EVSEs. A complete decision can replace conflicting
+partial counts before filtering. See [ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging-availability-review)
+for time checks and the limits of undated counters.
+
+In the aggregate `station_research` event, compare `requested`, `reserved`, `proposed`, `verified` and
 `disagreements`. The separate `station_model_call` event contains a fixed
 outcome, HTTP status and numeric usage when available. For HTTP 429 inspect
 the fixed rejection category. Check API credits or spending limits for
 `quota`, wait for the applicable request window for `rate_limit` and avoid
 inferring either from `unclassified`. No error text or raw provider codes
 are logged. No failed request is retried automatically. The event cannot replace
-project billing. A direct page verification can succeed without a
-reservation. A disagreement uses only verified operator evidence.
-A completed web search does not guarantee a current page or a matching site.
-Inspect a successful direct read, an invalid count, a provider outage, a
-repeated poll and a refill. Confirm no key or model output appears in logs.
+project billing. A disagreement records a web count inconsistent with a
+candidate API option. It does not establish which count was correct.
+The `verified` field counts accepted decisions. Physical availability may differ.
+
+Exercise an API selection, a web correction, an invalid count, a provider
+outage, a repeated poll and a refill. Compare filtered counts with the
+accepted receipts and check the numbered operator links and source list
+in iPhone results. Verify that API-only results have no web citations and
+that logs exclude secrets and raw model output.
 Keep full live, billing, licensing, privacy and rollback verification open
 until the corresponding evidence exists. No operator catalogue rebuild is
 needed for this pilot.
