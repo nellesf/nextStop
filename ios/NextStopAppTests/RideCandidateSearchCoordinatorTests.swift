@@ -1044,10 +1044,10 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
   func testLateWorkerResultStillExcludesFullParkBeforeDisplay() async throws {
     let park = try makeBackendCandidate(index: 1, lowerBoundKilometers: 10)
     let start = Date()
-    // Admission may take 80 seconds before the worker gets its own 40 seconds.
+    // Admission may take 80 seconds before the worker gets its own 60 seconds.
     // The full result arrives only on the last scheduled status check.
-    let live = FilterAvailabilityStub(now: start, pendingRequests: Set(1...17)) {
-      attempt, _ in attempt == 18 ? (0, 4) : (0, 0)
+    let live = FilterAvailabilityStub(now: start, pendingRequests: Set(1...20)) {
+      attempt, _ in attempt == 21 ? (0, 4) : (0, 0)
     }
     var waits: [TimeInterval] = []
     let coordinator = liveCoordinator(parks: [park], live: live) {
@@ -1056,10 +1056,10 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     }
     let outcome = try await coordinator.search(
       preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
-    XCTAssertEqual(live.now.timeIntervalSince(start), 125, accuracy: 0.1)
-    XCTAssertEqual(live.requests.count, 18)
-    XCTAssertEqual(Array(waits.dropLast()), [2, 4] + Array(repeating: 8, count: 14))
-    XCTAssertEqual(try XCTUnwrap(waits.last), 7, accuracy: 0.1)
+    XCTAssertEqual(live.now.timeIntervalSince(start), 145, accuracy: 0.1)
+    XCTAssertEqual(live.requests.count, 21)
+    XCTAssertEqual(Array(waits.dropLast()), [2, 4] + Array(repeating: 8, count: 17))
+    XCTAssertEqual(try XCTUnwrap(waits.last), 3, accuracy: 0.1)
     XCTAssertFalse(outcome.liveCheckTimedOut)
     XCTAssertTrue(outcome.results.isEmpty)
   }
@@ -1067,7 +1067,7 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
   func testStuckSelectionDoesNotPreventReadingAReplacement() async throws {
     let parks = try (1...6).map { try makeBackendCandidate(index: $0, lowerBoundKilometers: 10) }
     let start = Date()
-    let live = FilterAvailabilityStub(now: start, pendingRequests: [1, 2, 3], retryAfterSeconds: 45) {
+    let live = FilterAvailabilityStub(now: start, pendingRequests: [1, 2, 3, 4], retryAfterSeconds: 45) {
       _, selection in
       if selection.id == parks[0].id { return (0, 4) }
       if selection.id == parks[1].id { return (1, 2) }
@@ -1077,9 +1077,9 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     let outcome = try await coordinator.search(
       preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
     XCTAssertTrue(outcome.liveCheckTimedOut)
-    XCTAssertEqual(live.now.timeIntervalSince(start), 90, accuracy: 0.1)
+    XCTAssertEqual(live.now.timeIntervalSince(start), 135, accuracy: 0.1)
     XCTAssertEqual(live.requests.map { $0.map(\.id) }, [
-      parks.prefix(5).map(\.id), [parks[1].id], [parks[1].id], [parks[5].id],
+      parks.prefix(5).map(\.id), [parks[1].id], [parks[1].id], [parks[1].id], [parks[5].id],
     ])
     XCTAssertEqual(outcome.results.map(\.id), parks.dropFirst().map(\.id))
     let snapshot = RideAvailabilitySnapshot(outcome)
@@ -1144,11 +1144,11 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     let outcome = try await coordinator.search(
       preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
     XCTAssertTrue(outcome.liveCheckTimedOut)
-    // At 125 s the last useful poll has returned. The five seconds reserved
+    // At 145 s the last useful poll has returned. The five seconds reserved
     // for its transport do not permit another request.
-    XCTAssertEqual(live.now.timeIntervalSince(start), 125, accuracy: 0.1)
+    XCTAssertEqual(live.now.timeIntervalSince(start), 145, accuracy: 0.1)
     XCTAssertEqual(outcome.results.map(\.id), [park.id])
-    XCTAssertEqual(live.requests.count, 18)
+    XCTAssertEqual(live.requests.count, 21)
   }
 
   func testPendingParkWithEnoughReportedFreePointsCanStillLoseItsPlaceBeforeDisplay() async throws {
@@ -1226,8 +1226,8 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     }
     live.configureResponse = { pass, response in
       for id in response.candidates.keys {
-        // A poll after 60 + 60 + 8 seconds would leave too little time for a response.
-        response.candidateRefresh[id] = .init(pending: true, retryAfterSeconds: pass < 3 ? 60 : 8)
+        // A poll after 60 + 60 + 28 seconds would leave too little time for a response.
+        response.candidateRefresh[id] = .init(pending: true, retryAfterSeconds: pass < 3 ? 60 : 28)
       }
     }
     let coordinator = liveCoordinator(parks: parks, live: live) { live.now.addTimeInterval($0) }
@@ -1265,7 +1265,7 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     let outcome = try await coordinator.search(
       preparedRide: preparedRide(distanceRange: .kilometers50To100, minimumFree: .two))
     XCTAssertTrue(outcome.liveCheckTimedOut)
-    XCTAssertEqual(live.now.timeIntervalSince(start), 130, accuracy: 0.1)
+    XCTAssertEqual(live.now.timeIntervalSince(start), 150, accuracy: 0.1)
     XCTAssertEqual(outcome.results.map(\.id), [park.id])
     XCTAssertEqual(live.requests.count, 1)
   }
@@ -1895,7 +1895,7 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
   func testPendingPlaceholderKeepsKnownUnavailableAtTheDeadline() async throws {
     let park = try makeBackendCandidate(index: 1, lowerBoundKilometers: 10)
     let start = Date()
-    let live = FilterAvailabilityStub(now: start, pendingRequests: [1, 2, 3], retryAfterSeconds: 45) {
+    let live = FilterAvailabilityStub(now: start, pendingRequests: [1, 2, 3, 4], retryAfterSeconds: 45) {
       pass, _ in pass == 1 ? (1, 2) : (0, 0)
     }
     live.configureResponse = { pass, response in
@@ -1911,7 +1911,7 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     XCTAssertEqual(status.unknownCount, 1)
     XCTAssertEqual(ChargingPointPresentation.results(outcome).first?.citations.first?.url.absoluteString,
       "https://www.jet.de/first")
-    XCTAssertEqual(live.requests.count, 3)
+    XCTAssertEqual(live.requests.count, 4)
     XCTAssertTrue(outcome.liveCheckTimedOut)
   }
 

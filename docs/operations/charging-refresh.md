@@ -31,7 +31,7 @@ worker response. A second search within the same minute must produce a
 different task name for the same site, including after failure. Verify that
 neither national snapshots nor old ViaFrei counts answer the request.
 The worker claims an opaque reply key before contacting the source. It
-completes failed reads as unknown. Replies expire after 140 seconds and
+completes failed reads as unknown. Replies expire after 160 seconds and
 subsequent worker calls delete expired rows in bounded batches. The API
 has read-only access. Backups and handoffs exclude the reply data.
 
@@ -60,8 +60,8 @@ search or a successful HTTP response alone cannot establish this result.
 - Simulate a queued site, a stalled response body and an independent replacement
   batch. Each targeted transfer gets ten seconds after admission and one retry
   on timeout. A queued retry must release the relay first. Check that the
-  worker has up to 40 seconds after dispatch even after a long queue wait.
-  The app stops waiting after 130 seconds per batch (80 for admission, 40 for
+  worker has up to 60 seconds after dispatch even after a long queue wait.
+  The app stops waiting after 150 seconds per batch (80 for admission, 60 for
   execution and 10 for transport), or earlier as soon as the answer is final.
   At expiry, verify occupied points still count zero and only unresolved points
   count as unknown. Check the first five results and per-operator rows. The
@@ -116,9 +116,9 @@ Stop the live replay and notify the owner when the call allowance is exhausted
 or the API reports a limit. Never reset a budget on release or switch to another key to
 bypass it. Both inventory matching and web research use
 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
-with `reasoning.effort` set to `max`. Limit each request to 48 KiB of
+with `reasoning.effort` set to `low`. Limit each request to 48 KiB of
 public site input, 12 hosted tool calls, 8,192 output
-tokens, 768 KiB of response and up to 39 seconds. All sites share those limits.
+tokens, 768 KiB of response and up to 59 seconds. All sites share those limits.
 The inventory lookup and reservation consume time from the same deadline.
 Keep one second for publication. Check `elapsedMs` on `station_model_call`
 for the duration of the request. A reservation is consumed

@@ -75,7 +75,7 @@ export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, source
   if ("localSite" in result && result.localSite && typeof result.localSite==="object" &&
       "powerCorrected" in result.localSite && result.localSite.powerCorrected===true) {
     // Atomically pin the equipment through pagination. The separate row
-    // contains no live states, which still expire after 140 seconds.
+    // contains no live states, which still expire on the short receipt timer.
     await pool.query(`WITH published AS (
         UPDATE nextstop.site_status_receipts SET payload=$2 WHERE receipt_key=$1 AND payload ? 'pending'
         RETURNING payload

@@ -407,7 +407,7 @@ cannot meet the selected minimum. For parks that could qualify, the search
 waits for pending updates to unknown EVSEs even when enough points are already
 free. Without a minimum, only the final results need availability checks.
 Each targeted read has ten seconds after admission and one retry on timeout.
-Each new batch gets an independent polling window of up to 130 seconds to
+Each new batch gets an independent polling window of up to 150 seconds to
 cover dispatch, execution and transport. At expiry, valid counts stand and
 unresolved EVSEs remain unknown.
 

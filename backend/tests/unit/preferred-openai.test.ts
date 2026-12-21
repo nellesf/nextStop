@@ -55,7 +55,7 @@ void test("one bounded web search request for all seven operators, public statio
   };
   assert.equal(body.store, false);
   assert.equal(body.model, "gpt-6.3-astra");
-  assert.equal(body.reasoning.effort, "max");
+  assert.equal(body.reasoning.effort, "low");
   assert.equal(body.max_tool_calls, 12);
   assert.equal(body.max_output_tokens, 8192);
   assert.equal(body.text.format.strict, true);
@@ -154,7 +154,7 @@ void test("a complete inventory needs only an identity decision even with a dist
     model:string; reasoning:{effort:string}; text:{format:{name:string}}; tool_choice:string; input:string;
   };
   assert.equal(data.model,"gpt-6.3-astra");
-  assert.equal(data.reasoning.effort,"max");
+  assert.equal(data.reasoning.effort,"low");
   assert.equal(data.tool_choice,"auto");
   assert.equal(data.text.format.name,"operator_matches");
   assert.match(data.input,/"assignmentOnly":true/u);
@@ -244,7 +244,7 @@ void test("no spend for cancelled, disabled, oversize or ambiguous input, caller
   assert.equal(calls, 1);
 });
 
-void test("hosted review can use a spare 35 seconds but cannot outlive the worker or publication reserve", async t => {
+void test("hosted review can use a spare 55 seconds but cannot outlive the worker or publication reserve", async t => {
   const deadlines:number[]=[];
   let model = new AbortController();
   t.mock.method(AbortSignal,"timeout",(milliseconds:number)=>{
@@ -257,7 +257,7 @@ void test("hosted review can use a spare 35 seconds but cannot outlive the worke
     const outcomes:string[]=[];
     let now = Date.parse("2026-12-21T07:30:00Z");
     const result = await researchSites([jet],worker.signal,testKey,()=>{
-      now += limit==="model" ? 39_000 : 35_000;
+      now += limit==="model" ? 59_000 : 55_000;
       if (limit==="worker") worker.abort();
       if (limit==="model") model.abort();
       return Promise.resolve(Response.json(envelope([claim])));
@@ -265,7 +265,7 @@ void test("hosted review can use a spare 35 seconds but cannot outlive the worke
     assert.deepEqual(outcomes,limit==="none" ? ["completed"] : ["timeout"]);
     assert.deepEqual(result.map(r=>r.web?.free),limit==="none" ? [6] : []);
   }
-  assert.deepEqual(deadlines,[39_000,39_000,39_000]);
+  assert.deepEqual(deadlines,[59_000,59_000,59_000]);
 });
 
 void test("pilot diagnostics disclose only fixed outcomes and numeric usage even on provider failures", async () => {

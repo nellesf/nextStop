@@ -2,15 +2,20 @@ import { createHash } from "node:crypto";
 import { maximumSwissRefreshEVSEs, type ViaFreiRefresh } from "./live-refresh-request.js";
 import { germanLiveProviderIds, type GermanLiveProviderId } from "../domain/live-provider.js";
 
-export const siteStatusLimits = {
-  // Dispatch may lag by more than a minute even for an isolated site.
+// The app waits for admission, execution and one final poll per batch.
+const siteTiming = {
   queueSeconds: 80,
-  taskSeconds: 40,
+  taskSeconds: 60,
   pollAllowanceMilliseconds: 10_000,
+} as const;
+
+export const siteStatusLimits = {
+  ...siteTiming,
   publicationReserveMilliseconds: 1_000,
   clockSkewMilliseconds: 5_000,
-  // Preserve early results through both windows and the client's last poll.
-  receiptLifetimeMilliseconds: 140_000,
+  // Keep the earliest reply readable through the final poll plus ten seconds of margin.
+  receiptLifetimeMilliseconds: (siteTiming.queueSeconds + siteTiming.taskSeconds) * 1_000
+    + siteTiming.pollAllowanceMilliseconds + 10_000,
   cleanupBatch: 64,
   // Up to 64 register UUIDs plus the private envelope.
   bodyBytes: 2_752,

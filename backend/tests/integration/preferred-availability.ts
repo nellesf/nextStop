@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { AvailabilityContextCodec, CandidateAvailability } from "../../src/application/candidate-availability.js";
-import type { PreferredTask, SiteStatusTask } from "../../src/application/site-status-task.js";
+import { siteStatusLimits, type PreferredTask, type SiteStatusTask } from "../../src/application/site-status-task.js";
 import { buildChargingCampusProjection, buildChargingParkProjection } from "../../src/domain/charging-park-projection.js";
 import { registerCCS } from "../../src/domain/ccs-accessory.js";
 import type { NormalizedLocationObservation } from "../../src/domain/normalized-charging.js";
@@ -85,7 +85,7 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const finishFeeds = () => pool.query(`
     INSERT INTO nextstop.site_status_receipts(receipt_key,expires_at,payload)
     SELECT k,$2,'{}'::jsonb FROM unnest($1::text[]) k ON CONFLICT DO NOTHING`,
-  [tasks.filter(t => t.providerId !== "preferred_sources").map(t => t.receiptKey),new Date(+now+140_000)]);
+  [tasks.filter(t => t.providerId !== "preferred_sources").map(t => t.receiptKey),new Date(+now+siteStatusLimits.receiptLifetimeMilliseconds)]);
   const processRound = (task:PreferredTask) => publishSiteStatus(pool,task,{
     preferred,german:{read:()=>assert.fail()},swiss:{readTargeted:()=>assert.fail()},viaFrei:{read:()=>assert.fail()},
   },error=>{throw error;},()=>now);

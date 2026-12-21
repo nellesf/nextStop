@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { CloudTasksRefreshSignal, cloudLiveRefreshConfiguration } from "../../src/application/cloud-tasks-refresh-signal.js";
-import { maximumResearchSites, type SiteStatusTask } from "../../src/application/site-status-task.js";
+import { maximumResearchSites, siteStatusLimits, type SiteStatusTask } from "../../src/application/site-status-task.js";
 import { createCloudLiveRefreshApp } from "../../src/jobs/cloud-live-refresh.js";
 import { siteAvailabilityQuery } from "../../src/persistence/postgres-candidate-availability.js";
 
@@ -20,6 +20,12 @@ void test("targeted reads have no path to a previous snapshot or cached site obs
   assert.match(siteAvailabilityQuery,/nextstop\.site_status_receipts/u);
 });
 
+void test("early receipts survive admission, a full minute of work and the last app poll", () => {
+  const { queueSeconds, taskSeconds, pollAllowanceMilliseconds, receiptLifetimeMilliseconds } = siteStatusLimits;
+  assert.equal((queueSeconds + taskSeconds) * 1_000 + pollAllowanceMilliseconds, 150_000);
+  assert.equal(receiptLifetimeMilliseconds, 160_000);
+});
+
 void test("each search and site reaches only the private site worker, once across repeated polls", async t => {
   const received: SiteStatusTask[] = [];
   const app = createCloudLiveRefreshApp(undefined, {isAuthorized: auth => Promise.resolve(auth==="Bearer test")},
@@ -30,7 +36,7 @@ void test("each search and site reaches only the private site worker, once acros
     createTask:async ({parent,task})=>{
       assert.equal(parent,env.SITE_REFRESH_TASK_QUEUE);
       assert.equal(task?.httpRequest?.url,env.SITE_REFRESH_TASK_TARGET);
-      assert.equal(task?.dispatchDeadline?.seconds,40);
+      assert.equal(task?.dispatchDeadline?.seconds,60);
       const response = await app.inject({method:"POST",url:"/refresh",payload:String(task?.httpRequest?.body),
         headers:{authorization:"Bearer test","content-type":"application/json"}});
       assert.equal(response.statusCode,204);
@@ -38,7 +44,7 @@ void test("each search and site reaches only the private site worker, once acros
     },
     close:async ()=>{},
   });
-  const deadline=Date.now()+40_000;
+  const deadline=Date.now()+siteStatusLimits.queueSeconds*1_000;
   const enbw={providerId:"enbw",locationId:"309434",inventoryHash:"e".repeat(64),deadline,receiptKey:"a".repeat(64)} as const;
   const batch = {providerId:"preferred_sources",projectionId:randomUUID(),deadline,receiptKey:"1".repeat(64),
     sites:Array.from({length:maximumResearchSites},(_,i) => ({anchor:randomUUID(),key:i.toString(16).padStart(64,"0")}))} as const;

@@ -11,7 +11,7 @@ attribution, caching, and redistribution before enabling a provider.
 After the feeds settle, the pilot bundles up to 20 eligible sites with
 missing, partial or stale readings into one paid
 [Responses API web search request](https://developers.openai.com/api/docs/guides/tools-web-search)
-per round. The remaining worker time (up to 39 seconds) and 12 hosted actions
+per round. The remaining worker time (up to 59 seconds) and 12 hosted actions
 are shared across the round. The worker suggests operator domains and
 validated station links. It can reuse a reviewed Shell, JET or EWE Go
 station page or derive a link from a JET address or Shell number. The hosted tool

@@ -169,7 +169,7 @@ search. Opening a citation on iPhone exposes the visit to that website.
 Keep selected URLs, evidence hashes, source metadata, timestamps and counts
 in short-lived, backup-excluded receipts. An individual correction can
 also retain the affected EVSE IDs, powers, states and the matching base
-readings for revalidation. Receipts expire for reads after 140 seconds.
+readings for revalidation. Receipts expire for reads after 160 seconds.
 Only accepted web readings supply citation URLs to the app. Do not retain
 prompts, raw model output, web documents or search terms. The budget
 markers are empty JSON objects with an administrative batch ID and ordinal.

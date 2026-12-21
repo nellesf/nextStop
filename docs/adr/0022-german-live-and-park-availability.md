@@ -64,7 +64,7 @@ following rules replace the monthly German catalogue downloads and their
   Repeated polls and task deliveries share that key within the search.
   Never expose a route or nonce to an upstream source. The read-only API
   and private worker exchange normalized observations using short-lived
-  unlogged rows in schema 32. They expire for reads after 140 seconds, are
+  unlogged rows in schema 32. They expire for reads after 160 seconds, are
   excluded from backup data and are pruned on subsequent work. This keeps
   the earliest replies available through the final poll for a batch.
 - A new search requests fresh status even after an unknown result or an
@@ -116,7 +116,7 @@ in production. Other operators and Switzerland retain their existing sources.
   observations do not establish an incorrect status.
 - Send [public station facts](../privacy/data-flow.md#optional-staging-operator-page-research)
   in one bundled Responses API request. Allow at most 12 hosted tool calls
-  and use the remainder of the 40-second worker deadline across all sites
+  and use the remainder of the 60-second worker deadline across all sites
   in the request, reserving one second for publication. Include the public
   register station pin, available status change times, API fetch times and
   validated station links. Prefer the operator's own pages. The hosted tool may
@@ -316,9 +316,10 @@ same task key. Respect cancellation, publisher backoff and evidence checks.
 ViaFrei shares its one retry per site with the existing socket-loss recovery.
 Swiss retries apply to an individual EVSE. Bulk imports remain separate.
 
-The task envelope allows up to 80 seconds for admission. The worker has
-its own 40-second execution limit from dispatch to bound all steps, including
-metadata, validation and retries. An expired first delivery during the polling
+The task envelope allows up to 80 seconds for admission. On 2026-12-21 the
+owner extended each worker execution from 40 to 60 seconds and selected
+low reasoning effort for GPT-6.3 Astra. Execution starts at dispatch and
+includes metadata, validation and retries. An expired first delivery during the polling
 window records a terminal unknown without calling the provider. The app
 allows ten additional seconds for transport. These are failure safeguards.
 A complete answer ends polling
@@ -346,7 +347,7 @@ Keep the published physical count, register identities and original ratings.
   total or a missing key alone cannot change a rating. Persist only the
   equipment binding and its fingerprint, then verify it on the next search.
 - Budget up to 12 seconds inside the 20-second candidate transport for this
-  optional step. Keep the 40-second worker limit. Without timely proof keep
+  optional step. Keep the 60-second worker limit. Without timely proof keep
   the published projection. A late reply cannot retroactively change the
   selection. Recompute the affected threshold rows, qualifying locations,
   counts and navigation pins before pagination and the client-side filters.
@@ -354,7 +355,7 @@ Keep the published physical count, register identities and original ratings.
   and availability context pin public anchors. Keep a separate unlogged
   structural copy of the approved register IDs and original and effective
   ratings for up to the one-hour context lifetime. Status expires after
-  140 seconds as before. Reject a missing pinned proof instead of silently
+  160 seconds. Reject a missing pinned proof instead of silently
   changing membership between pages. Every new search uses a new reply key.
 
 ### Anonymous CCS power groups (owner decision, 2026-12-20)
@@ -953,7 +954,7 @@ qualify, wait for that update even when the confirmed free count already meets
 the minimum. Follow each park's retry hint and any endpoint-wide backoff.
 An unknown status with no pending update needs no further wait.
 
-Each newly submitted batch has its own 130-second polling window. Repeated
+Each newly submitted batch has its own 150-second polling window. Repeated
 polls for that batch use the same signed context and share the window.
 New pages, replacement parks, separate operator lookups and a signed search
 restart do not inherit an exhausted window. Route calculations and Apple

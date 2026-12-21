@@ -59,7 +59,7 @@ describes the matching rules and limits. The optional
 reviews gaps for [selected German operators](docs/research/charging-data-sources.md#optional-staging-operator-page-research)
 after the feeds settle. A conclusive local API inventory requires no
 OpenAI call. The remaining unresolved sites share one OpenAI request,
-with up to 12 hosted search actions and up to 39 seconds of the worker's
+with up to 12 hosted search actions and up to 59 seconds of the worker's
 remaining time. A complete live count for a verified operator site can
 settle a gap without identifying the individual missing status.
 The worker checks public EVSE identifiers and source evidence before
