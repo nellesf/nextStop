@@ -67,7 +67,8 @@ export async function publishSiteStatus(pool: Pool, task: SiteStatusTask, source
   try {
     // Let grouped reads publish completed EVSEs even when a sibling stalls.
     const remaining = finishBy - +now() - siteStatusLimits.publicationReserveMilliseconds;
-    if (remaining > 0) payload = await readSite(pool, task, sources, AbortSignal.timeout(remaining), now, report);
+    // A redelivery from the previous rollout must not contact a disabled feed.
+    if (!sources.preferred?.webOnly && remaining > 0) payload = await readSite(pool, task, sources, AbortSignal.timeout(remaining), now, report);
   } catch (error) {
     report(error);
   }

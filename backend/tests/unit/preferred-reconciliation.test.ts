@@ -22,7 +22,7 @@ const status = { total:8,free:6,fetchedAt:now.toISOString(),observedAt:now.toISO
   contentHash:"f".repeat(64),powerKW:Array<number>(8).fill(300),url };
 const reply = {qualityTier:"web",source:"shell",status,pointIds:site.researchPoints};
 
-function run(rows: AvailabilityRow[], receipt?: object, acceptsReview=false, deviceReview=false) {
+function run(rows: AvailabilityRow[], receipt?: object, acceptsReview=false, deviceReview=false, webOnly=false) {
   const calls: PreferredTask[] = [];
   const pool = {query: (_text:string,[keys]: [string[]]) => Promise.resolve({
     rows:receipt ? keys.map(key => ({key,payload:receipt})) : []})} as unknown as Pool;
@@ -30,8 +30,26 @@ function run(rows: AvailabilityRow[], receipt?: object, acceptsReview=false, dev
     if (task.providerId !== "preferred_sources") assert.fail();
     calls.push(task);
     return Promise.resolve(true);
-  }},{...context,acceptsReview,...(deviceReview && {deviceReview:true as const})},now,rows).then(result => ({result,calls}));
+  }},{...context,acceptsReview,...(deviceReview && {deviceReview:true as const})},now,rows,webOnly).then(result => ({result,calls}));
 }
+
+void test("hosted-only searches isolate the seven brands and never accept a relay-backed receipt",async()=>{
+  const shell = {...site,knownAvailable:0,observedAt:null};
+  const ignored = ["Tesla Germany GmbH","Fastned Deutschland GmbH & Co. KG","LEW Natur GmbH","Other"].map(
+    operatorName=>({...shell,operatorName,researchAnchor:"ignored-"+operatorName}));
+  const hosted = (receipt?:object) => run([shell,...ignored],receipt,true,false,true);
+  const first = await hosted();
+  assert.deepEqual(first.calls.map(task=>task.sites.map(s=>s.anchor)),[["station"]]);
+  assert.deepEqual(first.result.slice(1),ignored);
+  assert.notEqual(first.calls[0]?.receiptKey,(await run([shell])).calls[0]?.receiptKey);
+  assert.notEqual(first.calls[0]?.receiptKey,(await run([shell],undefined,true,true,true)).calls[0]?.receiptKey);
+  assert.equal((await hosted(reply)).result[0]?.knownAvailable,6);
+  for (const receipt of [{...reply,qualityTier:"direct_api"},{...reply,qualityTier:"reviewed_api"},
+    {...reply,status:{...status,base:{}}}]) {
+    assert.deepEqual((await hosted(receipt)).result,[shell,...ignored]);
+  }
+  assert.deepEqual((await run(ignored,undefined,true,false,true)).calls,[]);
+});
 
 void test("manual and automated reviews of the same search isolate site receipts and queue deduplication", async () => {
   const task = async (v2:boolean, device:boolean) => (await run([site],undefined,v2,device)).calls[0]!;

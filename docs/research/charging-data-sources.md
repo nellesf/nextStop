@@ -8,8 +8,7 @@ attribution, caching, and redistribution before enabling a provider.
 
 ## Optional Staging operator page research
 
-After the feeds settle, the pilot bundles up to 20 eligible sites with
-missing, partial or stale readings into one paid
+The hosted-only Staging pilot sends up to 20 selected public stations in one
 [Responses API web search request](https://developers.openai.com/api/docs/guides/tools-web-search)
 per round. The remaining worker time (up to 59 seconds) and 12 hosted actions
 are shared across the round. The worker suggests operator domains and
@@ -19,11 +18,12 @@ can also search public maps such as Ladestopp and PUMP for a station or
 individual EVSE. The app and backend never fetch those pages during a
 search. Third-party sites may use the same underlying feed.
 
-The [operator list](../../backend/src/domain/research-brands.ts) controls
-eligibility. A dash means the request supplies the operator name without
-a preferred host. Coverage varies by site.
+The [operator list](../../backend/src/domain/research-brands.ts) limits
+hosted research to the first seven operators below, through Allego.
+The last column describes feed-based deployments outside this pilot.
+All remaining rows have static coverage only during the pilot.
 
-| German operator | Preferred search hosts | Feed or matching limitation |
+| German operator | Preferred search hosts | Prior feed or matching limitation |
 | --- | --- | --- |
 | JET | www.jet.de | Monta via ViaFrei |
 | EWE Go | www.ewe-go.de | EWE Go via MobiData |

@@ -56,11 +56,13 @@ const researchEnabled = runtime === "cloud-run" && process.env.NEXTSTOP_ENVIRONM
   parseBooleanEnvironmentValue("NEXTSTOP_OPENAI_RESEARCH", false);
 const candidateAvailability = pool !== undefined && availabilityCodec !== undefined && refreshTransport !== undefined
   ? new CandidateAvailability(availabilityCodec, new PostgresCandidateAvailability(pool, refreshTransport.sites,
-researchEnabled), refreshTransport.signal) : undefined;
+      researchEnabled ? "webOnly" : false), refreshTransport.signal) : undefined;
 const candidateSearch =
   pool === undefined || signingKey === undefined
     ? undefined
-    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey), () => new Date(), availabilityCodec, demandLiveEnabled, undefined, refreshTransport?.sites);
+    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey), () => new Date(), availabilityCodec, demandLiveEnabled,
+        // A power review also contacts the live relay. Start hosted searches with the signed register alone.
+        undefined, researchEnabled ? undefined : refreshTransport?.sites);
 
 const accessTokenSigningKey = process.env.SEARCH_ACCESS_TOKEN_SIGNING_KEY;
 const accessTokenCodec =

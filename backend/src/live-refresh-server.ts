@@ -1,6 +1,5 @@
 import { createCallBudget } from "./providers/preferred-sources/budget.js";
 import { researchSites } from "./providers/preferred-sources/openai.js";
-import { alternatives, identityEvidence } from "./providers/preferred-sources/alternatives.js";
 import type { ResearchSources } from "./jobs/preferred-sites.js";
 import { GermanSiteStatusClient } from "./providers/mobilithek/site-status.js";
 import { publishSiteStatus } from "./jobs/site-status.js";
@@ -69,24 +68,7 @@ function researchSources(): ResearchSources | undefined {
           elapsedMs:Math.round(performance.now()-started),...summary}) + "\n");
       });
     },
-    alternatives: async (rows,brand,signal) => {
-      const center = rows[0];
-      if (!center) return [];
-      try {
-        signal.throwIfAborted();
-        const nearby = await german.discover(center, signal);
-        const options = await alternatives(rows, brand, nearby);
-        const evidence = options.length ? [] : await identityEvidence(rows, brand, nearby);
-        if (!options.length) {
-          process.stdout.write(JSON.stringify({event:"station_inventory_lookup", reason:"no_match",
-            identities:evidence.reduce((sum, item) => sum + item.outlets.length, 0)}) + "\n");
-        }
-        return { options, evidence };
-      } catch (error) {
-        process.stdout.write(JSON.stringify({event:"station_inventory_lookup", reason:relayFailure(error).reason}) + "\n");
-        return [];
-      }
-    },
+    webOnly: true,
     report: counts => process.stdout.write(JSON.stringify({event:"station_research",...counts}) + "\n"),
   };
 }
@@ -94,7 +76,7 @@ const preferred = researchSources();
 const sources = { ...(preferred && {preferred}), viaFrei, swiss: swissLiveClient, german };
 const app = createCloudLiveRefreshApp(controller, new GoogleTaskAuthenticator(configuration), (provider, error) => {
   process.stderr.write(JSON.stringify({ event: "live_task_refresh_failed", provider, ...relayFailure(error) }) + "\n");
-}, (site) => refreshViaFreiSite(pool, site, viaFrei),
+}, preferred?.webOnly ? async () => {} : (site) => refreshViaFreiSite(pool, site, viaFrei),
 sitesOnly ? task => publishSiteStatus(pool,task,sources, error => {
   process.stderr.write(JSON.stringify({ event: "site_lookup_failed", provider: task.providerId, ...relayFailure(error) }) + "\n");
 }) : undefined);

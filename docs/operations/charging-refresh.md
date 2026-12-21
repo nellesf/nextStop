@@ -110,13 +110,14 @@ The default release sends zero model requests. Run local tests with
 and the PostGIS integration suite. No secret is needed for either suite.
 Verify the iOS coordinator tests with simulated responses.
 
-Keep one shared budget ID and reconcile its reservations before increasing
-any allowance. The owner approved one additional call after 150 reservations
-for the JET Günzburg comparison, bringing the cumulative ceiling to 151 across
-all releases under that ID. The subsequent increase to 200 retains these
-151 reservations, leaving at most 49 more automated calls at activation.
+For the [hosted-only pilot](../adr/0022-german-live-and-park-availability.md#hosted-only-staging-searches)
+skip the feed checks above. Confirm the seven eligible operators use only
+the hosted web tool. Other operators must consume no model or feed requests.
+Compare raw, visible and power-qualified counts separately. Keep one shared
+budget ID and reconcile its reservations before any allowance change.
+The 500-call automation limit includes the 160 slots spent before this change.
 With `openaiResearch.deviceReviews` enabled, a manual v2 request using a
-signed Staging development-device token can proceed at 200/200 without
+signed Staging development-device token can proceed at 500/500 without
 writing a reservation. The owner manages spending separately. Manual calls
 are billable. Their per-call constraints are identical to automated calls.
 In `station_model_call`, distinguish `budget=device` from `budget=automation`.
@@ -141,22 +142,12 @@ fields before attributing a missing call to the model. The separate
 `station_inventory_lookup` event distinguishes an unavailable local lookup
 from an unmatched inventory. Neither includes station or user identifiers.
 
-Wait for the feeds to settle. For gaps at [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
-the worker shares ten seconds across nearby MobiData lookups. A unique
-verified inventory resolves the site before a paid reservation. Only
-remaining gaps enter the bundled review of up to 20 sites. The hosted tool may search beyond the
-preferred operator domains. Only hosted page actions supply web evidence.
-An API option needs a complete inventory. Additional public IDs from a
-partial response can guide research without qualifying that response for
-selection. Preserve unknown states when the evidence fails validation.
-See [ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging-availability-review)
-for identity, timing and power checks.
-
-In the aggregate `station_research` event, compare `requested`, `reserved`, `proposed`, `verified` and
-`disagreements`. The `directApi` field counts local decisions excluded from
-`requested` and included in `verified`. When all sites qualify directly,
-`requested` is zero and `reserved` is false. Check `completeOptions` and
-`partialOptions` for the number of candidate API inventories. The separate
+Use the [seven eligible brands](../research/charging-data-sources.md#optional-staging-operator-page-research).
+Up to 20 signed site anchors share a model request. The tool may search beyond
+the preferred domains. A web receipt needs a current station counter or
+identified outlet evidence. Compare `requested`, `reserved`, `proposed` and
+`verified` in the aggregate `station_research` event. Require `directApi`,
+`completeOptions` and `partialOptions` to stay zero. The separate
 `station_model_call` event contains a fixed
 outcome, HTTP status and numeric usage when available. For completed responses,
 compare search, open and find actions with the raw decision count. An empty

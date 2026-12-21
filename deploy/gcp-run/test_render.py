@@ -70,7 +70,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(sites["LIVE_REFRESH_SCOPE"]["value"], "sites")
 
     def test_device_reviews_are_opt_in_and_isolated_from_the_automation_ledger(self):
-        config = {**configuration(), "openaiResearch": {**research_options(), "callLimit": 200, "reservedThrough": 151}}
+        config = {**configuration(), "openaiResearch": {**research_options(), "callLimit": 500, "reservedThrough": 160}}
         flag = "NEXTSTOP_STAGING_DEVICE_REVIEWS"
         self.assertNotIn(flag, render.canonical(render.render(config)))
         enabled = {**config, "openaiResearch": {**config["openaiResearch"], "deviceReviews": True}}
@@ -81,8 +81,8 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(env(manifest)[flag]["value"], "true")
             else:
                 self.assertNotIn(flag, render.canonical(manifest))
-        self.assertEqual(env(services["sites"])["NEXTSTOP_OPENAI_CALL_LIMIT"]["value"], "200")
-        self.assertEqual(env(services["sites"])["NEXTSTOP_OPENAI_RESERVED_THROUGH"]["value"], "151")
+        self.assertEqual(env(services["sites"])["NEXTSTOP_OPENAI_CALL_LIMIT"]["value"], "500")
+        self.assertEqual(env(services["sites"])["NEXTSTOP_OPENAI_RESERVED_THROUGH"]["value"], "160")
         for invalid in [None, "true", 1, []]:
             with self.assertRaises(render.ConfigurationError):
                 render.render({**config, "openaiResearch": {**config["openaiResearch"], "deviceReviews": invalid}})
@@ -100,7 +100,7 @@ class RenderTests(unittest.TestCase):
             self.assertNotEqual(release, render.release_id(changed))
         invalid = [None, False, [], {}, {"secretVersion": "1"}, {**options, "apiKey": "forbidden"}]
         for key, values in {"secretVersion": ["latest", "1\n", "0001", "0", "1234567890", 1, None],
-                            "callLimit": [0, -1, 201, 1.0, "1", True, None],
+                            "callLimit": [0, -1, 501, 1.0, "1", True, None],
                             "reservedThrough": [-1, 6, 1.0, "1", True, None],
                             "budgetId": ["", "-abc", "A", "two words", "a/b", "a" * 49, 1, None]}.items():
             invalid.extend({**options, key: value} for value in values)
@@ -125,7 +125,7 @@ class RenderTests(unittest.TestCase):
 
     def test_openai_staging_limit_keeps_the_same_reservation_namespace(self):
         config, options = configuration(), research_options()
-        for limit in range(1, 201):
+        for limit in range(1, 501):
             with self.subTest(limit=limit):
                 manifests = render.render({**config, "openaiResearch": {**options, "callLimit": limit}})
                 sites = env(manifests["sites"])

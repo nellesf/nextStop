@@ -75,7 +75,7 @@ function availability(rows: readonly AvailabilityRow[], context: AvailabilityCon
 /** Read-only, bounded by selected public candidates. Canonical EVSE ownership matches the power projections. */
 export class PostgresCandidateAvailability implements AvailabilityReading {
   constructor(private readonly pool: Pool, private readonly sites?: SiteStatusDispatch,
-    private readonly research = false) {}
+    private readonly research: boolean | "webOnly" = false) {}
   async read(context: AvailabilityContext, candidates: readonly AvailabilitySelection[], now: Date): ReturnType<AvailabilityReading["read"]> {
     const projection = await this.pool.query(`SELECT id FROM nextstop.projection_versions
       WHERE id = $1 AND status IN ('active','retired') AND search_pruned_at IS NULL`, [context.projectionId]);
@@ -102,10 +102,10 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
       throw new InvalidAvailabilityContextError();
     }
     if (this.sites) {
-      const baseline = await dispatchSiteLookups(this.pool, this.sites, context, now, result.rows,
+      const baseline = this.research === "webOnly" ? result.rows : await dispatchSiteLookups(this.pool, this.sites, context, now, result.rows,
         tasks => this.readBoundedInventory(valuesForQuery, power, tasks).then(data => data.rows));
       const current = this.research
-        ? await dispatchPreferred(this.pool, this.sites, context, now, baseline) : baseline;
+        ? await dispatchPreferred(this.pool, this.sites, context, now, baseline, this.research === "webOnly") : baseline;
       for (const row of current) {
         const operators = grouped.get(row.id);
         if (!operators?.has(row.operatorName)) throw new InvalidAvailabilityContextError();
@@ -153,7 +153,8 @@ export class PostgresCandidateAvailability implements AvailabilityReading {
     let discard = false;
     try {
       await client.query("BEGIN READ ONLY; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan");
-      const result = await client.query<AvailabilityRow>(tasks ?
+      const result = await client.query<AvailabilityRow>(this.research === "webOnly" ?
+        { name: "nextstop_web_inventory_v1", text: webInventoryQuery, values: [...values.slice(0,4), power] } : tasks ?
         { name: this.research ? "nextstop_site_research_v2" : "nextstop_site_status_v2",
           text: this.research ? researchQuery : siteAvailabilityQuery, values: [...values,JSON.stringify(tasks),power] } :
         { name: "nextstop_park_availability_v2", text: availabilityQuery, values });
@@ -200,15 +201,7 @@ const legacyProviderDemandSQL = `provider_demand AS (
   FROM provider_demand GROUP BY id, operator_name
 )`;
 
-function buildAvailabilityQuery(scoped: boolean, research = false) {
-  const match = (sql: string) => scoped ? withSiteCatalogues(sql) : sql;
-  const snapshots = scoped ? "site_sources" : "nextstop.availability_snapshots";
-  const readings = scoped ? "site_readings" : "nextstop.availability_observations";
-  const viaFrei = scoped ? match(viaFreiTargetsSQL).replaceAll("nextstop.viafrei_site_cache","viafrei_readings") : viaFreiTargetsSQL;
-  return `
-WITH ${scoped ? `${scopedReadingsSQL}, power_edits AS MATERIALIZED (
-  SELECT * FROM jsonb_to_recordset($12::jsonb) AS e(id uuid,anchor uuid,power int,"originalPower" int)
-),` : ""} requested AS (
+const selectedLocationsSQL = `requested AS (
   SELECT id::uuid, "operatorNames" FROM jsonb_to_recordset($4::jsonb) AS r(id text, "operatorNames" text[])
   -- jsonb_to_recordset otherwise estimates 100 candidates even for a single park.
   LIMIT jsonb_array_length($4::jsonb)
@@ -222,16 +215,61 @@ WITH ${scoped ? `${scopedReadingsSQL}, power_edits AS MATERIALIZED (
     ON $2 = 'campus' AND campus.projection_id = $1 AND campus.campus_id = r.id
   JOIN nextstop.charging_park_location_memberships membership
     ON membership.projection_id = campus.projection_id AND membership.park_id = campus.park_id
-), register_memberships AS (
+)`;
+
+const evseIdentitySQL = `CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
+      WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id
+        AND conflict.canonical_evse_identity = point.canonical_evse_identity AND conflict.resolution = 'kept_distinct')
+        THEN 'point:' || point.charging_point_id::text
+      ELSE 'canonical:' || point.canonical_evse_identity END`;
+
+// Preserve canonical ownership across operators before applying the selection.
+// Only include the static register and any structural edits pinned before rollout.
+// Never join a previous availability snapshot or plan a provider lookup here.
+const webInventoryQuery = `
+WITH ${selectedLocationsSQL}, power_edits AS MATERIALIZED (
+  SELECT * FROM jsonb_to_recordset($5::jsonb) AS e(id uuid,power int,"originalPower" int)
+), identities AS (
+  SELECT locations.id, locations.location_id, point.charging_point_id, location.operator_name,
+    ${evseIdentitySQL} AS evse_key
+  FROM locations JOIN nextstop.normalized_charging_points point
+    ON point.projection_id=$1 AND point.location_id=locations.location_id
+  JOIN nextstop.normalized_charging_locations location
+    ON location.projection_id=point.projection_id AND location.location_id=point.location_id
+  WHERE COALESCE((SELECT e.power FROM power_edits e WHERE e.id=point.charging_point_id
+    AND e."originalPower"=point.maximum_power_kw),point.maximum_power_kw)>=$3
+), owned AS (
+  SELECT DISTINCT ON (id,evse_key) * FROM identities
+  ORDER BY id,evse_key,charging_point_id,operator_name
+)
+SELECT id,operator_name AS "operatorName",count(*)::int AS total,
+  min(location_id::text) AS "researchAnchor",
+  array_agg(charging_point_id ORDER BY charging_point_id) AS "researchPoints",
+  jsonb_agg(jsonb_build_object('evseId', CASE WHEN evse_key LIKE 'canonical:%' THEN substr(evse_key,11) END,
+    'state','unknown') ORDER BY charging_point_id) AS "researchStates",
+  0 AS "knownAvailable",0 AS "knownUnavailable",NULL AS "observedAt",NULL AS "staleReportAt",
+  0 AS "voltage800",0 AS "reported800",NULL AS "swissObservedAt",NULL AS "swissEVSEKey",
+  '{}'::text[] AS "refreshSiteIds",'{}'::text[] AS "powerGroupSiteIds",'{}'::text[] AS "missingStatusSiteIds",
+  '{}'::text[] AS "refreshProviders",'{}'::text[] AS "unresolvedProviders",'{}'::text[] AS "unresolvedSwissEVSEKeys",
+  '{}'::text[] AS "unresolvedSiteIds",false AS "unresolvedSitePending",false AS "siteRefreshPending",NULL AS "siteRetryAt"
+FROM owned JOIN requested USING(id)
+WHERE operator_name=ANY(requested."operatorNames")
+GROUP BY id,operator_name`;
+
+function buildAvailabilityQuery(scoped: boolean, research = false) {
+  const match = (sql: string) => scoped ? withSiteCatalogues(sql) : sql;
+  const snapshots = scoped ? "site_sources" : "nextstop.availability_snapshots";
+  const readings = scoped ? "site_readings" : "nextstop.availability_observations";
+  const viaFrei = scoped ? match(viaFreiTargetsSQL).replaceAll("nextstop.viafrei_site_cache","viafrei_readings") : viaFreiTargetsSQL;
+  return `
+WITH ${scoped ? `${scopedReadingsSQL}, power_edits AS MATERIALIZED (
+  SELECT * FROM jsonb_to_recordset($12::jsonb) AS e(id uuid,anchor uuid,power int,"originalPower" int)
+),` : ""} ${selectedLocationsSQL}, register_memberships AS (
   SELECT locations.id, locations.location_id, point.charging_point_id, location.operator_name, ${germanReadingKeySQL} AS provider_evse_key,
     point.source_reference->>'confirmedAlternateCableKey' AS alternate_cable_key,
     ${confirmedAlternateQualifiesSQL("$3")} AS alternate_qualifies,
     ${match(pointLiveProvidersSQL("$7","snap.status='active'"))} AS live_provider_ids,
-    CASE WHEN point.canonical_evse_identity IS NULL THEN 'source:' || COALESCE(point.provider_id, 'legacy') || ':' || point.charging_point_id::text
-      WHEN EXISTS (SELECT 1 FROM nextstop.projection_conflicts conflict WHERE conflict.projection_id = point.projection_id
-        AND conflict.canonical_evse_identity = point.canonical_evse_identity AND conflict.resolution = 'kept_distinct')
-        THEN 'point:' || point.charging_point_id::text
-      ELSE 'canonical:' || point.canonical_evse_identity END AS evse_key
+    ${evseIdentitySQL} AS evse_key
   FROM locations JOIN nextstop.normalized_charging_points point
     ON point.projection_id = $1 AND point.location_id = locations.location_id AND
       ${scoped ? `COALESCE((SELECT e.power FROM power_edits e WHERE e.id=point.charging_point_id

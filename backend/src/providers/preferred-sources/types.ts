@@ -14,6 +14,8 @@ export interface ResearchSite {
   readonly serviceArea?: string;
   /** The register name, civic address and single API inventory were proved to be one site. */
   readonly verifiedNamedSite?: true;
+  /** No station-wide counter can be assigned to this selection. */
+  readonly pointUpdatesOnly?: true;
   readonly stationPin?: GeographicCoordinate;
   readonly reviewedStationURL?: string;
   readonly coLocatedAddresses?: readonly string[];

@@ -6,23 +6,26 @@ import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } fr
 import { normalizeOICPEVSEIdentity } from "../domain/evse-identity.js";
 import { maximumLocalSiteOutlets } from "../domain/local-site-proof.js";
 import { near } from "../domain/motorway-operator-neighbours.js";
-import { researchBrand } from "../domain/research-brands.js";
+import { researchBrand, researchWebBrand } from "../domain/research-brands.js";
 import { registerSiteOutlets } from "../persistence/german-site-discovery.js";
 import type { PowerRegisterOutlet } from "../domain/local-site-power.js";
 import { registerEVSEs, type Alternative, type IdentityEvidence } from "../providers/preferred-sources/alternatives.js";
+import { registerScope } from "../providers/preferred-sources/public-evses.js";
 import { motorwayEvidence, reviewMotorwayGroup } from "../providers/preferred-sources/review-groups.js";
 import { reviewedStationHint } from "../providers/preferred-sources/pages.js";
 import { reviewRenumbering } from "../persistence/renumbered-site-review.js";
 import { fresh, normalized } from "../providers/preferred-sources/shared-page.js";
 import type { ResearchSite, SiteProposal } from "../providers/preferred-sources/types.js";
 
-export interface ResearchSources {
+type AlternativeLookup = (rows: readonly PowerRegisterOutlet[], brand:ResearchSite["brand"], signal:AbortSignal) =>
+  Promise<readonly Alternative[] | {options:readonly Alternative[]; evidence:readonly IdentityEvidence[]}>;
+
+export type ResearchSources = {
   reserve(signal: AbortSignal, deviceReview?: true): Promise<boolean>;
   research(sites: readonly ResearchSite[], signal: AbortSignal, deviceReview?: true): Promise<readonly SiteProposal[]>;
-  alternatives(rows: readonly PowerRegisterOutlet[], brand:ResearchSite["brand"], signal:AbortSignal): Promise<readonly Alternative[] | {options:readonly Alternative[]; evidence:readonly IdentityEvidence[]}>;
   report?(counts: { reserved: boolean; requested: number; proposed: number; verified: number; disagreements: number;
     completeOptions: number; partialOptions: number; directApi:number }): void;
-}
+} & ({ readonly webOnly:true; alternatives?: AlternativeLookup } | { readonly webOnly?:never; alternatives: AlternativeLookup });
 
 interface Candidate {
   key: string;
@@ -149,8 +152,9 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
     row.connectors.some(c => c.sourceValue === registerCCS && c.maximumPowerKW === row.power));
   if (!first || local.length > maximumLocalSiteOutlets || !first.street || !first.city ||
       !/^\d{5}$/u.test(first.postal)) return;
-  const brand = researchBrand(first.operator);
-  if (!brand) return;
+  // Recheck the public register rows even for jobs dispatched by another revision.
+  const brand = sources.webOnly ? researchWebBrand(first.operator) : researchBrand(first.operator);
+  if (!brand || (sources.webOnly && !registerScope(local))) return;
   const motorway = reviewMotorwayGroup(local,first);
   const rows = motorway ?? local.filter(row => row.connectors.some(c => c.sourceValue === registerCCS &&
     c.maximumPowerKW === row.power) && near(first,row,germanLiveSiteMatchRadiusMeters));
@@ -164,7 +168,7 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
     row.number===first.number && (row.street===first.street ||
       (near(row,first,germanGeographicMatchRadiusMeters) && normalized(row.street+" "+row.number)===address)));
   if (new Set(keys).size !== keys.length || numbers.size > 1) return;
-  const nearby = await sources.alternatives(rows,brand,signal).catch(()=>[]);
+  const nearby = sources.webOnly ? [] : await sources.alternatives(rows,brand,signal).catch(()=>[]);
   const offered="options" in nearby ? nearby.options : nearby;
   if (offered.some(o=>o.reviewGroup==="capacity")) {
     if (motorway || local.length!==rows.length) return;
@@ -187,7 +191,7 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
     if (motorway || offered.length!==1 || local.length!==rows.length || register.length<2 ||
         ids.length!==rows.length || new Set(ids).size!==rows.length ||
         !await uncontested(pool,projectionId,rows,ids)) return;
-  } else if (!sameAddress && rows.some(row=>!near(row,first,1))) return;
+  } else if (!sources.webOnly && !sameAddress && rows.some(row=>!near(row,first,1))) return;
   const registerOnly=alternatives.some(a=>a.reviewGroup==="renumbered" || a.reviewGroup==="reissued") &&
     !(await reviewRenumbering(pool,projectionId,local,rows));
   if (registerOnly) {
@@ -208,17 +212,23 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
     ...(reviewedStationURL && {reviewedStationURL}),
     ...(named && {serviceArea:named.serviceArea,verifiedNamedSite:true}),
     ...(side && {serviceArea:side.own.street}),
-    operator:first.operator,register,
-    ...(!named && !sameAddress && {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
+    operator:first.operator,register:sources.webOnly ? register.map(r=>({...r,state:"unknown" as const})) : register,
+    ...(!named && !sameAddress && rows.every(row=>near(row,first,1)) &&
+      {coLocatedAddresses:[...new Set(rows.map(r=>[r.street,r.number].join(" ").trim()))]}),
     evidence:registerOnly ? [] : evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state,observedAt})=>
       ({evseId,powerKW,state,...(observedAt && {statusChangedAt:observedAt})}))),
     ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, powerKW: rows.map(row => row.power).sort((a,b) => a-b), options };
   const complete=local.every(row=>rows.includes(row) || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
     !row.connectors.some(c=>c.sourceValue===registerCCS));
-  return {key,site,pointIds:rows.map(row => row.id),powers:rows.map(row=>row.power),alternatives,
-    direct:!named && complete && unambiguous(rows,site,sameAddress),
-    registerOnly,sameAddress:!named && sameAddress && !rows.some(row=>row.directional) && complete};
+  const countable = !named && sameAddress && !rows.some(row=>row.directional) && complete;
+  // A web counter cannot identify the selected subset across addresses or directions.
+  // Exact register IDs can still support individual reports without any API baseline.
+  if (sources.webOnly && !countable && !register.length) return;
+  return {key,site:sources.webOnly && !countable ? {...site,pointUpdatesOnly:true} : site,
+    pointIds:rows.map(row => row.id),powers:rows.map(row=>row.power),alternatives,
+    direct:!sources.webOnly && !named && complete && unambiguous(rows,site,sameAddress),
+    registerOnly:registerOnly || (!!sources.webOnly && !countable),sameAddress:countable};
 }
 
 // The named-site proof applies to this exact public inventory. It cannot
@@ -271,6 +281,8 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
     const {web,choice,updates} = proposal;
+    if (sources.webOnly && (choice!==null || (web && updates?.length) ||
+        updates?.some(u=>!site.register?.some(r=>r.evseId===u.evseId)))) continue;
     if (site.verifiedNamedSite && updates?.length && (web || !updates.every(u=>
       alternatives[0]?.outlets.some(o=>o.evseId===u.evseId && o.state==="unknown" && u.powerKW===o.powerKW)))) continue;
     if (candidate.registerOnly && (web || choice!==null || !updates?.length ||

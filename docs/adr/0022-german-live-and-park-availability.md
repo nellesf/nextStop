@@ -4,6 +4,30 @@
 - Date: 2026-12-07
 - Owner decision: introduce a minimum number of free EVSEs in Germany and Switzerland, count unknown EVSEs toward it, and stop evaluating additional parks once the closest qualifying results are established.
 
+## Hosted-only Staging searches
+
+On 2026-12-21 the owner selected hosted ChatGPT web research as the sole
+availability source for seven operators. This decision supersedes the
+feed-first procedure below when the Staging pilot is enabled.
+
+- Use the signed static register to select parks and power-qualified EVSEs.
+  Do not dispatch relay power reviews, direct site reads, ViaFrei, Swiss
+  status lookups, bulk refreshes or API alternatives. Preserve static
+  locations and the existing unknown and free-minimum rules for all operators.
+- The API and worker both enforce the exact operator list in
+  [researchWebBrand](../../backend/src/domain/research-brands.ts).
+  Include EnBW, JET, EWE Go, IONITY, Aral pulse (including BP Europa SE),
+  Shell Recharge and Allego. No other operators enter model requests.
+- Reuse the hosted tool, public register facts, per-search receipt lifetime,
+  address, power, direction and citation checks below. Keep separate keys
+  for web-only results and for automated versus manual use. Only accept current
+  web evidence. Never combine it with feed states or fall back to earlier
+  counts. Where the register cannot establish an unambiguous single site,
+  accept only verifiable individual reports on matching public EVSE IDs.
+- The owner raised the existing cumulative automation ceiling to 500,
+  preserving the 160 previously reserved calls. Keep the existing manual
+  device allowance independent. Production and scheduled imports are unchanged.
+
 ## Search-scoped site reads
 
 On 2026-12-18 the owner chose targeted live reads for every new search.

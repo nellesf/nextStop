@@ -36,8 +36,9 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const codec = new AvailabilityContextCodec("test-research-only-not-a-real-signing-key");
   const tasks: SiteStatusTask[] = [], requests: (readonly ResearchSite[])[] = [];
   const queue = { enqueueSite(task: SiteStatusTask) { tasks.push(task); return Promise.resolve(true); } };
-  const makeService = (enabled:boolean) => new CandidateAvailability(codec,
-    new PostgresCandidateAvailability(pool,queue,enabled), {signal:()=>assert.fail("Unexpected bulk request")}, () => now);
+  let signals = 0;
+  const makeService = (enabled:boolean | "webOnly") => new CandidateAvailability(codec,
+    new PostgresCandidateAvailability(pool,queue,enabled), {signal:()=>{ signals++; return Promise.resolve(false); }}, () => now);
   const context = () => codec.encode({nonce:randomUUID(),projectionId,candidateKind:"campus",minimumPowerKW:300,
     expiresAt:+now+3_600_000,germanStatusPolicy:"lastReported"});
   const token = context(), service = makeService(true);
@@ -242,6 +243,26 @@ export async function verifyPreferredAvailability(pool: Pool) {
     assert.equal(reading.availability.researchURL,undefined);
     assert.deepEqual(reports.at(-1),{reserved:false,requested:0,directApi:1,proposed:0,verified:1,disagreements:0,
       completeOptions:1,partialOptions:0});
+
+    const hosted = makeService("webOnly");
+    const start = tasks.length;
+    const mixed = query([jet,enbw,unsupported],context());
+    const initial = (await hosted.read(mixed,true)).candidates[0]!;
+    assert.equal(initial.availability.unknown,10);
+    assert.equal(initial.operators?.find(o=>o.operatorName===unsupported)?.refreshPending,false);
+    assert.deepEqual(tasks.slice(start).map(t=>t.providerId),["preferred_sources"]);
+    const webTask = rounds().at(-1)!;
+    assert.equal(webTask.sites.length,2);
+    await publishSiteStatus(pool,webTask,{
+      preferred:{webOnly:true,reserve:(...args)=>preferred.reserve(...args),research:(...args)=>preferred.research(...args)},
+      german:{read:()=>assert.fail()},swiss:{readTargeted:()=>assert.fail()},viaFrei:{read:()=>assert.fail()},
+    },error=>{throw error;},()=>now);
+    const after = (await hosted.read(mixed,true)).candidates[0]!;
+    assert.deepEqual([after.availability.knownAvailable,after.availability.knownUnavailable,after.availability.unknown],[6,2,2]);
+    assert.equal(after.refreshPending,false);
+    await hosted.read(query([unsupported],context()),true);
+    assert.equal(tasks.length,start+1);
+    assert.equal(signals,0,"The availability endpoint must not request a bulk refresh");
 
     budget = false;
     mode = "approve";

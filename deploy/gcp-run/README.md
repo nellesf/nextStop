@@ -282,7 +282,9 @@ restricted ownership, required PostGIS/btree_gist extensions and restore order.
 
 ### Optional OpenAI pilot on Staging
 
-The pilot is off by default. Production rejects this option. For a manual
+The pilot is off by default. Production rejects this option.
+Enabling it selects [hosted-only research](../../docs/adr/0022-german-live-and-park-availability.md#hosted-only-staging-searches)
+for the seven approved brands and disables every other live search source. For a manual
 test add one top-level field to the private Staging release config. Leave the
 tracked environment config and its `secretVersions` map unchanged.
 
@@ -293,12 +295,12 @@ tracked environment config and its `secretVersions` map unchanged.
 ```
 
 Pin a positive numeric secret version as a string of up to nine digits.
-`callLimit` is a cumulative automation limit from 1 to 200. The budget ID starts with a lowercase
+`callLimit` is a cumulative automation limit from 1 to 500. The budget ID starts with a lowercase
 letter or digit and contains up to 48 lowercase letters, digits or hyphens.
 These settings are bound to the release. A new budget ID starts a separate
 allowance. Preserve the ID across deployments and key rotations.
-When 151 reservations are spent, raising the limit to 200 with the same ID
-permits at most 49 more calls, including any failed attempts.
+When 160 reservations are spent, raising the limit to 500 with the same ID
+permits at most 340 more calls, including any failed attempts.
 Each reservation consumes a slot even if the request fails. Multiple web
 searches may be billed within one request. The limit counts requests and
 cannot guarantee a dollar ceiling. Check the project's usage during the test.

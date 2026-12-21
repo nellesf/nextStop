@@ -3,13 +3,13 @@ import type { Pool } from "pg";
 import { maximumResearchSites, siteStatusLimits, type SiteStatusDispatch } from "../application/site-status-task.js";
 import type { AvailabilityContext } from "../application/candidate-availability.js";
 import { reviewedReading } from "./reviewed-reading.js";
-import { researchBrand } from "../domain/research-brands.js";
+import { researchBrand, researchWebBrand } from "../domain/research-brands.js";
 import type { AvailabilityRow } from "./postgres-candidate-availability.js";
 
 const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 interface Reply extends Record<string,unknown> {
   pending?: boolean;
-  status?: { fetchedAt?: string };
+  status?: { fetchedAt?: string; base?: unknown };
 }
 
 function needsPage(row: AvailabilityRow) {
@@ -29,24 +29,26 @@ function withReply(row: AvailabilityRow, reply: Reply, now: Date, context: Avail
 /** A signed search reuses each site's reply across polls and replacement pages.
  * Neither route order nor the nonce leaves the API. No provider I/O happens here. */
 export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, context: AvailabilityContext,
-  now: Date, rows: AvailabilityRow[]): Promise<AvailabilityRow[]> {
+  now: Date, rows: AvailabilityRow[], webOnly = false): Promise<AvailabilityRow[]> {
   // Stale publisher snapshots are not live readings. A status-change
   // timestamp on its own does not indicate a stale snapshot.
   rows = rows.map(row=>row.staleReportAt ? {...row,knownAvailable:0,knownUnavailable:0,
     staleReportAt:null,observedAt:null} : row);
   if (!context.nonce || context.expiresAt <= +now) return rows;
   const keys = new Map<string,string>();
-  // Keep the original metered namespace across rollouts. An exhausted
-  // automation receipt cannot suppress a manual review, or vice versa.
+  // Neither a feed-backed receipt nor a metered automation result may
+  // satisfy a manual hosted-only request.
   const deviceReview = context.acceptsReview === true && context.deviceReview === true;
-  const namespace = deviceReview ? "preferred-device-review-v3" : "preferred-review-v3";
+  const namespace = webOnly ? (deviceReview ? "web-device-v1" : "web-v1")
+    : (deviceReview ? "preferred-device-review-v3" : "preferred-review-v3");
   for (const row of rows) {
+    if (webOnly && !researchWebBrand(row.operatorName)) continue;
     const anchor = row.researchAnchor;
     if (anchor && needsPage(row)) {
       keys.set(anchor, digest([namespace,context.nonce,context.expiresAt,context.projectionId,anchor]));
     }
   }
-  if (!keys.size || keys.size > maximumResearchSites) return rows;
+  if (!keys.size || (!webOnly && keys.size > maximumResearchSites)) return rows;
   // Bundle only gaps that remain once the feeds for this round have finished.
   // The client must keep unresolved rows in its poll set until then.
   if (rows.some(row => row.unresolvedSitePending && row.researchAnchor && keys.has(row.researchAnchor))) {
@@ -57,9 +59,10 @@ export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, c
     SELECT receipt_key AS key, payload FROM nextstop.site_status_receipts
     WHERE receipt_key=ANY($1::text[]) AND expires_at > $2`, [[...keys.values()],now]);
   const replies = new Map(receipts.rows.map(row => [row.key,row.payload]));
-  const sites = [...keys].filter(([,key]) => !replies.has(key)).map(([anchor,key]) => ({anchor,key}))
+  const missing = [...keys].filter(([,key]) => !replies.has(key)).map(([anchor,key]) => ({anchor,key}))
     .sort((a,b) => a.key.localeCompare(b.key));
-  if (sites.length) {
+  for (let offset=0;offset<missing.length;offset+=maximumResearchSites) {
+    const sites = missing.slice(offset,offset+maximumResearchSites);
     const task = { providerId:"preferred_sources" as const, projectionId:context.projectionId, sites,
       ...(deviceReview && { deviceReview: true as const }),
       deadline: Math.min(+now + siteStatusLimits.queueSeconds * 1_000, context.expiresAt),
@@ -70,6 +73,10 @@ export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, c
   }
   return rows.map(row => {
     const key = row.researchAnchor && keys.get(row.researchAnchor);
-    return key ? withReply(row, replies.get(key) ?? {}, now,context) : row;
+    if (!key) return row;
+    const reply = replies.get(key) ?? {};
+    if (webOnly && (!researchWebBrand(row.operatorName) ||
+        (!reply.pending && (reply.qualityTier !== "web" || reply.status?.base !== undefined)))) return row;
+    return withReply(row,reply,now,context);
   });
 }

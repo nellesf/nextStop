@@ -48,28 +48,20 @@ recent-destination list are shared by the iPhone and CarPlay surfaces. A localiz
 App Intent lets Siri resolve a spoken destination through MapKit and open the same
 ride preparation. The strict
 TypeScript/Fastify backend now discovers and imports the current official
-Bundesnetzagentur register automatically, matches the last status reported by chargecloud,
-Tesla, EWE Go, EnBW and all operators in Eco-Movement's German publication to register EVSEs, and can count
-complete verified operator inventories. On Cloud Run staging the monthly
-register import uses existing structural evidence. Searches request fresh
-readings by site ID and can discover an unmapped German site on demand.
-[ADR 0022](docs/adr/0022-german-live-and-park-availability.md#search-scoped-site-reads)
-describes the matching rules and limits. The optional
+Bundesnetzagentur register automatically. With the optional
 [Staging pilot](deploy/gcp-run/README.md#optional-openai-pilot-on-staging)
-reviews gaps for [selected German operators](docs/research/charging-data-sources.md#optional-staging-operator-page-research)
-after the feeds settle. A conclusive local API inventory requires no
-OpenAI call. The remaining unresolved sites share one OpenAI request,
-with up to 12 hosted search actions and up to 59 seconds of the worker's
-remaining time. A complete live count for a verified operator site can
-settle a gap without identifying the individual missing status.
-The worker checks public EVSE identifiers and source evidence before
-filtering. Clients that send `X-NextStop-Availability-Review: 2` can
-receive corrected counts from identified outlets or complete CCS power
-groups. Unresolved readings stay unknown. See the
-[review rules and limitations](docs/adr/0022-german-live-and-park-availability.md#optional-staging-availability-review).
-For Switzerland the backend
-uses the [BFE OCPI REST API](docs/operations/charging-refresh.md#swiss-ocpi-refresh)
-to join public charging points to their current status. The backend builds deterministic
+enabled, only the OpenAI Responses API with hosted web search supplies
+live status for EnBW, JET, EWE Go, IONITY, Aral pulse, Shell Recharge and Allego.
+Other operators stay in the static results with unknown availability.
+The worker checks public station identity, age, power and citations before
+filtering. Each request can use up to 12 web actions in the worker's remaining
+time. A failed search leaves the relevant points unknown. The pilot bypasses
+both direct status feeds and preliminary relay power lookups.
+See [ADR 0022](docs/adr/0022-german-live-and-park-availability.md#hosted-only-staging-searches).
+
+Outside this pilot, feed-based deployments can use German publisher
+sources and the [Swiss BFE API](docs/operations/charging-refresh.md#swiss-ocpi-refresh).
+The backend builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned
 PostGIS static/live snapshots atomically, and serves exact 5 km route-corridor
 candidates through signed stable snapshots. Supported physical devices use Apple

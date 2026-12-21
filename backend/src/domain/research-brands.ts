@@ -22,3 +22,13 @@ export function researchBrand(operator: string) {
   operator = operator.trim().replace(/\s+/gu," ");
   return Object.hasOwn(operators, operator) ? operators[operator as keyof typeof operators] : undefined;
 }
+
+/** The seven brands approved for exclusive hosted availability research. */
+export function researchWebBrand(operator: string) {
+  const brand = researchBrand(operator);
+  switch (brand) {
+    case "jet": case "ewe": case "enbw": case "ionity": case "aral": case "shell": case "allego":
+      return brand;
+    default: return undefined;
+  }
+}
