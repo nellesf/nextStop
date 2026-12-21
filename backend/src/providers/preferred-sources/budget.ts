@@ -4,7 +4,7 @@ import { Storage, type CreateWriteStreamOptions } from "@google-cloud/storage";
 
 const stagingBucket = "nextstop-tech-testing-download-cache";
 const reservationTimeoutMs = 3_000;
-const maximumPilotCalls = 100;
+const maximumPilotCalls = 150;
 
 type SlotWriter = (name: string, options: CreateWriteStreamOptions) => Writable;
 

@@ -101,7 +101,7 @@ and the PostGIS integration suite. No secret is needed for either suite.
 Verify the iOS coordinator tests with simulated responses.
 
 Keep one shared budget ID and reconcile its reservations before increasing
-any allowance. The owner-approved Staging pilot accepts up to 100 cumulative
+any allowance. The owner-approved Staging pilot accepts up to 150 cumulative
 calls across all releases under that ID. The owner manages spending separately.
 Stop the live replay and notify the owner when the call allowance is exhausted
 or the API reports a limit. Never reset a budget on release or switch to another key to

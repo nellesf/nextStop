@@ -12,7 +12,7 @@ import { normalized } from "./shared-page.js";
 
 type Rows = readonly PowerRegisterOutlet[];
 type Site = GermanSiteInventory;
-export type ReviewGroup = "renumbered" | "motorway" | "reissued";
+export type ReviewGroup = "renumbered" | "motorway" | "reissued" | "capacity";
 
 // A replacement is reviewable only as a whole. Never infer a one-to-one
 // mapping from position, order or similar suffixes. A surviving old key

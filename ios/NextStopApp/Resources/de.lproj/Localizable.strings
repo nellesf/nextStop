@@ -125,7 +125,7 @@
 "ride.error.title" = "Fahrt konnte nicht vorbereitet werden";
 "ride.result.availability.complete.format" = "%lld frei gemeldet";
 "ride.result.availability.partial.format" = "%lld frei gemeldet, %lld unbekannt";
-"ride.result.citations.title" = "Quellen der Websuche zur Belegung";
+"ride.result.citations.title" = "Quellen zur Belegung";
 "ride.result.citation.format" = "Stopp %lld · %@ · %@";
 "ride.result.voltage800.all" = "800 V";
 "ride.result.voltage800.subset.format" = "%lld× 800 V";

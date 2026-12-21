@@ -1,6 +1,8 @@
 import { normalizeOICPEVSEIdentity } from "../domain/evse-identity.js";
 import { maximumLocalSiteOutlets } from "../domain/local-site-proof.js";
 import { researchBrand } from "../domain/research-brands.js";
+import { relayBase } from "../providers/mobilithek/sources.js";
+import { capacityPublisher } from "../providers/preferred-sources/capacity.js";
 import { domains,sourceURL } from "../providers/preferred-sources/pages.js";
 import { fresh,record } from "../providers/preferred-sources/shared-page.js";
 import { maxCitations } from "../providers/preferred-sources/web-evidence.js";
@@ -82,6 +84,58 @@ function patch(row:AvailabilityRow,status:Record<string,unknown>,minimum:number,
   return result;
 }
 
+// Only a model-selected, complete and disjoint set of API inventories can
+// correct the signed register count. All counts come from outlet readings.
+function capacityReading(row:AvailabilityRow, status:Record<string,unknown>, powers:number[], minimum:number,
+  brand:NonNullable<ReturnType<typeof researchBrand>>, fetched:number) {
+  const sources=new Set<string>(),keys=new Set<string>(),indices=new Set<number>();
+  const {inventories}=status;
+  if (!Array.isArray(inventories) || !inventories.length || inventories.length>maxCitations ||
+      status.updates!==undefined || status.groups!==undefined || status.outlets!==undefined ||
+      status.reviewFloor!==undefined || !integer(status.total) || !integer(status.free,status.total)) return;
+  let free=0,latest=-Infinity,changed=false;
+  const counts={total:0,free:0,blocked:0};
+  const links:string[]=[];
+  for (const site of inventories as unknown[]) {
+    if (!record(site) || !capacityPublisher(brand,site.providerId) || !digest(site.contentHash) ||
+        typeof site.locationId!=="string" || !/^[1-9]\d{0,18}$/u.test(site.locationId) ||
+        site.sourceUrl!==relayBase+"/ocpi/3.0/locations/"+site.locationId || sources.has(site.locationId) ||
+        !Array.isArray(site.registerIndices) || !site.registerIndices.length ||
+        !Array.isArray(site.outlets) || !site.outlets.length || site.outlets.length>maximumLocalSiteOutlets) return;
+    sources.add(site.locationId);
+    const ratings=new Set<number>(),reported=new Set<number>();
+    for (const i of site.registerIndices as unknown[]) {
+      if (!integer(i,powers.length-1) || indices.has(i)) return;
+      indices.add(i);
+      ratings.add(powers[i]!);
+    }
+    const before=counts.total;
+    for (const o of site.outlets as unknown[]) {
+      if (!record(o) || !power(o.powerKW) || !ratings.has(o.powerKW) ||
+          typeof o.evseId!=="string" || normalizeOICPEVSEIdentity(o.evseId)!==o.evseId ||
+          keys.has(o.evseId) || (o.state!=="available" && o.state!=="unavailable") ||
+          typeof o.observedAt!=="string" || !(Date.parse(o.observedAt)<=fetched)) return;
+      keys.add(o.evseId);
+      reported.add(o.powerKW);
+      free+=Number(o.state==="available");
+      latest=Math.max(latest,Date.parse(o.observedAt));
+      if (o.powerKW<minimum) continue;
+      counts.total++;
+      if (o.state==="available") counts.free++;
+      else counts.blocked++;
+    }
+    if (ratings.size!==reported.size) return;
+    if (site.outlets.length!==site.registerIndices.length) changed=true;
+    if (counts.total>before) links.push(site.sourceUrl);
+  }
+  if (!changed || !links.length || indices.size!==powers.length || status.free!==free ||
+      status.total!==keys.size || status.observedAt!==new Date(latest).toISOString() ||
+      counts.free<row.knownAvailable || counts.blocked<row.knownUnavailable) return;
+  return {...row,total:counts.total,knownAvailable:counts.free,knownUnavailable:counts.blocked,
+    ...(counts.total!==row.total && {verifiedTotal:counts.total,voltage800:0,reported800:0}),
+    researchURL:links[0]!,researchURLs:links,observedAt:new Date(latest),staleReportAt:null};
+}
+
 /** All structural changes are scoped to this search. Only the API sees the
  * selected IDs and power threshold. Never apply the entire site's counts
  * to a subset or accept an identifier-only update against an anonymous sum. */
@@ -98,6 +152,10 @@ export function reviewedReading(row:AvailabilityRow,reply:Record<string,unknown>
   if (eligible.length!==row.total || eligible.some((id,i)=>id!==row.researchPoints?.[i])) return;
   const observed=Date.parse(status.observedAt);
   if (!Number.isFinite(observed) || observed>Date.parse(status.fetchedAt)+10_000) return;
+  if (status.reviewGroup==="capacity") {
+    if (!v2 || reply.qualityTier!=="reviewed_api") return;
+    return capacityReading(row,status,powers,minimum,brand,Date.parse(status.fetchedAt));
+  }
   const web=reply.qualityTier==="web";
   const urls=new Set<string>();
   if (web) {

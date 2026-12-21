@@ -19,7 +19,7 @@ export interface ResearchSite {
   readonly powerKW: readonly number[];
   readonly options: readonly {
     /** A reviewed aggregate only. Neither implies a one-to-one ID mapping. */
-    readonly reviewGroup?: "motorway" | "renumbered" | "reissued";
+    readonly reviewGroup?: "motorway" | "renumbered" | "reissued" | "capacity";
     readonly operator: string; readonly address: string; readonly city: string; readonly postalCode: string;
     readonly meters: number; readonly powerKW: readonly number[];
     readonly outlets?: readonly PublicOutlet[];

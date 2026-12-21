@@ -108,6 +108,43 @@ void test("model can select only an offered complete alternative",async ()=>{
   assert.deepEqual(await choose(0,1),[]);
 });
 
+void test("a complete inventory needs only an identity decision even with a district suffix",async()=>{
+  const site:ResearchSite={...jet,brand:"enbw",city:"Giesen",operator:"EnBW mobility+ AG und Co.KG",
+    street:"Vor dem Kampe",houseNumber:"1",postalCode:"31180",powerKW:[100,100,150,150,150,150,400,400],
+    options:[{operator:"ENBW",address:"Vor dem Kampe 1",city:"Giesen-Hasede",postalCode:"31180",
+      meters:54,powerKW:[100,100,150,150,150,150,400,400],free:6,blocked:2,unknown:0}]};
+  let request="";
+  const model=await researchSites([site],new AbortController().signal,testKey,(_,init)=>{
+    request=typeof init?.body==="string" ? init.body : "";
+    return Promise.resolve(Response.json({status:"completed",output:envelope([{key:"s0",choice:0}]).output.slice(1)}));
+  });
+  assert.deepEqual(model,[{key:"s0",choice:0}]);
+  const data=JSON.parse(request) as {text:{format:{name:string}},tool_choice:string,input:string};
+  assert.equal(data.tool_choice,"auto");
+  assert.equal(data.text.format.name,"operator_matches");
+  assert.match(data.input,/"assignmentOnly":true/u);
+  for (const choice of [null,1,false]) {
+    assert.deepEqual(await research(Response.json(envelope([{key:"s0",choice}])),[site]),[]);
+  }
+  assert.deepEqual(await research(Response.json(envelope([{key:"s0",choice:0}])),[site,{...jet,key:"s1"}]),[]);
+  assert.deepEqual(await research(Response.json(envelope([claim])),[{...jet,options:site.options}]),[]);
+});
+
+void test("a crowdsourced operability counter cannot certify vacancies or repair an individual status",async()=>{
+  const base="https://www.goingelectric.de/stromtankstellen/Deutschland/Schweitenkirchen/Shell-Tankstelle-Robert-Koch-Strasse-1/97719/";
+  const evseId="DETNMEGL49012206011";
+  const site:ResearchSite={...jet,brand:"shell",city:"Schweitenkirchen",street:"Robert-Koch-Str.",houseNumber:"1",
+    postalCode:"85301",register:[{evseId,powerKW:300}]};
+  for (const url of [base,base.replace("www.","")]) {
+    const result={...web,url,operatorLabel:"Shell Recharge",free:8,label:"8/8 verfügbar",
+      city:site.city,streetAddress:"Robert-Koch-Str. 1",postalCode:site.postalCode};
+    const update={evseId,powerKW:300,url,live:true,publishedAt:null,state:"available",label:"verfügbar",equipment:null};
+    for (const row of [{...claim,web:result},{...claim,web:null,updates:[update]}]) {
+      assert.deepEqual(await research(Response.json(envelope([row],[url])),[site]),[]);
+    }
+  }
+});
+
 void test("discards invented, conflicting, mixed-brand and uncorroborated discoveries", async () => {
   for (const url of [
     "https://www.ewe-go.de/laden-unterwegs/ewe-go-ladestationen/l/guenzburg/lochfelbenstrasse-39/12",

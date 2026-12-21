@@ -26,6 +26,7 @@ export interface ResearchSources {
 interface Candidate {
   key: string;
   site: ResearchSite;
+  capacitySites?: ResearchSite[];
   pointIds: string[];
   alternatives: readonly Alternative[];
   sameAddress: boolean;
@@ -76,6 +77,57 @@ function inventoryReceipt(candidate:Candidate,choice:number,qualityTier:"direct_
     observedAt:new Date(Math.max(...times)).toISOString()}};
 }
 
+function modelOption({operator,address,city,postalCode,meters,outlets,reviewGroup}:Alternative) {
+  return {
+    ...(reviewGroup && {reviewGroup}),
+    operator,address,city,postalCode,meters,powerKW:outlets.map(o=>o.powerKW).sort((a,b)=>a-b),
+    outlets:outlets.flatMap(({evseId,powerKW,state})=>evseId ? [{evseId,powerKW,state}] : []),
+    free:outlets.filter(o=>o.state==="available").length,blocked:outlets.filter(o=>o.state==="unavailable").length,
+    unknown:outlets.filter(o=>o.state==="unknown").length,
+  };
+}
+
+// A single signed operator selection can span adjacent independent sites.
+// Each address needs its own decision. No site is counted twice or used
+// as a substitute for an unanswered neighbour.
+function capacityCandidate(rows:PowerRegisterOutlet[], brand:ResearchSite["brand"], key:string, index:number,
+  alternatives:readonly Alternative[], now:number):Candidate | undefined {
+  const capacitySites:ResearchSite[]=[];
+  const indices=alternatives.flatMap(a=>a.registerIndices ?? []).sort((a,b)=>a-b);
+  if (alternatives.length>maximumResearchSites || indices.length!==rows.length ||
+      indices.some((value,i)=>value!==i)) return;
+  for (const [i,item] of alternatives.entries()) {
+    if (item.reviewGroup!=="capacity" || !item.registerIndices?.length || !item.outlets.length ||
+        !fresh(Date.parse(item.fetchedAt),now) || item.outlets.some(o=>!o.evseId || !o.observedAt ||
+        o.state==="unknown" || !(Date.parse(o.observedAt)<=Date.parse(item.fetchedAt)))) return;
+    const group=item.registerIndices.map(n=>rows[n]!);
+    const first=group[0]!;
+    capacitySites.push({key:"s"+(index+i*maximumResearchSites),brand,operator:first.operator,
+      street:first.street,houseNumber:first.number ?? "",postalCode:first.postal,city:first.city,
+      register:registerEVSEs(group),powerKW:group.map(r=>r.power).sort((a,b)=>a-b),options:[modelOption(item)]});
+  }
+  return {key,site:capacitySites[0]!,capacitySites,pointIds:rows.map(r=>r.id),powers:rows.map(r=>r.power),
+    alternatives,direct:false,registerOnly:false,sameAddress:false};
+}
+
+function capacityReceipt(candidate:Candidate, proposals:readonly SiteProposal[], now:number) {
+  if (!candidate.capacitySites?.every(site=>{
+    const decisions=proposals.filter(p=>p.key===site.key);
+    const p=decisions[0];
+    return decisions.length===1 && p?.choice===0 && !p.web && !p.updates?.length;
+  })) return;
+  const {pointIds,powers,alternatives,site}=candidate;
+  const fetchedAt=alternatives[0]!.fetchedAt;
+  if (!fresh(Date.parse(fetchedAt),now) || alternatives.some(a=>a.fetchedAt!==fetchedAt)) return;
+  const inventories=alternatives.map(({locationId,providerId,contentHash,sourceUrl,registerIndices,outlets})=>
+    ({locationId,providerId,contentHash,sourceUrl,registerIndices,outlets}));
+  const outlets=inventories.flatMap(i=>i.outlets);
+  return {pointIds,source:site.brand,qualityTier:"reviewed_api",status:{reviewGroup:"capacity",inventories,
+    total:outlets.length,free:outlets.filter(o=>o.state==="available").length,originalPowers:powers,
+    observedAt:new Date(Math.max(...outlets.map(o=>Date.parse(o.observedAt!)))).toISOString(),fetchedAt,
+    contentHash:createHash("sha256").update(JSON.stringify(inventories)).digest("hex")}};
+}
+
 // Reconstruct public equipment here. Never send a search, coordinates, keys,
 // a profile, or qualified membership to the model.
 async function candidate(pool: Pool, projectionId: string, anchor: string, key: string, index: number,
@@ -94,11 +146,16 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   const keys = rows.flatMap(row => row.key ? [row.key] : []);
   const numbers = new Set(brand === "shell" ? rows.flatMap(row => /^(\d{6,12})_/u.exec(row.name)?.[1] ?? []) : []);
   const sameAddress = !!first.number && first.number !== "0" && rows.every(row=>row.street===first.street && row.number===first.number);
-  if (new Set(keys).size !== keys.length || numbers.size > 1 ||
-      (!sameAddress && rows.some(row=>!near(row,first,1)))) return;
+  if (new Set(keys).size !== keys.length || numbers.size > 1) return;
   const nearby = await sources.alternatives(rows,brand,signal).catch(()=>[]);
+  const offered="options" in nearby ? nearby.options : nearby;
+  if (offered.some(o=>o.reviewGroup==="capacity")) {
+    if (motorway || local.length!==rows.length) return;
+    return capacityCandidate(rows,brand,key,index,offered,+now());
+  }
+  if (!sameAddress && rows.some(row=>!near(row,first,1))) return;
   const evidence = "evidence" in nearby ? nearby.evidence.filter(item=>fresh(Date.parse(item.fetchedAt),+now())) : [];
-  let alternatives = ("options" in nearby ? nearby.options : nearby).filter(option =>
+  let alternatives = offered.filter(option =>
     (option.reviewGroup==="motorway")===!!motorway &&
     fresh(Date.parse(option.fetchedAt),+now()) && option.outlets.length===rows.length &&
     option.outlets.every(outlet=>(outlet.observedAt===undefined ? outlet.state==="unknown" :
@@ -121,13 +178,7 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
     if (unique.rowCount!==1) return;
     alternatives=[];
   }
-  const options = alternatives.map(({operator,address,city,postalCode,meters,outlets,reviewGroup})=>({
-    ...(reviewGroup && {reviewGroup}),
-    operator,address,city,postalCode,meters,powerKW:outlets.map(o=>o.powerKW).sort((a,b)=>a-b),
-    outlets:outlets.flatMap(({evseId,powerKW,state})=>evseId ? [{evseId,powerKW,state}] : []),
-    free:outlets.filter(o=>o.state==="available").length,blocked:outlets.filter(o=>o.state==="unavailable").length,
-    unknown:outlets.filter(o=>o.state==="unknown").length,
-  }));
+  const options = alternatives.map(modelOption);
   const side=motorwayEvidence(rows);
   const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number ?? "",
     ...(side && {serviceArea:side.own.street}),
@@ -167,11 +218,18 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     return false;
   });
   const directApi=replies.size;
-  const reserved = unresolved.length>0 && await sources.reserve(signal).catch(() => false);
-  const proposals = reserved ? await sources.research(unresolved.map(item=>item.site),signal).catch(()=>[]) : [];
+  const requests=unresolved.flatMap(c=>c.capacitySites ?? [c.site]);
+  const reserved = requests.length>0 && requests.length<=maximumResearchSites &&
+    await sources.reserve(signal).catch(() => false);
+  const proposals = reserved ? await sources.research(requests,signal).catch(()=>[]) : [];
   let disagreements = 0;
   for (const candidate of unresolved) {
     const {key,site,pointIds,powers,alternatives,sameAddress}=candidate;
+    if (candidate.capacitySites) {
+      const receipt=capacityReceipt(candidate,proposals,+now());
+      if (receipt) replies.set(key,receipt);
+      continue;
+    }
     const matches = proposals.filter(p=>p.key===site.key);
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
@@ -207,8 +265,8 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
       if (receipt) replies.set(key,receipt);
     }
   }
-  const options=candidates.flatMap(c=>c.site.options);
-  sources.report?.({reserved,requested:unresolved.length,directApi,proposed:proposals.length,verified:replies.size,disagreements,
+  const options=candidates.flatMap(c=>c.capacitySites ?? [c.site]).flatMap(s=>s.options);
+  sources.report?.({reserved,requested:requests.length,directApi,proposed:proposals.length,verified:replies.size,disagreements,
     completeOptions:options.filter(o=>o.unknown===0).length,partialOptions:options.filter(o=>o.unknown>0).length});
 }
 

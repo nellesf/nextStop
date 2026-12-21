@@ -76,13 +76,13 @@ class RenderTests(unittest.TestCase):
         self.assertNotEqual(release, render.release_id(config))
         with self.assertRaises(render.ConfigurationError):
             render.render({**config, "openaiResearch": options, "cacheBucket": "nextstop-tech-testing-another-bucket"})
-        for key, value in (("secretVersion", "123456789"), ("budgetId", "b" * 48), ("callLimit", 100), ("callLimit", 1)):
+        for key, value in (("secretVersion", "123456789"), ("budgetId", "b" * 48), ("callLimit", 150), ("callLimit", 1)):
             changed = {**config, "openaiResearch": {**options, key: value}}
             render.validate(changed)
             self.assertNotEqual(release, render.release_id(changed))
         invalid = [None, False, [], {}, {"secretVersion": "1"}, {**options, "apiKey": "forbidden"}]
         for key, values in {"secretVersion": ["latest", "1\n", "0001", "0", "1234567890", 1, None],
-                            "callLimit": [0, -1, 101, 1.0, "1", True, None],
+                            "callLimit": [0, -1, 151, 1.0, "1", True, None],
                             "reservedThrough": [-1, 6, 1.0, "1", True, None],
                             "budgetId": ["", "-abc", "A", "two words", "a/b", "a" * 49, 1, None]}.items():
             invalid.extend({**options, key: value} for value in values)
@@ -107,7 +107,7 @@ class RenderTests(unittest.TestCase):
 
     def test_openai_staging_limit_keeps_the_same_reservation_namespace(self):
         config, options = configuration(), research_options()
-        for limit in range(1, 101):
+        for limit in range(1, 151):
             with self.subTest(limit=limit):
                 manifests = render.render({**config, "openaiResearch": {**options, "callLimit": limit}})
                 sites = env(manifests["sites"])

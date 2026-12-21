@@ -40,7 +40,7 @@ void test("pilot slots are conditional immutable JSON writes shared across worke
   assert.deepEqual(attempts.slice(before), [...slots]);
 });
 
-void test("raising the shared limit from 20 to 100 grants exactly 80 more calls across workers", async () => {
+void test("raising the shared limit from 20 to 100 to 150 preserves all earlier reservations", async () => {
   const slots = new Set<string>();
   const write: SlotWriter = name => {
     if (slots.has(name)) throw Object.assign(new Error("exists"), { code: 412 });
@@ -51,13 +51,17 @@ void test("raising the shared limit from 20 to 100 grants exactly 80 more calls 
   const first = budget(20);
   for (let slot = 1; slot <= 20; slot++) assert.equal(await first(signal), true);
   assert.equal(await first(signal), false);
-  const workers = [budget(100), budget(100)];
-  for (let pair = 0; pair < 40; pair++) {
-    assert.deepEqual(await Promise.all(workers.map(reserve => reserve(signal))), [true, true]);
+  for (const [previous, limit] of [[20, 100], [100, 150]] as const) {
+    const workers = [budget(limit), createCallBudget({ ...settings,
+      NEXTSTOP_OPENAI_CALL_LIMIT: String(limit), NEXTSTOP_OPENAI_RESERVED_THROUGH: String(previous),
+    }, write)];
+    for (let pair = 0; pair < (limit - previous) / 2; pair++) {
+      assert.deepEqual(await Promise.all(workers.map(reserve => reserve(signal))), [true, true]);
+    }
+    assert.equal(await budget(limit)(signal), false);
+    assert.equal(await budget(previous)(signal), false);
+    assert.deepEqual([...slots], Array.from({ length: limit }, (_, i) => `openai-research-budget/test-2026-12/${i + 1}.json`));
   }
-  assert.equal(await budget(100)(signal), false);
-  assert.equal(await budget(20)(signal), false);
-  assert.deepEqual([...slots], Array.from({ length: 100 }, (_, i) => `openai-research-budget/test-2026-12/${i + 1}.json`));
 });
 
 void test("a verified 59-slot prefix skips cold probes while GCS still arbitrates every remaining slot", async () => {
@@ -124,7 +128,7 @@ void test("the pilot rejects invalid configuration and any runtime outside the o
     NEXTSTOP_OPENAI_RESEARCH: ["false", "1"],
     NEXTSTOP_OPENAI_BUDGET_BUCKET: ["nextstop-tech-staging-download-cache", "nextstop-tech-testing-database-backups"],
     NEXTSTOP_OPENAI_BUDGET_ID: ["", "-abc", "A", "two words", "a/b", "a".repeat(49)],
-    NEXTSTOP_OPENAI_CALL_LIMIT: ["", "0", "101", "1000", "-1", "3.0", "01", "1e1", " 1", "1\n"],
+    NEXTSTOP_OPENAI_CALL_LIMIT: ["", "0", "151", "1000", "-1", "3.0", "01", "1e1", " 1", "1\n"],
   };
   for (const [field, values] of Object.entries(invalid)) {
     for (const value of [...values, undefined]) {

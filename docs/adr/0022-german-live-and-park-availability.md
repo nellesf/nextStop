@@ -153,6 +153,28 @@ in production. Other operators and Switzerland retain their existing sources.
   - Keep missing status rows in an otherwise proven inventory as unknown
     without fabricating an observation time. An individual report can
     repair those rows only by the public ID in that inventory.
+- On 2026-12-21 the owner approved search-scoped corrections in both
+  directions for EnBW, JET, EWE Go, IONITY, Aral pulse, Shell Recharge and
+  Allego. Allow a complete current API inventory to correct capacity after
+  the model selects the most likely station. No second web counter is
+  necessary. A provider without an admissible inventory still needs web
+  evidence. For complete API options use an identity decision. Do not
+  substitute a website count for that request.
+  - Require a unique publisher, distinct reported EVSE IDs, agreement
+    with every available register ID, matching CCS ratings, postcode and
+    locality, and all current states. Exclude ambiguous sites, carriageways
+    and accessory conflicts. Use matching numbered addresses within 50 m.
+    Separate nearby addresses only when each has its own exclusive match,
+    no competing pin and an independent positive model decision.
+  - With no register house number require matching street within 200 m,
+    two equivalent CCS connectors per anonymous register slot and a
+    complete matching connector profile including AC. Only the publisher's
+    distinct observed EVSEs supply the new count.
+  - Recheck register membership and the signed kW threshold, then count
+    each reported EVSE once. Reject incomplete evidence and reductions
+    in previously known free or unavailable counts. Return the corrected
+    total only to review v2 clients with the supporting public API URLs.
+    Keep the static projection unchanged.
 - For a web aggregate require the same unambiguous numbered station address
   and an explicit free fraction. A change to capacity or ratings requires
   exhaustive CCS groups, one per distinct rating, with equipment and free
@@ -169,13 +191,16 @@ in production. Other operators and Switzerland retain their existing sources.
 - Require a validated public HTTPS source URL from a completed hosted page
   action for each web report. Reject ambiguous reuse across stations.
   A search result snippet or a count of installed connectors is insufficient.
+  Exclude operability and community fault reports, including the
+  GoingElectric station counter, as evidence of live occupancy.
 - Require a snapshot at most 60 seconds old with up to 10 seconds of clock
   skew. For API options use fetch time. An EVSE's last change may be older.
   For web reports use the snapshot publication time when supplied. For an
   explicitly live indicator without a time, record when the response was read.
   Supply the worker's UTC request time and snapshot age limit for comparison.
   Where all sites only need an inventory choice, the model may decide from
-  the supplied API evidence without a hosted web lookup.
+  the supplied API evidence without a hosted web lookup. Limit its structured
+  response to station keys and option indices in that case.
   The backend cannot independently verify the extracted text or the age of
   an undated counter. The result can be wrong even when these checks pass.
 - Clients opt into individual updates and corrected totals by sending
@@ -195,7 +220,9 @@ in production. Other operators and Switzerland retain their existing sources.
   for API selections. A third-party citation does not imply operator approval.
   Keep separate API and worker switches, the private site queue and
   short-lived receipts. Reserve a durable numbered call slot in the Staging
-  bucket before each paid request. See the [runbook](../operations/charging-refresh.md#operator-page-pilot).
+  bucket before each paid request. The owner extended the existing Staging
+  budget to 150 cumulative calls on 2026-12-21, retaining prior usage.
+  See the [runbook](../operations/charging-refresh.md#operator-page-pilot).
 
 ### ViaFrei freshness (owner decision, 2026-12-20)
 

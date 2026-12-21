@@ -14,6 +14,7 @@ import { relayEVSEKey } from "../mobilithek/observations.js";
 import { maximumStaticImportAgeMs } from "../mobilithek/site-inventories.js";
 import { relayBase } from "../mobilithek/sources.js";
 import { ccs, evidenceOperator, registerEVSEs, registerScope, type PublicEVSE } from "./public-evses.js";
+import { capacityGroups } from "./capacity.js";
 import { motorwayEvidence, motorwayPoints, replacementGroup, type ReviewGroup } from "./review-groups.js";
 import type { ResearchSite } from "./types.js";
 
@@ -22,6 +23,8 @@ export { registerEVSEs };
 export interface Alternative {
   readonly reviewGroup?: ReviewGroup;
   readonly reviewFloor?: number;
+  /** Internal membership proof, never included in the model request. */
+  readonly registerIndices?: readonly number[];
   readonly address: string;
   readonly city: string;
   readonly postalCode: string;
@@ -68,7 +71,7 @@ function issuer(brand: Brand, site: Site) {
     site.operatorName === rule.legalOperator && site.nativeSiteId.startsWith(rule.brand + "-"))?.issuer;
 }
 
-function isolated(rows: Rows, site: Site, nearby: GermanNearbySites) {
+function isolated(rows: Rows, site: Site, nearby: GermanNearbySites, separated?: ReadonlySet<Site>) {
   const keys = siteReadingKeys(site);
   const relevant = (pin: GeographicCoordinate) => near(pin,site,radius) || rows.some(r => near(pin,r,radius));
   const retail = germanRetailBrands.find(rule => rule.legalOperator === site.operatorName);
@@ -76,7 +79,7 @@ function isolated(rows: Rows, site: Site, nearby: GermanNearbySites) {
     potentiallySameOperator(name,site.operatorName) || (retail && potentiallySameOperator(name,retail.brand));
   for (const other of nearby.siteInventories) {
     if (other === site) continue;
-    if (other.locationId === site.locationId || (relevant(other) && rival(other.operatorName)) ||
+    if (other.locationId === site.locationId || (!separated?.has(other) && relevant(other) && rival(other.operatorName)) ||
         [...siteReadingKeys(other)].some(key => keys.has(key))) return false;
   }
   for (const claim of nearby.geographicClaims) {
@@ -221,12 +224,44 @@ function reported(observation: NormalizedAvailabilityObservation, uncertain: boo
   return {state:state === "available" || state === "unknown" ? state : "unavailable", observedAt} as const;
 }
 
+async function correctedCapacity(rows: Rows, brand: Brand, nearby: GermanNearbySites) {
+  const groups=capacityGroups(rows,brand,nearby.siteInventories.filter(site=>{
+    if (!current(site,nearby)) return false;
+    const prefix=issuer(brand,site);
+    return prefix ? site.points.every(p=>p.evseKey.startsWith(prefix)) :
+      brand==="jet" && site.operatorName===rows[0]!.operator;
+  }));
+  if (!groups) return [];
+  const separated=new Set(groups.map(g=>g.site));
+  if (groups.some(g=>!isolated(g.rows,g.site,nearby,separated))) return [];
+  const result: Alternative[]=[];
+  for (const {site,points,rows:group,registerIndices} of groups) {
+    const readings=await nearby.observations(site.providerId,site.locationId,site.contentHash);
+    const byKey=new Map(readings.map(r=>[r.providerEVSEKey,r]));
+    if (byKey.size!==readings.length || readings.some(r=>!site.points.some(p=>p.evseKey===r.providerEVSEKey))) return [];
+    const outlets: Alternative["outlets"][number][]=[];
+    for (const {evseKey,powerKW} of points) {
+      const row=byKey.get(evseKey);
+      if (!row || row.state==="unknown" || !validReading(site,row) ||
+          (brand==="allego" && group.some(r=>r.key===evseKey && r.native?.includes("_")) &&
+            row.nativeIdentity!==evseKey)) return [];
+      outlets.push({evseId:evseKey,powerKW,...reported(row,false)});
+    }
+    result.push({...details(group,site),reviewGroup:"capacity",registerIndices,outlets});
+  }
+  return result;
+}
+
 /** Reuse the complete bounded relay page, including its negative evidence.
  * The caller still checks register uniqueness, candidate scope and power. */
 export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearbySites): Promise<readonly Alternative[]> {
   if (!registerScope(rows) || researchBrand(rows[0]!.operator) !== brand || rows.some(row =>
         row.sourceReference.confirmedAlternateCableKey || row.sourceReference.plenitudeCableKeys)) return [];
   const side=motorwayEvidence(rows);
+  if (!side) {
+    const correction=await correctedCapacity(rows,brand,nearby);
+    if (correction.length) return correction;
+  }
   const matches: {site: Site; points: readonly Point[]; reviewGroup?: ReviewGroup}[] = [];
   for (const site of nearby.siteInventories) {
     if (!current(site,nearby)) continue;

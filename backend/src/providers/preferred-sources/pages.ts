@@ -30,6 +30,10 @@ export function sourceURL(brand: ResearchSite["brand"], value: unknown, stationN
   // reject credentials, lookalike operator hosts, local names and routing tricks.
   if (!/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_.*~@%+/-]+$/u.test(link) || !URL.canParse(link)) return;
   const url = new URL(link), host = url.hostname;
+  // GoingElectric's station counter reports operability based on user
+  // reports, even where the text says "verfügbar". It can help identify
+  // equipment but cannot substantiate a vacancy or occupied state.
+  if (host==="goingelectric.de" || host.endsWith(".goingelectric.de")) return;
   if (host.length > 253 || !/^[a-z]{2,63}$/u.test(host.split(".").at(-1) ?? "") || !host.includes(".") ||
       host.split(".").some(part => !/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/u.test(part) || part.startsWith("xn--")) ||
       /\.(?:invalid|localhost|local|internal|onion|example|home|lan|arpa|test)$/u.test(host) ||

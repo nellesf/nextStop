@@ -125,7 +125,7 @@
 "ride.error.title" = "The ride could not be prepared";
 "ride.result.availability.complete.format" = "%lld reported available";
 "ride.result.availability.partial.format" = "%lld reported available, %lld unknown";
-"ride.result.citations.title" = "Web sources for availability";
+"ride.result.citations.title" = "Availability sources";
 "ride.result.citation.format" = "Stop %lld · %@ · %@";
 "ride.result.voltage800.all" = "800 V";
 "ride.result.voltage800.subset.format" = "%lld× 800 V";

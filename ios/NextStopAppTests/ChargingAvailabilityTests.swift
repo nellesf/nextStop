@@ -441,6 +441,14 @@ final class ChargingAvailabilityTests: XCTestCase {
       XCTAssertEqual(batch.singleVerifiedTotals[fixture.result.id], count)
       XCTAssertEqual(batch.candidates[fixture.result.id]?.knownAvailableCount, count)
     }
+    let location = "https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/"
+    for (count, ids) in [(4, ["393568", "393777"]), (8, ["311059"])] {
+      let links = ids.map { location + $0 }
+      let batch = try await decode(count, urls: links, verified: count)
+      XCTAssertEqual(batch.singleOperatorSources[fixture.result.id]?.map(\.absoluteString), links)
+      XCTAssertEqual(batch.singleVerifiedTotals[fixture.result.id], count)
+      XCTAssertEqual(batch.candidates[fixture.result.id]?.knownAvailableCount, count)
+    }
     let invalid: [(Int, [String], Int?, Int)] = [
       (6, [], 6, 0), (6, ["https://127.0.0.1/"], 6, 0), (6, sources, nil, 0),
       (6, sources, 5, 0), (6, sources, 6, 1), (257, sources, 257, 0), (0, sources, nil, 0),
