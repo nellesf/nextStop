@@ -57,7 +57,8 @@ readings by site ID and can discover an unmapped German site on demand.
 describes the matching rules and limits. The optional
 [Staging pilot](deploy/gcp-run/README.md#optional-openai-pilot-on-staging)
 reviews gaps for [selected German operators](docs/research/charging-data-sources.md#optional-staging-operator-page-research)
-after the feeds settle. Each eligible round shares one OpenAI request,
+after the feeds settle. A conclusive local API inventory requires no
+OpenAI call. The remaining unresolved sites share one OpenAI request,
 with up to 12 hosted search actions and a 32-second request timeout.
 The worker checks public EVSE identifiers and source evidence before
 filtering. Clients that send `X-NextStop-Availability-Review: 2` can

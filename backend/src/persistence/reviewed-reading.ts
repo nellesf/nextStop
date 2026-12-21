@@ -109,7 +109,10 @@ export function reviewedReading(row:AvailabilityRow,reply:Record<string,unknown>
       if (!url || urls.has(url) || (!v2 && (links.length!==1 || !domains[brand].includes(new URL(url).hostname)))) return;
       urls.add(url);
     }
-  } else if (reply.qualityTier!=="reviewed_api") return;
+  } else if (reply.qualityTier!=="reviewed_api" && reply.qualityTier!=="direct_api") return;
+  const direct=reply.qualityTier==="direct_api";
+  if (direct && (!Array.isArray(status.outlets) || status.outlets.length!==powers.length ||
+      status.groups!==undefined || status.updates!==undefined)) return;
   let counts:Count|undefined;
   if (status.updates!==undefined) {
     if (!web || !v2 || status.groups!==undefined) return;
@@ -119,9 +122,19 @@ export function reviewedReading(row:AvailabilityRow,reply:Record<string,unknown>
     counts=byPower(status.groups,minimum,status.free,status.total);
   } else if (!web && Array.isArray(status.outlets) && status.outlets.length===powers.length) {
     const outlets:{powerKW:number;state:string}[]=[];
+    const keys=new Set<string>();
     for (const outlet of status.outlets as unknown[]) {
       if (!record(outlet) || !power(outlet.powerKW) || (outlet.state!=="available" && outlet.state!=="unavailable")) return;
+      if (direct) {
+        if (typeof outlet.evseId!=="string" || normalizeOICPEVSEIdentity(outlet.evseId)!==outlet.evseId ||
+            keys.has(outlet.evseId)) return;
+        keys.add(outlet.evseId);
+      }
       outlets.push({powerKW:outlet.powerKW,state:outlet.state});
+    }
+    if (direct) {
+      const sorted=outlets.map(o=>o.powerKW).sort((a,b)=>a-b);
+      if ([...powers].sort((a,b)=>a-b).some((p,i)=>p!==sorted[i])) return;
     }
     if (tally(outlets).free!==status.free || outlets.length!==status.total) return;
     counts=tally(outlets.filter(o=>o.powerKW>=minimum));

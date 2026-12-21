@@ -49,7 +49,7 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const reports: unknown[] = [];
   let reservations = 0, budget = true;
   const reservationCount = () => reservations;
-  let mode: "approve" | "reject" | "bad-index" | "duplicate" | "stale" | "stale-web" | "partial" = "approve";
+  let mode: "approve" | "reject" | "bad-index" | "duplicate" | "stale" | "stale-web" | "partial" | "direct" = "approve";
   let duringResearch: (() => Promise<void>) | undefined;
   const preferred: ResearchSources = {
     report: counts => reports.push(counts),
@@ -63,7 +63,8 @@ export async function verifyPreferredAvailability(pool: Pool) {
         providerId:brand==="enbw" ? "enbw" : brand==="ewe" ? "ewe_go" : "ionity_ecomovement",
         locationId, contentHash:hash, sourceUrl:"https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations/"+locationId,
         fetchedAt:mode==="stale" ? new Date(+now-61_000).toISOString() : time,
-        outlets:rows.map(row => ({
+        outlets:rows.map((row,index) => ({
+          ...(mode==="direct" && {evseId:"DEEBWE910909"+(index+1)}),
           powerKW:row.power, observedAt:changed,
           state:mode==="partial" ? "unknown" as const : brand==="enbw" ? "unavailable" as const : "available" as const,
         })),
@@ -155,7 +156,7 @@ export async function verifyPreferredAvailability(pool: Pool) {
     assert.equal(status.operators?.find(o => o.operatorName === enbw)?.availability.knownUnavailable,1);
     assert.equal(rounds().length,1);
     assert.equal(reports.length,1);
-    assert.deepEqual(reports[0],{reserved:true,requested:2,proposed:2,verified:2,disagreements:0,
+    assert.deepEqual(reports[0],{reserved:true,requested:2,proposed:2,verified:2,disagreements:0,directApi:0,
       completeOptions:1,partialOptions:0});
 
     // Refill in the same search. Partial redelivery must not reserve or research the first two sites again.
@@ -227,6 +228,20 @@ export async function verifyPreferredAvailability(pool: Pool) {
     const fromWeb = (await service.read(web.request)).candidates[0]!.availability;
     assert.deepEqual([fromWeb.knownAvailable,fromWeb.knownUnavailable,fromWeb.unknown],[0,0,8]);
     assert.equal(fromWeb.researchURL,undefined);
+
+    // The local inventory is conclusive before the reservation step. Also
+    // verify the direct receipt is readable by the database-backed API.
+    mode="direct";
+    const direct=await prepareRound([enbw]);
+    const beforeDirect=reservationCount(), beforeDirectCalls=requests.length;
+    await processRound(direct.task);
+    const reading=(await service.read(direct.request,true)).candidates[0]!;
+    assert.equal(reservationCount(),beforeDirect);
+    assert.equal(requests.length,beforeDirectCalls);
+    assert.deepEqual([reading.availability.knownUnavailable,reading.availability.unknown,reading.refreshPending],[1,0,false]);
+    assert.equal(reading.availability.researchURL,undefined);
+    assert.deepEqual(reports.at(-1),{reserved:false,requested:0,directApi:1,proposed:0,verified:1,disagreements:0,
+      completeOptions:1,partialOptions:0});
 
     budget = false;
     mode = "approve";

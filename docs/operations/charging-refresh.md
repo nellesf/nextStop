@@ -112,8 +112,9 @@ The parent task deadline may shorten the request. A reservation is consumed
 even on failure. These caps do not enforce a provider-side dollar limit.
 
 Wait for the feeds to settle. For gaps at [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
-the worker shares ten seconds across nearby MobiData lookups before one
-bundled review of up to 20 sites. The hosted tool may search beyond the
+the worker shares ten seconds across nearby MobiData lookups. A unique
+verified inventory resolves the site before a paid reservation. Only
+remaining gaps enter the bundled review of up to 20 sites. The hosted tool may search beyond the
 preferred operator domains. Only hosted page actions supply web evidence.
 An API option needs a complete inventory. Additional public IDs from a
 partial response can guide research without qualifying that response for
@@ -122,8 +123,10 @@ See [ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging
 for identity, timing and power checks.
 
 In the aggregate `station_research` event, compare `requested`, `reserved`, `proposed`, `verified` and
-`disagreements`. Check `completeOptions` and `partialOptions` for the
-number of validated API inventories offered to the model. The separate
+`disagreements`. The `directApi` field counts local decisions excluded from
+`requested` and included in `verified`. When all sites qualify directly,
+`requested` is zero and `reserved` is false. Check `completeOptions` and
+`partialOptions` for the number of candidate API inventories. The separate
 `station_model_call` event contains a fixed
 outcome, HTTP status and numeric usage when available. For completed responses,
 compare search, open and find actions with the raw decision count. An empty

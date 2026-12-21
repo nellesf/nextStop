@@ -88,7 +88,8 @@ in production. Other operators and Switzerland retain their existing sources.
   sites only. Freeze the results after filtering until explicit refresh.
 - Bundle up to 20 eligible public sites into one private task per round.
   Larger batches fall back to the feeds. Sort by per-site hash to hide route
-  order. Atomically claim unseen receipts before reserving one paid call.
+  order. Atomically claim unseen receipts. Reserve one paid call only
+  when at least one unresolved site remains after the local checks.
   Polls and partial redeliveries reuse those receipts even after failure.
 - Reuse a bounded MobiData neighbourhood for equipment and identity checks.
   Require a matching operator, postcode, a location within 200 m and no
@@ -97,6 +98,22 @@ in production. Other operators and Switzerland retain their existing sources.
   checked CCS identities for research even when counts or powers differ.
   It cannot establish site capacity or assign a status to an anonymous
   register position. Count a second cable on one EVSE only once.
+- On the owner's instruction, settle every conclusive local API inventory
+  before requesting a model review. Require one fresh, complete inventory,
+  distinct public IDs, matching CCS capacities and all available register
+  identities with their powers. Apply the existing local isolation and
+  direction checks. Where register IDs are missing, require a matching
+  numbered civic address within 50 m, or a coincident operator pin with at
+  least one matching official ID at the published address. Different labels
+  at that pin must each include a house number. Use the site count only.
+  Recheck the eligible point set and the signed power floor at read time.
+  Keep the original API provenance and record the result as `direct_api`.
+  Neither the site nor its public IDs enter the model request.
+- If the acceptance tests demonstrate an incorrect API status for the
+  same operator, EVSEs and observation time, switch that operator's
+  availability to hosted model research only. Document the evidence and
+  regression case. Missing reports, different power selections and later
+  observations do not establish an incorrect status.
 - Send [public station facts](../privacy/data-flow.md#optional-staging-operator-page-research)
   in one bundled Responses API request. Allow at most 12 hosted tool calls
   and 32 seconds across all sites in the request, subject to the remaining

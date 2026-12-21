@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { maximumResearchSites, siteStatusLimits, type PreferredTask } from "../application/site-status-task.js";
 import { registerCCS } from "../domain/ccs-accessory.js";
-import { germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
+import { germanGeographicMatchRadiusMeters, germanLiveSiteMatchRadiusMeters } from "../domain/live-provider.js";
+import { normalizeOICPEVSEIdentity } from "../domain/evse-identity.js";
 import { maximumLocalSiteOutlets } from "../domain/local-site-proof.js";
 import { near } from "../domain/motorway-operator-neighbours.js";
 import { researchBrand } from "../domain/research-brands.js";
 import { registerSiteOutlets } from "../persistence/german-site-discovery.js";
 import type { PowerRegisterOutlet } from "../domain/local-site-power.js";
 import { registerEVSEs, type Alternative, type IdentityEvidence } from "../providers/preferred-sources/alternatives.js";
-import { fresh } from "../providers/preferred-sources/shared-page.js";
+import { fresh, normalized } from "../providers/preferred-sources/shared-page.js";
 import type { ResearchSite, SiteProposal } from "../providers/preferred-sources/types.js";
 
 export interface ResearchSources {
@@ -17,7 +18,7 @@ export interface ResearchSources {
   research(sites: readonly ResearchSite[], signal: AbortSignal): Promise<readonly SiteProposal[]>;
   alternatives(rows: readonly PowerRegisterOutlet[], brand:ResearchSite["brand"], signal:AbortSignal): Promise<readonly Alternative[] | {options:readonly Alternative[]; evidence:readonly IdentityEvidence[]}>;
   report?(counts: { reserved: boolean; requested: number; proposed: number; verified: number; disagreements: number;
-    completeOptions: number; partialOptions: number }): void;
+    completeOptions: number; partialOptions: number; directApi:number }): void;
 }
 
 interface Candidate {
@@ -26,7 +27,45 @@ interface Candidate {
   pointIds: string[];
   alternatives: readonly Alternative[];
   sameAddress: boolean;
+  direct:boolean;
   powers: number[];
+}
+
+// alternatives() already excludes competing publishers, incomplete coverage,
+// connector conflicts, reused IDs and unverified operators. Require a second
+// proof here before bypassing review. Anonymous points never receive an ID.
+function unambiguous(rows:readonly PowerRegisterOutlet[], site:ResearchSite, sameAddress:boolean) {
+  const option=site.options[0], ids=site.register ?? [];
+  if (!option || site.options.length!==1 || option.unknown!==0 || option.postalCode!==site.postalCode ||
+      !option.outlets || option.outlets.length!==rows.length || !Number.isSafeInteger(option.meters) ||
+      option.meters<0 || option.meters>germanLiveSiteMatchRadiusMeters ||
+      option.free+option.blocked!==rows.length || option.powerKW.some((p,i)=>site.powerKW[i]!==p) ||
+      rows.some(r=>r.directional || r.locationReference.motorwayServiceArea ||
+        r.sourceReference.motorwayServiceArea || (r.key===null && (r.decision!=="unresolved" ||
+          r.native!==null || r.providerKey!==null))) || ids.length!==rows.filter(r=>r.key).length) return false;
+  const points=new Map(option.outlets.map(o=>[o.evseId,o.powerKW]));
+  if (points.size!==rows.length || option.outlets.some(o=>normalizeOICPEVSEIdentity(o.evseId)!==o.evseId) ||
+      ids.some(o=>points.get(o.evseId)!==o.powerKW)) return false;
+  if (ids.length===rows.length) return true;
+  if (normalized(site.city)!==normalized(option.city)) return false;
+  const address=normalized(option.address);
+  if (sameAddress) return option.meters<=germanGeographicMatchRadiusMeters &&
+    normalized(site.street+" "+site.houseNumber)===address;
+  // Several register labels can describe the very same pin. One of the
+  // labelled installations must be independently identified at that pin.
+  return option.meters===0 && rows.every(r=>!!r.number && r.number!=="0") &&
+    rows.some(r=>r.key && normalized(r.street+" "+r.number)===address);
+}
+
+function inventoryReceipt(candidate:Candidate,choice:number,qualityTier:"direct_api"|"reviewed_api",now:number) {
+  const {pointIds,powers,alternatives,site}=candidate;
+  const item=alternatives[choice], option=site.options[choice];
+  if (!item || !option || option.unknown!==0 || option.free+option.blocked!==pointIds.length ||
+      !fresh(Date.parse(item.fetchedAt),now)) return;
+  return {pointIds,source:site.brand,qualityTier,status:{total:pointIds.length,
+    free:option.free,powerKW:option.powerKW,originalPowers:powers,outlets:item.outlets,fetchedAt:item.fetchedAt,
+    providerId:item.providerId,locationId:item.locationId,contentHash:item.contentHash,sourceUrl:item.sourceUrl,
+    observedAt:new Date(Math.max(...item.outlets.map(o=>Date.parse(o.observedAt)))).toISOString()}};
 }
 
 // Reconstruct public equipment here. Never send a search, coordinates, keys,
@@ -66,10 +105,11 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
     evidence:evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
     ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, powerKW: rows.map(row => row.power).sort((a,b) => a-b), options };
+  const complete=local.every(row=>rows.includes(row) || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
+    !row.connectors.some(c=>c.sourceValue===registerCCS));
   return {key,site,pointIds:rows.map(row => row.id),powers:rows.map(row=>row.power),alternatives,
-    sameAddress:sameAddress && !rows.some(row=>row.directional) && local.every(row=>
-      rows.includes(row) || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
-      !row.connectors.some(c=>c.sourceValue===registerCCS))};
+    direct:complete && unambiguous(rows,site,sameAddress),
+    sameAddress:sameAddress && !rows.some(row=>row.directional) && complete};
 }
 
 async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sources: ResearchSources,
@@ -84,10 +124,18 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
     if (item) candidates.push(item);
   }
   if (!candidates.length || signal.aborted) return;
-  const reserved = await sources.reserve(signal).catch(() => false);
-  const proposals = reserved ? await sources.research(candidates.map(item=>item.site),signal).catch(()=>[]) : [];
+  const unresolved=candidates.filter(item=>{
+    const receipt=item.direct && inventoryReceipt(item,0,"direct_api",+now());
+    if (!receipt) return true;
+    replies.set(item.key,receipt);
+    return false;
+  });
+  const directApi=replies.size;
+  const reserved = unresolved.length>0 && await sources.reserve(signal).catch(() => false);
+  const proposals = reserved ? await sources.research(unresolved.map(item=>item.site),signal).catch(()=>[]) : [];
   let disagreements = 0;
-  for (const {key,site,pointIds,powers,alternatives,sameAddress} of candidates) {
+  for (const candidate of unresolved) {
+    const {key,site,pointIds,powers,alternatives,sameAddress}=candidate;
     const matches = proposals.filter(p=>p.key===site.key);
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
@@ -116,17 +164,12 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
       replies.set(key,{pointIds,source:site.brand,qualityTier:"web",status:{...web,
         fetchedAt:now().toISOString(),powerKW:powers,originalPowers:powers}});
     } else if (!web && choice!==null) {
-      const item=alternatives[choice], option=site.options[choice];
-      if (!item || !option || option.unknown!==0 || option.free+option.blocked!==pointIds.length ||
-          !fresh(Date.parse(item.fetchedAt),+now())) continue;
-      replies.set(key,{pointIds,source:site.brand,qualityTier:"reviewed_api",status:{total:pointIds.length,
-        free:option.free, powerKW:option.powerKW, originalPowers:powers, outlets:item.outlets, fetchedAt:item.fetchedAt, providerId:item.providerId,
-        locationId:item.locationId,contentHash:item.contentHash,sourceUrl:item.sourceUrl,
-        observedAt:new Date(Math.max(...item.outlets.map(o=>Date.parse(o.observedAt)))).toISOString()}});
+      const receipt=inventoryReceipt(candidate,choice,"reviewed_api",+now());
+      if (receipt) replies.set(key,receipt);
     }
   }
   const options=candidates.flatMap(c=>c.site.options);
-  sources.report?.({reserved,requested:candidates.length,proposed:proposals.length,verified:replies.size,disagreements,
+  sources.report?.({reserved,requested:unresolved.length,directApi,proposed:proposals.length,verified:replies.size,disagreements,
     completeOptions:options.filter(o=>o.unknown===0).length,partialOptions:options.filter(o=>o.unknown>0).length});
 }
 
