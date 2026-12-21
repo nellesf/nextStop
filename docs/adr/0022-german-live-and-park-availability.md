@@ -75,10 +75,12 @@ following rules replace the monthly German catalogue downloads and their
 
 ### Optional Staging availability review
 
-The owner approved an extension of the 2026-12-20 pilot for EnBW, JET,
-EWE Go, IONITY, Aral pulse, Shell Recharge and Allego. It is disabled by
-default and unavailable in production. Other operators and Switzerland
-retain their existing sources.
+The owner approved extending the Staging pilot to the German operators in
+[`research-brands.ts`](../../backend/src/domain/research-brands.ts).
+The [source matrix](../research/charging-data-sources.md#optional-staging-operator-page-research)
+lists them and their feeds. The generic `other` label still requires an
+explicit operator entry. The pilot is disabled by default and unavailable
+in production. Other operators and Switzerland retain their existing sources.
 
 - Wait for five distance-qualified groups or the end of the range. Let the
   publisher requests settle first. Review missing, partial and stale results
@@ -88,30 +90,56 @@ retain their existing sources.
   Larger batches fall back to the feeds. Sort by per-site hash to hide route
   order. Atomically claim unseen receipts before reserving one paid call.
   Polls and partial redeliveries reuse those receipts even after failure.
-- The worker checks nearby MobiData records for operator identity, equipment
-  and competing sites. It sends public station details and any candidate
-  counts to OpenAI under the [data boundaries](../privacy/data-flow.md#optional-staging-operator-page-research).
-  Only the hosted web search tool may open operator pages during a search.
-- The model decides which complete reading to use. It can select a fresh
-  API option by index only if every outlet has a known state. Alternatively
-  it can report a live count from an opened official station page, including
-  when this contradicts the feed. Require a matching HTTPS station URL in
-  the tool history, a matching address and a short availability label with
-  the reported free and total counts. Reject duplicate or ambiguous replies.
+- Reuse a bounded MobiData neighbourhood for equipment and identity checks.
+  Require a matching operator, postcode, a location within 200 m and no
+  competing site or ambiguous carriageway. Keep public register IDs and
+  source IDs separate. A partial inventory can supply distinct, locally
+  checked CCS identities for research even when counts or powers differ.
+  It cannot establish site capacity or assign a status to an anonymous
+  register position. Count a second cable on one EVSE only once.
+- Send [public station facts](../privacy/data-flow.md#optional-staging-operator-page-research)
+  in one bundled Responses API request. Allow at most 12 hosted tool calls
+  and 32 seconds across all sites in the request, subject to the remaining
+  worker deadline. Prefer the operator's own pages. The hosted tool may
+  search the wider public web, including third-party charging maps, by
+  address, alternative spelling or public EVSE ID. The worker never fetches
+  those pages directly.
+- Accept at most one decision per site. A model can select a validated API
+  option by index when every outlet has a known state. It can also propose
+  individual web readings against a checked inventory or exact register
+  identities. Require each ID to be supplied in the request, unique in the
+  updates and linked to the applicable inventory. Check the reported state
+  label and require explicit CCS equipment evidence for a changed kW value.
+  Keep unaffected readings where their identity is established.
+- For a web aggregate require the same unambiguous numbered station address
+  and an explicit free fraction. A change to capacity or ratings requires
+  exhaustive CCS groups, one per distinct rating, with equipment and free
+  fraction labels. Both group totals and group free counts must sum to
+  the station values. Never infer per-EVSE states from a station count.
+- Require a validated public HTTPS source URL from a completed hosted page
+  action for each web report. Reject ambiguous reuse across stations.
+  A search result snippet or a count of installed connectors is insufficient.
 - Require a snapshot at most 60 seconds old with up to 10 seconds of clock
   skew. For API options use fetch time. An EVSE's last change may be older.
-  For web counts use the publication time when supplied. For an explicitly
-  live counter without a time, record when the model response was read.
+  For web reports use the snapshot publication time when supplied. For an
+  explicitly live indicator without a time, record when the response was read.
   The backend cannot independently verify the extracted text or the age of
   an undated counter. The result can be wrong even when these checks pass.
-- Apply an accepted decision to the exact selected EVSE set only. Check
-  point IDs, total and minimum power before replacing the entire operator
-  count, including conflicting partial readings. Never sum overlapping
-  sources or apply a whole-site count to a subset. Without an accepted
-  decision keep valid feed readings and leave gaps unknown. The park-wide
-  minimum, routing and grouping rules remain unchanged.
-- For web counts, show numbered links by the relevant operator in iPhone
-  results and in the source list below. API selections retain feed credit.
+- Clients opt into individual updates and corrected totals by sending
+  `X-NextStop-Availability-Review: 2` on the availability request. This
+  capability is separate from enabling the Staging pilot. Legacy clients
+  keep their existing total. Any web result they receive must cite a single
+  preferred operator host.
+- Recheck the affected register set and apply the requested minimum power
+  to the evidenced outlets or groups before evaluating the park. A partial
+  point update must preserve the eligible total and increase the number of
+  known states. Changing the total requires complete evidence for the
+  resulting selection. Keep corrections scoped to this search. Never sum
+  overlapping sources or apply a whole-site count to a subset. Without an
+  accepted decision keep valid feed readings and leave gaps unknown. The
+  park-wide free minimum, route and grouping rules remain unchanged.
+- Attribute accepted web reports to the cited pages and keep feed credit
+  for API selections. A third-party citation does not imply operator approval.
   Keep separate API and worker switches, the private site queue and
   short-lived receipts. Reserve a durable numbered call slot in the Staging
   bucket before each paid request. See the [runbook](../operations/charging-refresh.md#operator-page-pilot).

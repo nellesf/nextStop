@@ -1,7 +1,15 @@
 /** Only public station facts and request-local labels leave the worker. */
+export interface PublicOutlet {
+  readonly evseId: string;
+  readonly powerKW: number;
+  readonly state?: "available" | "unavailable" | "unknown";
+}
 export interface ResearchSite {
   readonly key: string;
-  readonly brand: "jet" | "ewe" | "enbw" | "ionity" | "aral" | "shell" | "allego";
+  readonly brand: "jet" | "ewe" | "enbw" | "ionity" | "aral" | "shell" | "allego" | "lew" | "plenitude" | "other";
+  readonly operator?: string;
+  readonly register?: readonly PublicOutlet[];
+  readonly evidence?: readonly PublicOutlet[];
   readonly street: string;
   readonly houseNumber: string;
   readonly postalCode: string;
@@ -10,6 +18,7 @@ export interface ResearchSite {
   readonly options: readonly {
     readonly operator: string; readonly address: string; readonly city: string; readonly postalCode: string;
     readonly meters: number; readonly powerKW: readonly number[];
+    readonly outlets?: readonly PublicOutlet[];
     readonly free: number; readonly blocked: number; readonly unknown: number;
   }[];
   /** A public Shell station number used to construct and validate a page hint. */
@@ -20,9 +29,25 @@ export interface SiteProposal {
   readonly key: string;
   /** A request-local index into a fresh, independently collected API response. */
   readonly choice: number | null;
-  /** Only accepted for a specific operator page opened by the hosted web tool. */
+  /** A verified single EVSE can repair a partial response. Never invent an ID. */
+  readonly updates?: readonly VerifiedOutlet[];
+  /** A station count from an opened web page. */
   readonly web?: {
+    readonly groups?: readonly PowerCount[];
     readonly url: string; readonly free: number; readonly total: number;
     readonly observedAt: string; readonly contentHash: string;
   };
+}
+
+export interface PowerCount {
+  readonly powerKW: number;
+  readonly total: number;
+  readonly free: number;
+}
+
+export interface VerifiedOutlet extends PublicOutlet {
+  readonly url: string;
+  readonly state: "available" | "unavailable";
+  readonly observedAt: string;
+  readonly contentHash: string;
 }

@@ -36,13 +36,14 @@ public struct ChargingParkSearchPolicy: Sendable {
   /// All qualified results, before application-level place confirmation and the final limit.
   public func rankedResults(
     from candidates: [EnrichedChargingParkCandidate],
-    criteria: RideCriteria
+    criteria: RideCriteria, deferCountMinimum: Bool = false
   ) -> [RouteSearchResult] {
     if criteria.nearPreferredOperators {
-      return preferredStops(from: candidates, criteria: criteria)
+      return preferredStops(
+        from: candidates, criteria: criteria, deferCountMinimum: deferCountMinimum)
     }
     let matchingResults = candidates.compactMap { candidate in
-      evaluate(candidate, criteria: criteria)
+      evaluate(candidate, criteria: criteria, deferCountMinimum: deferCountMinimum)
     }
 
     return groupByRestaurant(matchingResults, criteria: criteria).sorted(by: Self.precedes)
@@ -57,14 +58,18 @@ public struct ChargingParkSearchPolicy: Sendable {
     criteria: RideCriteria,
     availability: [UUID: ParkAvailability]? = nil,
     candidateIDs: Set<UUID>? = nil,
+    deferCountMinimum: Bool = false,
     now: Date = Date()
   ) -> RouteSearchResult? {
-    let confirmedNames = operatorNames.intersection(result.operatorChargingPoints.map(\.name))
+    // Preserve the original operator set as the request key, including a verified zero.
+    let confirmedNames = operatorNames.intersection(
+      result.eligibleOperatorNames ?? Set(result.operatorChargingPoints.map(\.name)))
     let retainedCandidates = result.candidates.filter { candidate in
       guard candidateIDs?.contains(candidate.id) ?? true else { return false }
       let confirmedCount = candidate.park.operatorChargingPoints
         .filter { confirmedNames.contains($0.name) }
-        .reduce(0) { $0 + $1.chargingPointCount }
+        .reduce(0) { $0 + result.chargingPointCount(for: $1, in: candidate.id) }
+      if deferCountMinimum { return confirmedCount > 0 }
       guard confirmedCount >= criteria.minimumChargingPoints.rawValue else { return false }
       guard let minimum = criteria.minimumAvailableChargingPoints else { return true }
       // A demand response covers the selected operators. On older servers the park-wide
@@ -114,7 +119,7 @@ public struct ChargingParkSearchPolicy: Sendable {
       matchingFoodPOI: matchingFoodPOI,
       eligibleOperatorNames: retainedNames,
       placeLookupCandidates: result.placeLookupCandidates
-    )
+    ).applyingVerifiedTotals(result.verifiedTotals ?? [:])
   }
 
   private func groupByRestaurant(
@@ -148,11 +153,12 @@ public struct ChargingParkSearchPolicy: Sendable {
 
   private func evaluate(
     _ candidate: EnrichedChargingParkCandidate,
-    criteria: RideCriteria
+    criteria: RideCriteria, deferCountMinimum: Bool
   ) -> RouteSearchResult? {
     guard candidate.distanceFromRoute <= SearchConfiguration.maximumDistanceFromRoute,
       criteria.distanceRange.range.contains(candidate.actualDrivingDistance),
-      candidate.park.chargingPointCount >= criteria.minimumChargingPoints.rawValue,
+      deferCountMinimum
+        || candidate.park.chargingPointCount >= criteria.minimumChargingPoints.rawValue,
       candidate.park.maximumPower.value >= criteria.minimumPower.rawValue
     else {
       return nil

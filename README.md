@@ -56,10 +56,13 @@ readings by site ID and can discover an unmapped German site on demand.
 [ADR 0022](docs/adr/0022-german-live-and-park-availability.md#search-scoped-site-reads)
 describes the matching rules and limits. The optional
 [Staging pilot](deploy/gcp-run/README.md#optional-openai-pilot-on-staging)
-uses one OpenAI request per eligible round to review missing or partial
-readings for seven German operators. An accepted complete reading replaces
-the partial count before filtering. The iPhone links web-based counts to
-the operator pages opened by the hosted search tool. See the
+reviews gaps for [selected German operators](docs/research/charging-data-sources.md#optional-staging-operator-page-research)
+after the feeds settle. Each eligible round shares one OpenAI request,
+with up to 12 hosted search actions and a 32-second request timeout.
+The worker checks public EVSE identifiers and source evidence before
+filtering. Clients that send `X-NextStop-Availability-Review: 2` can
+receive corrected counts from identified outlets or complete CCS power
+groups. Unresolved readings stay unknown. See the
 [review rules and limitations](docs/adr/0022-german-live-and-park-availability.md#optional-staging-availability-review).
 For Switzerland the backend
 uses the [BFE OCPI REST API](docs/operations/charging-refresh.md#swiss-ocpi-refresh)

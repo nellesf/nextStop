@@ -8,15 +8,21 @@ attribution, caching, and redistribution before enabling a provider.
 
 ## Optional Staging operator page research
 
-After the feeds settle, the pilot groups eligible sites with missing or
-partial readings into one paid
+After the feeds settle, the pilot bundles up to 20 eligible sites with
+missing, partial or stale readings into one paid
 [Responses API web search request](https://developers.openai.com/api/docs/guides/tools-web-search)
-per round. The model may select a complete MobiData option or report a
-live count from an official station page opened by the hosted tool.
-The backend makes no direct requests to operator websites. A station
-URL derived from a JET address or a Shell station number is a search hint.
+per round. The 32-second timeout and 12 hosted actions are shared across
+the round. The worker suggests operator domains and can supply a station
+URL derived from a JET address or a Shell station number. The hosted tool
+can also search public maps such as Ladestopp and PUMP for a station or
+individual EVSE. The app and backend never fetch those pages during a
+search. Third-party sites may use the same underlying feed.
 
-| Brand | Allowed search hosts | Existing feed |
+The [operator list](../../backend/src/domain/research-brands.ts) controls
+eligibility. A dash means the request supplies the operator name without
+a preferred host. Coverage varies by site.
+
+| German operator | Preferred search hosts | Feed or matching limitation |
 | --- | --- | --- |
 | JET | www.jet.de | Monta via ViaFrei |
 | EWE Go | www.ewe-go.de | EWE Go via MobiData |
@@ -25,14 +31,27 @@ URL derived from a JET address or a Shell station number is a search hint.
 | Aral pulse | www.aral.de, tankstelle.aral.de | Eco-Movement |
 | Shell Recharge | find.shell.com | Eco-Movement |
 | Allego | www.allego.eu | Eco-Movement |
+| LEW Natur | www.lew.de | vaylens via ViaFrei |
+| Plenitude On The Road | www.eniplenitude.de | Eco-Movement, with separate cable identities |
+| Fastned | — | Eco-Movement |
+| E.ON Drive Infrastructure | — | Eco-Movement and Ampeco via ViaFrei |
+| Numbat | — | A static entry alone provides no status |
+| Tesla Germany | — | Tesla via MobiData |
+| Pfalzwerke | — | eRound via ViaFrei |
+| Circle K | — | Eco-Movement, with checks for shared cables |
+| Autostrom plus | — | eRound via ViaFrei |
 
 Examples include [JET Günzburg](https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39)
 and [Shell Jettingen](https://find.shell.com/de/fuel/10024964-jettingen-scheppach-robert).
-Search snippets alone cannot support a web count. A dynamic page may
-expose no reading. The model can also misread a counter or receive a
-cached page. [ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging-availability-review)
-defines the checks and the effect on filtering. Numbered links on iPhone
-identify the web sources actually used. Confirm website access, reuse,
+A verified API option with a complete status set may supply the count.
+Public IDs in an incomplete inventory can guide the search for individual
+readings. A web update requires an opened HTTPS page and a matching
+supplied EVSE ID or a station-level free fraction at the verified address.
+Changed site totals require evidence for every CCS power group. A search
+snippet alone is insufficient. A dynamic page may expose no reading and
+the model can misread a counter or receive a cached page.
+[ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging-availability-review)
+defines the validation and filtering rules. Confirm website access, reuse,
 attribution and privacy terms before wider use. Open-data feed licenses
 cover only the respective feed data.
 

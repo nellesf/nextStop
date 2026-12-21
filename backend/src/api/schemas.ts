@@ -189,8 +189,11 @@ const availabilitySchema = {
     knownAvailable: { type: "integer", minimum: 0 },
     knownUnavailable: { type: "integer", minimum: 0 },
     unknown: { type: "integer", minimum: 0 },
-    total: { type: "integer", minimum: 1 },
+    total: { type: "integer", minimum: 0 },
     complete: { type: "boolean" },
+    verifiedTotal: { type: "integer", minimum:0, maximum:256 },
+    researchURLs: { type:"array", minItems:1, maxItems:20, uniqueItems:true,
+      items:{ type:"string", maxLength:1024, pattern:"^https://" } },
     researchURL: { type: "string", maxLength:1024, pattern: "^https://" },
     voltage800: {
       type: "object", additionalProperties: false, required: ["total", "reported"],

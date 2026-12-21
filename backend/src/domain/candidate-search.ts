@@ -116,6 +116,8 @@ export interface Coordinate {
 
 export interface ParkAvailability {
   readonly researchURL?: string;
+  readonly researchURLs?: readonly string[];
+  readonly verifiedTotal?: number;
   readonly knownAvailable: number;
   readonly knownUnavailable: number;
   readonly unknown: number;

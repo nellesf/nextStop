@@ -36,6 +36,12 @@ paths:
   /v1/charging-parks/availability:
     post:
       operationId: refreshDisplayedCandidateAvailability
+      parameters:
+        - name: X-NextStop-Availability-Review
+          in: header
+          required: false
+          description: Accept web citations and corrected power-qualified totals for already selected German operators.
+          schema: { type: string, enum: ['2'] }
       summary: Read park availability for a selected set of confirmed operators
       description: |
         Enabled by the demand-driven runtime. Prefer reportedAvailabilityContext from search when available.
@@ -1066,8 +1072,20 @@ components:
         knownAvailable: { type: integer, minimum: 0 }
         knownUnavailable: { type: integer, minimum: 0 }
         unknown: { type: integer, minimum: 0 }
-        total: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
         complete: { type: boolean }
+        verifiedTotal:
+          type: integer
+          minimum: 0
+          maximum: 256
+          description: Corrected qualifying count for one operator. Equals total and requires current web evidence. Zero removes that operator. The enclosing park total sums the resulting counts.
+        researchURLs:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: { type: string, format: uri, maxLength: 1024 }
+          description: All opened HTTPS sources used for this operator. The first is also in researchURL.
         researchURL:
           type: string
           format: uri

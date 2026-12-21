@@ -106,17 +106,20 @@ calls across all releases under that ID. The owner manages spending separately.
 Stop the live replay and notify the owner when the call allowance is exhausted
 or the API reports a limit. Never reset a budget on release or switch to another key to
 bypass it. Limit each [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
-request to 12 KiB of public input, six web-tool calls, 4,096 output tokens,
-512 KiB of response and 20 seconds. A call reservation is consumed even on
-failure. These technical caps do not enforce a provider-side dollar limit.
+request to 48 KiB of public site input, 12 hosted tool calls, 8,192 output
+tokens, 768 KiB of response and 32 seconds. All sites share those limits.
+The parent task deadline may shorten the request. A reservation is consumed
+even on failure. These caps do not enforce a provider-side dollar limit.
 
-Wait for publisher requests to finish. For missing or partial readings
-the worker shares ten seconds across all nearby MobiData lookups
-before one bundled review. Only OpenAI's hosted tool opens operator pages.
-An accepted model decision selects a complete API option or supplies a web
-count covering the same EVSEs. A complete decision can replace conflicting
-partial counts before filtering. See [ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging-availability-review)
-for time checks and the limits of undated counters.
+Wait for the feeds to settle. For gaps at [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
+the worker shares ten seconds across nearby MobiData lookups before one
+bundled review of up to 20 sites. The hosted tool may search beyond the
+preferred operator domains. Only hosted page actions supply web evidence.
+An API option needs a complete inventory. Additional public IDs from a
+partial response can guide research without qualifying that response for
+selection. Preserve unknown states when the evidence fails validation.
+See [ADR 0022](../adr/0022-german-live-and-park-availability.md#optional-staging-availability-review)
+for identity, timing and power checks.
 
 In the aggregate `station_research` event, compare `requested`, `reserved`, `proposed`, `verified` and
 `disagreements`. The separate `station_model_call` event contains a fixed
@@ -129,11 +132,17 @@ project billing. A disagreement records a web count inconsistent with a
 candidate API option. It does not establish which count was correct.
 The `verified` field counts accepted decisions. Physical availability may differ.
 
-Exercise an API selection, a web correction, an invalid count, a provider
-outage, a repeated poll and a refill. Compare filtered counts with the
-accepted receipts and check the numbered operator links and source list
-in iPhone results. Verify that API-only results have no web citations and
-that logs exclude secrets and raw model output.
+Exercise an API selection, an individual unknown EVSE, a changed power
+rating, complete CCS groups, a conflicting ID, an invalid group sum, a
+provider outage, a repeated poll and a refill. Compare the same register
+selection with and without `X-NextStop-Availability-Review: 2` on
+`POST /v1/charging-parks/availability`. Verify that only opted-in clients
+receive changed totals and that the free minimum uses the resulting eligible
+points. Compare free, unavailable and unknown counts by operator and park,
+including any unknown points omitted from the displayed subtotal. Use
+receipts for the same search. Record ambiguous matches separately if a
+snapshot lacks the required identity or power detail. Check source
+attribution and ensure logs exclude keys, prompts and raw responses.
 Keep full live, billing, licensing, privacy and rollback verification open
 until the corresponding evidence exists. No operator catalogue rebuild is
 needed for this pilot.

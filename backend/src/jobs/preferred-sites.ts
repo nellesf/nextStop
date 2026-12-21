@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { maximumResearchSites, siteStatusLimits, type PreferredTask } from "../application/site-status-task.js";
 import { registerCCS } from "../domain/ccs-accessory.js";
@@ -7,14 +8,14 @@ import { near } from "../domain/motorway-operator-neighbours.js";
 import { researchBrand } from "../domain/research-brands.js";
 import { registerSiteOutlets } from "../persistence/german-site-discovery.js";
 import type { PowerRegisterOutlet } from "../domain/local-site-power.js";
-import type { Alternative } from "../providers/preferred-sources/alternatives.js";
+import { registerEVSEs, type Alternative, type IdentityEvidence } from "../providers/preferred-sources/alternatives.js";
 import { fresh } from "../providers/preferred-sources/shared-page.js";
 import type { ResearchSite, SiteProposal } from "../providers/preferred-sources/types.js";
 
 export interface ResearchSources {
   reserve(signal: AbortSignal): Promise<boolean>;
   research(sites: readonly ResearchSite[], signal: AbortSignal): Promise<readonly SiteProposal[]>;
-  alternatives(rows: readonly PowerRegisterOutlet[], brand:ResearchSite["brand"], signal:AbortSignal): Promise<readonly Alternative[]>;
+  alternatives(rows: readonly PowerRegisterOutlet[], brand:ResearchSite["brand"], signal:AbortSignal): Promise<readonly Alternative[] | {options:readonly Alternative[]; evidence:readonly IdentityEvidence[]}>;
   report?(counts: { reserved: boolean; requested: number; proposed: number; verified: number; disagreements: number }): void;
 }
 
@@ -24,6 +25,7 @@ interface Candidate {
   pointIds: string[];
   alternatives: readonly Alternative[];
   sameAddress: boolean;
+  powers: number[];
 }
 
 // Reconstruct public equipment here. Never send a search, coordinates, keys,
@@ -33,7 +35,7 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   const local = await registerSiteOutlets(pool, { projectionId, anchorLocationId: anchor });
   const first = local.find(row => row.location === anchor);
   if (!first || local.length > maximumLocalSiteOutlets || !first.street || !first.city ||
-      !first.number || !/^\d{5}$/u.test(first.postal)) return;
+      !/^\d{5}$/u.test(first.postal)) return;
   const brand = researchBrand(first.operator);
   if (!brand) return;
   const rows = local.filter(row => row.connectors.some(c => c.sourceValue === registerCCS &&
@@ -41,22 +43,30 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   if (!rows.includes(first) || rows.some(row=>row.postal!==first.postal || row.city!==first.city)) return;
   const keys = rows.flatMap(row => row.key ? [row.key] : []);
   const numbers = new Set(brand === "shell" ? rows.flatMap(row => /^(\d{6,12})_/u.exec(row.name)?.[1] ?? []) : []);
-  const sameAddress = first.number !== "0" && rows.every(row=>row.street===first.street && row.number===first.number);
+  const sameAddress = !!first.number && first.number !== "0" && rows.every(row=>row.street===first.street && row.number===first.number);
   if (new Set(keys).size !== keys.length || numbers.size > 1 ||
       (!sameAddress && rows.some(row=>!near(row,first,1)))) return;
-  const alternatives = (await sources.alternatives(rows,brand,signal).catch(()=>[])).filter(option =>
+  const nearby = await sources.alternatives(rows,brand,signal).catch(()=>[]);
+  const evidence = "evidence" in nearby ? nearby.evidence.filter(item=>fresh(Date.parse(item.fetchedAt),+now())) : [];
+  const alternatives = ("options" in nearby ? nearby.options : nearby).filter(option =>
     fresh(Date.parse(option.fetchedAt),+now()) && option.outlets.length===rows.length &&
     option.outlets.every(outlet=>Date.parse(outlet.observedAt)<=Date.parse(option.fetchedAt) &&
       Number.isSafeInteger(outlet.powerKW) && outlet.powerKW>0));
   const options = alternatives.map(({operator,address,city,postalCode,meters,outlets})=>({
     operator,address,city,postalCode,meters,powerKW:outlets.map(o=>o.powerKW).sort((a,b)=>a-b),
+    outlets:outlets.flatMap(({evseId,powerKW,state})=>evseId ? [{evseId,powerKW,state}] : []),
     free:outlets.filter(o=>o.state==="available").length,blocked:outlets.filter(o=>o.state==="unavailable").length,
     unknown:outlets.filter(o=>o.state==="unknown").length,
   }));
-  const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number,
+  const site: ResearchSite = { key: "s" + index, brand, street: first.street, houseNumber: first.number ?? "",
+    operator:first.operator,register:registerEVSEs(rows),
+    evidence:evidence.flatMap(item=>item.outlets.map(({evseId,powerKW,state})=>({evseId,powerKW,state}))),
     ...(numbers.size ? {stationNumber:[...numbers][0]!} : {}),
     city: first.city, postalCode: first.postal, powerKW: rows.map(row => row.power).sort((a,b) => a-b), options };
-  return {key,site,pointIds:rows.map(row => row.id),alternatives,sameAddress};
+  return {key,site,pointIds:rows.map(row => row.id),powers:rows.map(row=>row.power),alternatives,
+    sameAddress:sameAddress && !rows.some(row=>row.directional) && local.every(row=>
+      rows.includes(row) || !near(first,row,germanLiveSiteMatchRadiusMeters) ||
+      !row.connectors.some(c=>c.sourceValue===registerCCS))};
 }
 
 async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sources: ResearchSources,
@@ -74,21 +84,40 @@ async function collect(pool: Pool, task: PreferredTask, keys: Set<string>, sourc
   const reserved = await sources.reserve(signal).catch(() => false);
   const proposals = reserved ? await sources.research(candidates.map(item=>item.site),signal).catch(()=>[]) : [];
   let disagreements = 0;
-  for (const {key,site,pointIds,alternatives,sameAddress} of candidates) {
+  for (const {key,site,pointIds,powers,alternatives,sameAddress} of candidates) {
     const matches = proposals.filter(p=>p.key===site.key);
     const proposal = matches[0];
     if (!proposal || matches.length!==1) continue;
-    const {web,choice} = proposal;
-    if (web && choice===null && sameAddress && web.total===pointIds.length && fresh(Date.parse(web.observedAt),+now())) {
+    const {web,choice,updates} = proposal;
+    if (updates?.length && !web) {
+      // Only a vetted, one-to-one inventory can supply the other states.
+      // Without one, the API can still patch directly identified register points.
+      const bases=alternatives.filter(o=>updates.every(u=>o.outlets.some(p=>p.evseId===u.evseId)));
+      const option = choice===null ? (bases.length===1 ? bases[0] : undefined) : alternatives[choice];
+      const outlets = option?.outlets;
+      if ((choice!==null || option) && (!option || !outlets || !fresh(Date.parse(option.fetchedAt),+now()) ||
+          !outlets.every(o=>o.evseId) || new Set(outlets.map(o=>o.evseId)).size!==pointIds.length ||
+          !updates.every(u=>outlets.some(o=>o.evseId===u.evseId)))) continue;
+      const urls=[...new Set(updates.map(u=>u.url))];
+      const observedAt=new Date(Math.min(...updates.map(u=>Date.parse(u.observedAt)))).toISOString();
+      if (!fresh(Date.parse(observedAt),+now()) || !updates.every(u=>fresh(Date.parse(u.observedAt),+now()))) continue;
+      replies.set(key,{pointIds,source:site.brand,qualityTier:"web",status:{
+        url:urls[0],urls,updates,observedAt,powerKW:powers,originalPowers:powers,
+        fetchedAt:now().toISOString(),contentHash:createHash("sha256").update(JSON.stringify(updates)).digest("hex"),
+        ...(option && {base:{outlets,fetchedAt:option.fetchedAt,contentHash:option.contentHash,
+          locationId:option.locationId,providerId:option.providerId,sourceUrl:option.sourceUrl}}),
+      }});
+    } else if (web && choice===null && sameAddress && (web.total===pointIds.length || web.groups?.length) &&
+        fresh(Date.parse(web.observedAt),+now())) {
       if (site.options.some(o=>o.free>web.free || o.blocked>web.total-web.free)) disagreements++;
       replies.set(key,{pointIds,source:site.brand,qualityTier:"web",status:{...web,
-        fetchedAt:now().toISOString(),powerKW:site.powerKW}});
+        fetchedAt:now().toISOString(),powerKW:powers,originalPowers:powers}});
     } else if (!web && choice!==null) {
       const item=alternatives[choice], option=site.options[choice];
       if (!item || !option || option.unknown!==0 || option.free+option.blocked!==pointIds.length ||
           !fresh(Date.parse(item.fetchedAt),+now())) continue;
       replies.set(key,{pointIds,source:site.brand,qualityTier:"reviewed_api",status:{total:pointIds.length,
-        free:option.free, powerKW:option.powerKW, fetchedAt:item.fetchedAt, providerId:item.providerId,
+        free:option.free, powerKW:option.powerKW, originalPowers:powers, outlets:item.outlets, fetchedAt:item.fetchedAt, providerId:item.providerId,
         locationId:item.locationId,contentHash:item.contentHash,sourceUrl:item.sourceUrl,
         observedAt:new Date(Math.max(...item.outlets.map(o=>Date.parse(o.observedAt)))).toISOString()}});
     }

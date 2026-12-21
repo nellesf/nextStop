@@ -10,8 +10,8 @@ const jet: ResearchSite = {
 };
 const page = "https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39";
 const web = {url:page,free:6,total:8,streetAddress:"Lochfelbenstr. 39",city:"Günzburg",postalCode:"89312",
-  label:"6/8 frei",publishedAt:null};
-const claim = {key:jet.key,choice:null,web};
+  label:"6/8 frei",publishedAt:null,live:true,groups:[]};
+const claim = {key:jet.key,choice:null,web,updates:[]};
 const testKey = "test-key-not-for-network";
 
 function envelope(sites: unknown[], sources: string[] = [page], citations: string[] = []) {
@@ -29,7 +29,7 @@ function research(response: Response, sites: ResearchSite[] = [jet]) {
   return researchSites(sites, new AbortController().signal, testKey, () => Promise.resolve(response));
 }
 
-void test("one bounded web search request for all seven operators, only public station fields and scoped domains", async () => {
+void test("one bounded web search request for all seven operators, public station fields and preferred domains", async () => {
   const brands: ResearchSite["brand"][] = ["jet", "ewe", "enbw", "ionity", "aral", "shell", "allego"];
   const sites = brands.map((brand, i) => ({ ...jet, key: "s" + i, brand, route: "private-trip", id: "database-id", registerKeys: ["do-not-send"] }));
   const requests: Request[] = [];
@@ -54,18 +54,16 @@ void test("one bounded web search request for all seven operators, only public s
   };
   assert.equal(body.store, false);
   assert.equal(body.model, "gpt-6-luna");
-  assert.equal(body.max_tool_calls, 6);
-  assert.equal(body.max_output_tokens, 4096);
+  assert.equal(body.max_tool_calls, 12);
+  assert.equal(body.max_output_tokens, 8192);
   assert.equal(body.text.format.strict, true);
   assert.equal(body.text.format.type, "json_schema");
   assert.deepEqual(body.include, ["web_search_call.action.sources"]);
   assert.deepEqual(body.tools, [{
-    type: "web_search", search_context_size: "low", external_web_access: true,
-    filters: { allowed_domains: [
-      "www.jet.de", "www.ewe-go.de", "www.enbw.com", "www.ionity.eu", "maps.ionity.eu",
-      "www.aral.de", "tankstelle.aral.de", "find.shell.com", "www.allego.eu",
-    ] },
+    type: "web_search", search_context_size: "medium", external_web_access: true,
   }]);
+  assert.match(body.input,/www\.ionity\.eu/u);
+  assert.doesNotMatch(text,/allowed_domains/u);
   assert.deepEqual((JSON.parse(body.input) as { sites: unknown[] }).sites,
     brands.map((brand, i) => ({ ...jet, brand, key: "s" + i, ...(brand==="jet" && {hint:page}) })));
 });
@@ -96,7 +94,7 @@ void test("an opened live count must be recent and clearly name the free fractio
 void test("model can select only an offered complete alternative",async ()=>{
   const option={operator:"JET",address:"Lochfelbenstr. 39",postalCode:"89312",city:"Günzburg",
     meters:0,powerKW:jet.powerKW,free:7,blocked:1,unknown:0};
-  const proposed={key:"s0",choice:0,web:null};
+  const proposed={key:"s0",choice:0,web:null,updates:[]};
   const choose=(choice:unknown,unknown=0)=>research(Response.json(envelope([{...proposed,choice}],[])),
     [{...jet,options:[{...option,unknown}]}]);
   assert.deepEqual(await choose(0),[{key:"s0",choice:0}]);
@@ -152,7 +150,7 @@ void test("no spend for cancelled, disabled, oversize or ambiguous input, caller
   };
   for (const sites of [
     [], [jet, jet], Array.from({ length: 21 }, (_, i) => ({ ...jet, key: "s" + i })),
-    [{ ...jet, street: "ü".repeat(researchLimits.inputBytes / 2) }], [{ ...jet, key: "user-identity" }],
+    [{ ...jet, street: "ü".repeat(researchLimits.inputBytes) }], [{ ...jet, key: "user-identity" }],
     [{ ...jet, powerKW: [NaN] }], [{ ...jet, postalCode: "unknown" }],
   ]) assert.deepEqual(await researchSites(sites, controller.signal, testKey, fetcher), []);
   assert.deepEqual(await researchSites([jet], controller.signal, "", fetcher), []);
@@ -199,4 +197,49 @@ void test("HTTP 429 distinguishes billing from throttling without logging provid
   assert.equal(calls,4);
   assert.deepEqual(events,["quota","rate_limit","unclassified","unclassified"].map(rejection =>
     ({outcome:"rejected",httpStatus:429,rejection})));
+});
+
+void test("Friedberg can use an opened third party page for a single unknown public ID", async () => {
+  const url="https://www.ladestopp.de/ladestation/friedberg/DE%2AIOY%2AE217907";
+  const point={evseId:"DEIOYE217907",powerKW:350,state:"unknown" as const};
+  const site:ResearchSite={...jet,brand:"ionity",street:"Winterbruckenweg",houseNumber:"66",city:"Friedberg",
+    postalCode:"86316",powerKW:[350,400],register:[point]};
+  const update={...point,url,evseId:"DE*IOY*E217907",state:"available",label:"Verfügbar",
+    live:true,publishedAt:null,equipment:null};
+  const attempt=(updates:unknown[],opened=[url])=>research(Response.json(envelope([
+    {key:"s0",web:null,choice:null,updates}],opened)),[site]);
+  const result=await attempt([update]);
+  assert.equal(result[0]?.updates?.[0]?.evseId,point.evseId);
+  assert.equal(result[0]?.updates?.[0]?.url,url);
+  assert.deepEqual(await attempt([update],[]),[]);
+  assert.deepEqual(await attempt([update,update]),[]);
+  for (const diff of [{evseId:"DE*IOY*E217999"},{state:"unavailable"},{label:"Nicht verfügbar"},
+    {powerKW:200},{publishedAt:"2026-01-01T00:00:00Z"},{live:false}]) {
+    assert.deepEqual(await attempt([{...update,...diff}]),[]);
+  }
+  assert.equal((await attempt([{...update,powerKW:200,equipment:"CCS 200 kW"}]))[0]?.updates?.[0]?.powerKW,200);
+});
+
+void test("a changed capacity needs a complete current breakdown by CCS rating",async()=>{
+  const url="https://app.pumpapp.co/de/ladestation-jet-guenzburg/123";
+  const group={powerKW:300,total:4,free:2,equipment:"CCS 300 kW",label:"2/4 frei"};
+  const changed={...web,url,total:4,free:2,label:"2 von 4 frei",groups:[group]};
+  const attempt=(groups:unknown[])=>research(Response.json(envelope([{...claim,web:{...changed,groups}}],[url])));
+  assert.deepEqual((await attempt([group]))[0]?.web?.groups,[{powerKW:300,total:4,free:2}]);
+  for(const rows of [[],[group,group],[{...group,equipment:"AC 300 kW"}],[{...group,free:3}],
+    [{...group,total:3}],[{...group,equipment:"CCS 350 kW"}]]) assert.deepEqual(await attempt(rows),[]);
+});
+
+void test("station facts include only validated public IDs, never internal DB IDs or raw observations",async()=>{
+  const evseId="DEIOYE123456";
+  const site={...jet,register:[{evseId,powerKW:300,uuid:"private-row",native:"opaque"}]};
+  let body="";
+  const send=(evseId:string)=>researchSites([{...site,register:[{...site.register[0]!,evseId}]}],
+    new AbortController().signal,testKey,(_,init)=>{body=typeof init?.body==="string" ? init.body : "";return Promise.resolve(Response.json(envelope([])));});
+  await send(evseId);
+  assert.match(body,/DEIOYE123456/u);
+  assert.doesNotMatch(body,/private-row|opaque/u);
+  body="";
+  await send("unverified local ID");
+  assert.equal(body,"");
 });

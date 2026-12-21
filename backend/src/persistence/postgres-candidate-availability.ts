@@ -20,6 +20,9 @@ import { availabilityLimits, InvalidAvailabilityContextError, type AvailabilityC
 
 export interface AvailabilityRow {
   readonly researchURL?: string;
+  readonly researchURLs?: readonly string[];
+  readonly verifiedTotal?: number;
+  readonly researchStates?: readonly {evseId:string|null; state:string}[];
   readonly researchAnchor?: string;
   readonly researchPoints?: string[];
   readonly targets?: SiteStatusTarget[];
@@ -46,7 +49,7 @@ function availability(rows: readonly AvailabilityRow[], context: AvailabilityCon
   let voltage800 = 0, reported800 = 0;
   let observed = Infinity, staleReport = Infinity, validUntil = context.expiresAt;
   for (const row of rows) {
-    if (row.total < 1 || row.knownAvailable + row.knownUnavailable > row.total) throw new InvalidAvailabilityContextError();
+    if (row.total < 0 || (row.total===0 && row.verifiedTotal!==0) || row.knownAvailable + row.knownUnavailable > row.total) throw new InvalidAvailabilityContextError();
     total += row.total;
     knownAvailable += row.knownAvailable;
     knownUnavailable += row.knownUnavailable;
@@ -60,7 +63,9 @@ function availability(rows: readonly AvailabilityRow[], context: AvailabilityCon
   }
   const unknown = total - knownAvailable - knownUnavailable;
   return { knownAvailable, knownUnavailable, unknown, total, complete: unknown === 0,
-    ...(rows.length===1 && rows[0]?.researchURL && {researchURL:rows[0].researchURL}),
+    ...(rows.length===1 && rows[0]?.researchURL && {researchURL:rows[0].researchURL,
+      ...(rows[0].researchURLs && {researchURLs:rows[0].researchURLs}),
+      ...(rows[0].verifiedTotal!==undefined && {verifiedTotal:rows[0].verifiedTotal})}),
     ...(voltage800 > 0 && { voltage800: { total: voltage800, reported: reported800 } }),
     ...(Number.isFinite(staleReport) ? { staleReportAt: new Date(staleReport).toISOString() } : {}),
     ...(context.germanStatusPolicy === "lastReported" && Number.isFinite(observed) ? { validUntil: new Date(validUntil).toISOString() } : {}),
@@ -339,6 +344,12 @@ SELECT ${scoped ? `coalesce((SELECT jsonb_agg(q.target ORDER BY q.target) FROM s
     WHERE q.id=candidate.id AND q.operator_name=candidate.operator_name),'[]'::jsonb) AS targets,` : ""}
   ${research ? `(SELECT min(r.location_id::text) FROM register_memberships r
       WHERE r.id=candidate.id AND r.operator_name=candidate.operator_name) AS "researchAnchor",
+    (SELECT jsonb_agg(jsonb_build_object('evseId',
+        CASE WHEN r.evse_key LIKE 'canonical:%' THEN substr(r.evse_key,11) END,
+        'state',CASE WHEN s.possible_shared_site IS NULL THEN coalesce(s.state,'unknown') ELSE 'unknown' END)
+        ORDER BY r.charging_point_id)
+      FROM register_memberships r JOIN selected_evses s USING (id,evse_key,operator_name)
+      WHERE r.id=candidate.id AND r.operator_name=candidate.operator_name) AS "researchStates",
     ARRAY(SELECT DISTINCT r.charging_point_id FROM register_memberships r
       WHERE r.id=candidate.id AND r.operator_name=candidate.operator_name ORDER BY r.charging_point_id) AS "researchPoints",` : ""}
   candidate.id, candidate.operator_name AS "operatorName", candidate.total, candidate."swissObservedAt", candidate."swissEVSEKey",

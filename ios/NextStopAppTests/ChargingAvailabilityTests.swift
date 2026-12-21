@@ -381,12 +381,21 @@ final class ChargingAvailabilityTests: XCTestCase {
     let allowed = [
       "www.jet.de", "www.ewe-go.de", "www.enbw.com", "www.ionity.eu", "maps.ionity.eu",
       "www.aral.de", "tankstelle.aral.de", "find.shell.com", "www.allego.eu",
-    ].map { "https://\($0)/station/123" }
+      "ladestopp.de", "www.pumpapp.co",
+    ].map { "https://\($0)/station/123" } + [
+      "https://ladestopp.de/G%C3%BCnzburg/DE%2AJET%2AE12", "https://pumpapp.co/DE*JET*E12",
+    ]
     let malformed: [Any] = [
       42, NSNull(), ["href": allowed[0]], "javascript:alert(1)", "http://www.jet.de/",
       "https://www.jet.de.bad.invalid/", "https://notallowed@www.jet.de/",
       "https://www.jet.de:8443/", "https://www.jet.de/?tracking", "https://www.jet.de/#section",
       "https://www.jet.de@bad.invalid/", "https://www%2ejet.de/", "//www.jet.de/123",
+      "https://127.0.0.1/a", "https://[::1]/a", "https://localhost/a", "https://10.2.3.4/a",
+      "https://intranet.local/a", "https://a.internal/a", "https://a.invalid/a",
+      "https://a.example.com/a", "https://a.test/", "https://a..de/a", "https://-a.de/a",
+      "https://ladestopp.de/../a", "https://ladestopp.de/x/%2E%2e/a", "https://ladestopp.de/a%2Fb",
+      "https://xn--pumpp-123.de/x", "https://ladestopp.de/", "https://ladestopp.de/x%5ca", "https://ladestopp.de//a", "https://ladestopp.de/%0d%0a",
+      "https://ladestopp.de/%252Fa", "https://ladestopp.de/" + String(repeating: "a", count: 1_024),
     ]
     for sample in allowed.map({ $0 as Any }) + malformed {
       let json = mutateAvailability(try fixture.responseObject()) { $0["researchURL"] = sample }
@@ -396,8 +405,94 @@ final class ChargingAvailabilityTests: XCTestCase {
         load: { _ in (data, response(status: 200)) })
       let batch = try await service.fetchAvailability(context: "context", candidates: fixture.selection)
       let expected = allowed.first { $0 == sample as? String }
-      XCTAssertEqual(batch.singleOperatorSources[fixture.result.id]?.absoluteString, expected)
+      XCTAssertEqual(batch.singleOperatorSources[fixture.result.id]?.first?.absoluteString, expected)
       XCTAssertEqual(batch.candidates[fixture.result.id]?.knownAvailableCount, 2)
+    }
+  }
+
+  func testReviewedTotalNeedsACompleteReadingAndAtLeastOneValidSource() async throws {
+    let fixture = try Fixture()
+    let sources = ["https://ladestopp.de/station/42", "https://www.pumpapp.co/station/42"]
+    func decode(_ count: Int, urls: [String], verified: Int?, unknown: Int = 0) async throws
+      -> ChargingAvailabilityBatch
+    {
+      let json = mutateAvailability(try fixture.responseObject()) { value in
+        value["total"] = count
+        value["verifiedTotal"] = verified
+        value["knownAvailable"] = count - unknown
+        value["unknown"] = unknown
+        value["complete"] = unknown == 0
+        if count == 0 { value["observedAt"] = nil }
+        value["researchURL"] = urls.first
+        value["researchURLs"] = urls
+      }
+      let data = try JSONSerialization.data(withJSONObject: json)
+      let service = HTTPChargingAvailabilityService(
+        baseURL: URL(string: "https://example.invalid"), accessTokenProvider: TokenProvider(),
+        load: { request in
+          XCTAssertEqual(request.value(forHTTPHeaderField: "X-NextStop-Availability-Review"), "2")
+          return (data, response(status: 200))
+        })
+      return try await service.fetchAvailability(context: "context", candidates: fixture.selection)
+    }
+    for count in [0, 2, 6, 256] {
+      let batch = try await decode(count, urls: sources, verified: count)
+      XCTAssertEqual(batch.singleOperatorSources[fixture.result.id]?.map(\.absoluteString), sources)
+      XCTAssertEqual(batch.singleVerifiedTotals[fixture.result.id], count)
+      XCTAssertEqual(batch.candidates[fixture.result.id]?.knownAvailableCount, count)
+    }
+    let invalid: [(Int, [String], Int?, Int)] = [
+      (6, [], 6, 0), (6, ["https://127.0.0.1/"], 6, 0), (6, sources, nil, 0),
+      (6, sources, 5, 0), (6, sources, 6, 1), (257, sources, 257, 0), (0, sources, nil, 0),
+      (6, Array(repeating: sources[0], count: 21), 6, 0),
+    ]
+    for (count, urls, verified, unknown) in invalid {
+      do {
+        _ = try await decode(count, urls: urls, verified: verified, unknown: unknown)
+        XCTFail("Unverified capacity must not override a registered selection")
+      } catch let error as ChargingAvailabilityError { XCTAssertEqual(error, .invalidResponse) }
+    }
+  }
+
+  func testChangedMixedTotalRequiresAnExactOperatorBreakdown() async throws {
+    let fixture = try Fixture()
+    let selection = ChargingAvailabilitySelection(
+      id: fixture.result.id, operatorNames: ["Confirmed", "Missing"], expectedChargingPoints: 6)
+    let url = "https://ladestopp.de/station/42"
+    let aggregate: [String: Any] = [
+      "knownAvailable": 1, "knownUnavailable": 1, "unknown": 0, "total": 2,
+      "complete": true, "observedAt": fixture.now.ISO8601Format(),
+    ]
+    let removed: [String: Any] = [
+      "knownAvailable": 0, "knownUnavailable": 0, "unknown": 0, "total": 0,
+      "complete": true, "verifiedTotal": 0, "researchURLs": [url],
+    ]
+    for corrected in [true, false] {
+      let body = mutateCandidate(try fixture.responseObject()) { candidate in
+        candidate["operatorNames"] = selection.operatorNames
+        candidate["availability"] = aggregate
+        if corrected {
+          candidate["operators"] = [
+            ["operatorName": "Confirmed", "availability": removed],
+            ["operatorName": "Missing", "availability": aggregate],
+          ]
+        }
+      }
+      let data = try JSONSerialization.data(withJSONObject: body)
+      let service = HTTPChargingAvailabilityService(
+        baseURL: URL(string: "https://example.invalid"), accessTokenProvider: TokenProvider(),
+        load: { _ in (data, response(status: 200)) })
+      do {
+        let batch = try await service.fetchAvailability(context: "context", candidates: [selection])
+        XCTAssertTrue(corrected)
+        XCTAssertEqual(batch.operators[selection.id]?["Confirmed"]?.verifiedTotal, 0)
+        XCTAssertNil(batch.operators[selection.id]?["Missing"]?.verifiedTotal)
+        XCTAssertEqual(batch.candidates[selection.id]?.totalCount, 2)
+        XCTAssertTrue(batch.singleVerifiedTotals.isEmpty)
+      } catch let error as ChargingAvailabilityError {
+        XCTAssertFalse(corrected)
+        XCTAssertEqual(error, .invalidResponse)
+      }
     }
   }
 
@@ -413,7 +508,7 @@ final class ChargingAvailabilityTests: XCTestCase {
     let urls = ["one", "two", "three"].map { URL(string: "https://www.jet.de/\($0)")! }
     func cited(_ index: Int) throws -> RideAvailabilityReading {
       var reading = try first.reading(free: 0, occupied: 4, total: 4)
-      reading.researchURL = urls[index]
+      reading.researchURLs = [urls[index]]
       return reading
     }
     let readings = [
@@ -530,8 +625,8 @@ final class ChargingAvailabilityTests: XCTestCase {
     XCTAssertEqual(decoded.refresh(for: selection.id).retryAfterSeconds, 12)
     let rows = try XCTUnwrap(decoded.operators[selection.id])
     XCTAssertTrue(decoded.singleOperatorSources.isEmpty)
-    XCTAssertEqual(rows["Confirmed"]?.researchURL?.absoluteString, "https://www.allego.eu/stations/example")
-    XCTAssertNil(rows["Missing"]?.researchURL)
+    XCTAssertEqual(rows["Confirmed"]?.researchURLs.first?.absoluteString, "https://www.allego.eu/stations/example")
+    XCTAssertNil(rows["Missing"]?.researchURLs.first)
     XCTAssertEqual(rows["Confirmed"]?.value.staleReportAt, fixture.now)
     XCTAssertEqual(rows["Confirmed"]?.value.voltage800, Voltage800Counts(total: 3, reported: 2))
     XCTAssertNil(rows["Missing"]?.value.voltage800)

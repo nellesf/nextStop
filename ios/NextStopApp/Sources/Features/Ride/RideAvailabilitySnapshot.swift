@@ -35,24 +35,25 @@ struct RideAvailabilitySnapshot: Sendable {
         let summary = candidate.park.operatorChargingPoints.first(where: { $0.name == operatorName }
         )
       else { continue }
-      let count = summary.chargingPointCount
+      let count = result.chargingPointCount(for: summary, in: candidate.id)
+      guard count > 0 else { continue }
       total += count
       let value: ParkAvailability
       let expiry: Date?
-      let source: URL?
+      let references: [URL]
       if outcome.availabilityContext != nil {
         let selection = ChargingAvailabilitySelection(
-          id: candidate.id, operatorNames: [operatorName], expectedChargingPoints: count)
+          id: candidate.id, operatorNames: [operatorName], expectedChargingPoints: summary.chargingPointCount)
         guard let reading = outcome.initialReading(for: selection) else { continue }
         value = reading.value
         expiry = reading.expiresAt
-        source = reading.researchURL
+        references = reading.researchURLs
       } else {
         // A legacy park snapshot can identify an operator only if it owns this whole park.
         guard count == candidate.park.chargingPointCount else { continue }
         value = candidate.park.availability
         expiry = value.effectiveExpiry
-        source = nil
+        references = []
       }
       guard value.totalCount == count,
         value.knownAvailableCount >= 0, value.knownAvailableCount <= count,
@@ -67,7 +68,7 @@ struct RideAvailabilitySnapshot: Sendable {
       available += value.knownAvailableCount
       unavailable += value.knownUnavailableCount
       if value.unknownCount < count, let observed = value.lastLiveObservationAt {
-        if let source, !sources.contains(source) { sources.append(source) }
+        for source in references where !sources.contains(source) { sources.append(source) }
         observations.append(observed)
         deadlines.append(expiry)
         hasReportedValidity = hasReportedValidity || value.validUntil != nil

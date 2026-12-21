@@ -133,6 +133,9 @@ export function createCloudGateway(dependencies: GatewayDependencies): FastifyIn
         // Drop all caller forwarding, IAM, tracing, cookie and hop-by-hop headers.
         if (request.headers.authorization !== undefined) headers.Authorization = request.headers.authorization;
         if (request.headers["content-type"] !== undefined) headers["Content-Type"] = request.headers["content-type"];
+        if (route.path === "/v1/charging-parks/availability" && request.headers["x-nextstop-availability-review"]==="2") {
+          headers["X-NextStop-Availability-Review"]="2";
+        }
         const body = request.body === undefined ? undefined : Buffer.isBuffer(request.body) ? request.body : undefined;
         const response = await transport(`${origin}${route.targetPath ?? route.path}`, { method: request.method,
           headers, ...(body === undefined ? {} : { body }), redirect: "error",

@@ -1,6 +1,6 @@
 import { createCallBudget } from "./providers/preferred-sources/budget.js";
 import { researchSites } from "./providers/preferred-sources/openai.js";
-import { alternatives } from "./providers/preferred-sources/alternatives.js";
+import { alternatives, identityEvidence } from "./providers/preferred-sources/alternatives.js";
 import type { ResearchSources } from "./jobs/preferred-sites.js";
 import { GermanSiteStatusClient } from "./providers/mobilithek/site-status.js";
 import { publishSiteStatus } from "./jobs/site-status.js";
@@ -62,7 +62,9 @@ function researchSources(): ResearchSources | undefined {
     alternatives: async (rows,brand,signal) => {
       const center = rows[0];
       if (!center || signal.aborted) return [];
-      return alternatives(rows,brand,await german.discover(center,signal));
+      const nearby=await german.discover(center,signal);
+      const options=await alternatives(rows,brand,nearby);
+      return { options, evidence:options.length ? [] : await identityEvidence(rows,brand,nearby) };
     },
     report: counts => process.stdout.write(JSON.stringify({event:"station_research",...counts}) + "\n"),
   };

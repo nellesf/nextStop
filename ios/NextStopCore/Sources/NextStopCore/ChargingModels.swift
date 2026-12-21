@@ -445,6 +445,32 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
   public let isPreferredOperatorGroup: Bool
   public let eligibleOperatorNames: Set<String>?
   private let originalPlaceLookupCandidates: [EnrichedChargingParkCandidate]?
+  /// Ride-local capacity evidence. The registered park, its signed lookup and Maps identity never change.
+  private(set) var verifiedTotals: [UUID: [String: Int]]?
+
+  public func chargingPointCount(for summary: OperatorChargingPointSummary, in candidateID: UUID)
+    -> Int
+  {
+    verifiedTotals?[candidateID]?[summary.name] ?? summary.chargingPointCount
+  }
+
+  public func applyingVerifiedTotals(_ totals: [UUID: [String: Int]]) -> Self {
+    guard !totals.isEmpty else { return self }
+    var selected: [UUID: [String: Int]] = [:]
+    for candidate in candidates {
+      for summary in candidate.park.operatorChargingPoints {
+        guard eligibleOperatorNames?.contains(summary.name) ?? true,
+          let value = totals[candidate.id]?[summary.name], (0...256).contains(value),
+          value != summary.chargingPointCount
+        else { continue }
+        selected[candidate.id, default: [:]][summary.name] = value
+      }
+    }
+    guard !selected.isEmpty else { return self }
+    var result = self
+    result.verifiedTotals = selected
+    return result
+  }
 
   public var candidates: [EnrichedChargingParkCandidate] {
     [candidate] + relatedCandidates
@@ -472,9 +498,12 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
 
   public var operatorChargingPoints: [RouteSearchOperatorSummary] {
     var counts: [String: Int] = [:]
-    for summary in candidates.flatMap(\.park.operatorChargingPoints) {
-      guard eligibleOperatorNames?.contains(summary.name) ?? true else { continue }
-      counts[summary.name, default: 0] += summary.chargingPointCount
+    for candidate in candidates {
+      for summary in candidate.park.operatorChargingPoints {
+        guard eligibleOperatorNames?.contains(summary.name) ?? true else { continue }
+        let count = chargingPointCount(for: summary, in: candidate.id)
+        if count > 0 { counts[summary.name, default: 0] += count }
+      }
     }
     return counts.map {
       RouteSearchOperatorSummary(name: $0.key, chargingPointCount: $0.value)
@@ -501,10 +530,11 @@ public struct RouteSearchResult: Identifiable, Hashable, Codable, Sendable {
       let availability = candidate.park.availability
       let retainedCount = candidate.park.operatorChargingPoints
         .filter { eligibleOperatorNames?.contains($0.name) ?? true }
-        .reduce(0) { $0 + $1.chargingPointCount }
+        .reduce(0) { $0 + chargingPointCount(for: $1, in: candidate.id) }
       // The source has no per-operator live breakdown. Never attribute a removed operator's
       // availability or observation time to the remaining EVSEs.
-      let completePark = retainedCount == candidate.park.chargingPointCount
+      let completePark =
+        verifiedTotals?[candidate.id] == nil && retainedCount == candidate.park.chargingPointCount
       return (
         knownAvailableCount: completePark ? availability.knownAvailableCount : 0,
         knownUnavailableCount: completePark ? availability.knownUnavailableCount : 0,

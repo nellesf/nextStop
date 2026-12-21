@@ -2,18 +2,14 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { maximumResearchSites, siteStatusLimits, type SiteStatusDispatch } from "../application/site-status-task.js";
 import type { AvailabilityContext } from "../application/candidate-availability.js";
-import { sourceURL } from "../providers/preferred-sources/pages.js";
-import { fresh } from "../providers/preferred-sources/shared-page.js";
+import { reviewedReading } from "./reviewed-reading.js";
 import { researchBrand } from "../domain/research-brands.js";
 import type { AvailabilityRow } from "./postgres-candidate-availability.js";
 
 const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
-interface Reply {
+interface Reply extends Record<string,unknown> {
   pending?: boolean;
-  pointIds?: string[];
-  source?: string;
-  qualityTier?: string;
-  status?: { url?:string; contentHash?:string; powerKW?:number[]; free: number; total: number; fetchedAt: string; observedAt?: string };
+  status?: { fetchedAt?: string };
 }
 
 function needsPage(row: AvailabilityRow) {
@@ -21,31 +17,13 @@ function needsPage(row: AvailabilityRow) {
     row.researchPoints?.length === row.total && researchBrand(row.operatorName)!==undefined;
 }
 
-function withReply(row: AvailabilityRow, reply: Reply, now: Date, minKW:number): AvailabilityRow {
-  const { status, pointIds } = reply;
-  const brand = researchBrand(row.operatorName);
-  // Never finish filtering early on a page aggregate while a publisher
-  // request could still deliver individual occupied or conflicting points.
+function withReply(row: AvailabilityRow, reply: Reply, now: Date, context: AvailabilityContext): AvailabilityRow {
   if (!needsPage(row) || row.unresolvedSitePending) return row;
-  if (reply.pending || (status && Date.parse(status.fetchedAt) > +now)) {
+  const fetched=Date.parse(reply.status?.fetchedAt ?? "");
+  if (reply.pending || (fetched>+now && fetched<=+now+siteStatusLimits.clockSkewMilliseconds)) {
     return { ...row, siteRefreshPending: true, unresolvedSitePending: true };
   }
-  // A review is an atomic decision on this exact outlet set. Never add a
-  // website count to the known subset. A fresh review can correct the feed.
-  if (!status || !brand || reply.source !== brand ||
-      !Array.isArray(pointIds) || !row.researchPoints || pointIds.length !== row.total ||
-      new Set(pointIds).size !== row.total || pointIds.some((id,i) => id !== row.researchPoints?.[i]) ||
-      !Array.isArray(status.powerKW) || status.powerKW.length!==row.total ||
-      status.powerKW.some(power=>!Number.isSafeInteger(power) || power<minKW) ||
-      !/^[a-f0-9]{64}$/u.test(status.contentHash ?? "") || !fresh(Date.parse(status.fetchedAt),+now) ||
-      status.total !== row.total || !Number.isSafeInteger(status.free) || status.free<0 || status.free>status.total) return row;
-  const observed = Date.parse(status.observedAt ?? "");
-  if (!Number.isFinite(observed) || observed > Date.parse(status.fetchedAt)+10_000) return row;
-  const web = reply.qualityTier==="web";
-  const url = web ? sourceURL(brand,status.url) : undefined;
-  if (web ? !url || !fresh(observed,+now) : reply.qualityTier!=="reviewed_api") return row;
-  return { ...row, knownAvailable: status.free, knownUnavailable: status.total - status.free,
-    ...(url && {researchURL:url}), observedAt:new Date(observed),staleReportAt:null };
+  return reviewedReading(row,reply,now,context.minimumPowerKW,context.acceptsReview===true) ?? row;
 }
 
 /** A signed search reuses each site's reply across polls and replacement pages.
@@ -61,7 +39,7 @@ export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, c
   for (const row of rows) {
     const anchor = row.researchAnchor;
     if (anchor && needsPage(row)) {
-      keys.set(anchor, digest(["preferred-review-v2",context.nonce,context.expiresAt,context.projectionId,anchor]));
+      keys.set(anchor, digest(["preferred-review-v3",context.nonce,context.expiresAt,context.projectionId,anchor]));
     }
   }
   if (!keys.size || keys.size > maximumResearchSites) return rows;
@@ -87,6 +65,6 @@ export async function dispatchPreferred(pool: Pool, queue: SiteStatusDispatch, c
   }
   return rows.map(row => {
     const key = row.researchAnchor && keys.get(row.researchAnchor);
-    return key ? withReply(row, replies.get(key) ?? {}, now,context.minimumPowerKW) : row;
+    return key ? withReply(row, replies.get(key) ?? {}, now,context) : row;
   });
 }

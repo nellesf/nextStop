@@ -2,19 +2,21 @@ import { registerCCS } from "../../domain/ccs-accessory.js";
 import { geodesicDistanceMeters, type GeographicCoordinate } from "../../domain/geodesy.js";
 import { dedicatedGermanOperatorLabels } from "../../domain/german-operator-labels.js";
 import { germanGeographicMatchRadiusMeters as close, germanLiveSiteMatchRadiusMeters as radius,
-  type GermanInventoryConnector, type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
+  type GermanSiteInventory, type NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import type { PowerRegisterOutlet } from "../../domain/local-site-power.js";
 import { maximumLocalSiteOutlets } from "../../domain/local-site-proof.js";
 import { near, potentiallySameOperator, words } from "../../domain/motorway-operator-neighbours.js";
 import { siteReadingKeys } from "../../domain/partial-inventory.js";
 import { researchBrand } from "../../domain/research-brands.js";
-import { bundesnetzagenturDescriptor as register } from "../bundesnetzagentur/descriptor.js";
 import { germanRetailBrands } from "../mobilithek/german-retail-brands.js";
 import type { GermanNearbySites } from "../mobilithek/nearby-sites.js";
 import { relayEVSEKey } from "../mobilithek/observations.js";
 import { maximumStaticImportAgeMs } from "../mobilithek/site-inventories.js";
 import { relayBase } from "../mobilithek/sources.js";
+import { ccs, evidenceOperator, registerEVSEs, registerScope, type PublicEVSE } from "./public-evses.js";
 import type { ResearchSite } from "./types.js";
+
+export { registerEVSEs };
 
 export interface Alternative {
   readonly address: string;
@@ -28,10 +30,19 @@ export interface Alternative {
   readonly contentHash: string;
   readonly fetchedAt: string;
   readonly outlets: readonly {
+    readonly evseId?: string;
     readonly powerKW: number;
     readonly state: "available" | "unavailable" | "unknown";
     readonly observedAt: string;
   }[];
+}
+
+export interface IdentityEvidence extends Omit<Alternative,"outlets"> {
+  readonly selectable: false;
+  readonly outlets: readonly (PublicEVSE & {
+    readonly state: "available" | "unavailable" | "unknown";
+    readonly observedAt?: string;
+  })[];
 }
 
 type Brand = ResearchSite["brand"];
@@ -48,6 +59,7 @@ function issuer(brand: Brand, site: Site) {
   if (site.providerId !== "ionity_ecomovement") return;
   if (brand === "ionity" && site.operatorName === "IONITY") return "DEIOYE";
   if (brand === "allego" && site.operatorName === "Allego") return "DEALLEGO";
+  if (brand !== "aral" && brand !== "shell") return;
   return germanRetailBrands.find(rule => researchBrand(rule.legalOperator) === brand &&
     site.operatorName === rule.legalOperator && site.nativeSiteId.startsWith(rule.brand + "-"))?.issuer;
 }
@@ -98,16 +110,6 @@ function samePlace(rows: Rows, site: Site, fullyKeyed: boolean) {
     return near(row,site,close) || (words(row.city) === words(site.city) &&
       street(row.street + " " + row.number) === street(site.address));
   });
-}
-
-function ccs(connectors: readonly GermanInventoryConnector[], power: number) {
-  if (!connectors.length || !Number.isSafeInteger(power) || power <= 0 || power > 10_000 ||
-      new Set(connectors.map(c => c.sourceValue)).size !== connectors.length ||
-      connectors.some(c => !c.sourceValue || !Number.isSafeInteger(c.maximumPowerKW) || c.maximumPowerKW <= 0) ||
-      Math.max(...connectors.map(c => c.maximumPowerKW)) !== power) return;
-  const plug = connectors.find(c => c.sourceValue === registerCCS);
-  if (plug && plug.maximumPowerKW !== power) return;
-  return !!plug;
 }
 
 function matchesKey(row: PowerRegisterOutlet, site: Site, brand: Brand) {
@@ -172,13 +174,21 @@ function validReading(site: Site, reading: NormalizedAvailabilityObservation) {
     relayEVSEKey(site.providerId,reading.nativeIdentity) === reading.providerEVSEKey;
 }
 
+function details(rows: Rows, site: Site) {
+  const {address,city,postalCode,operatorName,providerId,locationId,sourceUrl,contentHash,fetchedAt} = site;
+  const meters = Math.ceil(Math.max(...rows.map(row => geodesicDistanceMeters(row,site))));
+  return {address,city,postalCode,meters,operator:operatorName,providerId,locationId,sourceUrl,contentHash,fetchedAt};
+}
+
+function reported(observation: NormalizedAvailabilityObservation) {
+  const {state,observedAt} = observation;
+  return {state:state === "available" || state === "unknown" ? state : "unavailable", observedAt} as const;
+}
+
 /** Reuse the complete bounded relay page, including its negative evidence.
  * The caller still checks register uniqueness, candidate scope and power. */
 export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearbySites): Promise<readonly Alternative[]> {
-  const first = rows[0];
-  if (!first || rows.length > maximumLocalSiteOutlets || new Set(rows.map(r => r.id)).size !== rows.length ||
-      researchBrand(first.operator) !== brand || rows.some(row => row.operator !== first.operator ||
-        row.sourceReference.providerId !== register.id || row.locationReference.providerId !== register.id ||
+  if (!registerScope(rows) || researchBrand(rows[0]!.operator) !== brand || rows.some(row =>
         row.sourceReference.confirmedAlternateCableKey || row.sourceReference.plenitudeCableKeys)) return [];
   const matches = nearby.siteInventories.flatMap(site => {
     if (!current(site,nearby)) return [];
@@ -197,11 +207,62 @@ export async function alternatives(rows: Rows, brand: Brand, nearby: GermanNearb
     if (!observation || !validReading(site,observation)) return [];
     if (brand === "allego" && rows.some(r => r.key === point.evseKey && r.native?.includes("_")) &&
         observation.nativeIdentity !== point.evseKey) return [];
-    const {state,observedAt} = observation;
-    outlets.push({ powerKW:point.powerKW, observedAt,
-      state:state === "available" || state === "unknown" ? state : "unavailable" });
+    outlets.push({ evseId:point.evseKey, powerKW:point.powerKW, ...reported(observation) });
   }
-  const {address,city,postalCode,operatorName,providerId,locationId,sourceUrl,contentHash,fetchedAt} = site;
-  const meters = Math.ceil(Math.max(...rows.map(row => geodesicDistanceMeters(row,site))));
-  return [{address,city,postalCode,meters,operator:operatorName,providerId,locationId,sourceUrl,contentHash,fetchedAt,outlets}];
+  return [{...details(rows,site),outlets}];
+}
+
+// Unlike a selectable inventory, this is a list of the source's own public
+// CCS identities. Do not assign any of them to an anonymous register row.
+function publicPoints(rows: Rows, site: Site, brand: Brand, ids: ReadonlySet<string>) {
+  if (!site.points.length || site.points.length > maximumLocalSiteOutlets) return;
+  const prefix = issuer(brand,site);
+  if (prefix ? !site.points.every(p => p.evseKey.startsWith(prefix)) :
+      !evidenceOperator(rows[0]!.operator,brand,site)) return;
+  const keys = new Set<string>();
+  const points: Point[] = [];
+  for (const point of site.points) {
+    if (keys.has(point.evseKey) || relayEVSEKey(site.providerId,point.evseKey) !== point.evseKey) return;
+    keys.add(point.evseKey);
+    const sourceValue = point.connector ?? point.circleKCabinet?.connector;
+    const hasCCS = ccs(point.connectors ?? (sourceValue ? [{sourceValue,maximumPowerKW:point.powerKW}] : []),point.powerKW);
+    if (hasCCS === undefined) return;
+    if (hasCCS) points.push(point);
+  }
+  const shared = points.filter(p => ids.has(p.evseKey));
+  if (ids.size && !shared.length) return;
+  if (!samePlace(rows,site,shared.length === rows.length)) return;
+  // When either list is incomplete, an identity that disagrees cannot
+  // corroborate the missing one. Supply only their unambiguous intersection.
+  return shared.length < ids.size ? shared : points;
+}
+
+/** Source-only evidence for follow-up research. It cannot certify a site
+ * count, a new kW threshold, or a status for another public identity.
+ * The supplied page already contains both metadata and observations. */
+export async function identityEvidence(rows: Rows, brand: Brand, nearby: GermanNearbySites): Promise<readonly IdentityEvidence[]> {
+  if (!registerScope(rows)) return [];
+  if (researchBrand(rows[0]!.operator) !== brand) return [];
+  const ids = new Set(registerEVSEs(rows).map(r => r.evseId));
+  if (rows.some(r => r.key !== null && !ids.has(r.key))) return [];
+  const matches = nearby.siteInventories.flatMap(site => {
+    if (!current(site,nearby)) return [];
+    const points = publicPoints(rows,site,brand,ids);
+    return points?.length ? [{site,points}] : [];
+  });
+  if (matches.length !== 1) return [];
+  const {site,points} = matches[0]!;
+  if (!isolated(rows,site,nearby)) return [];
+  const readings = await nearby.observations(site.providerId,site.locationId,site.contentHash);
+  const byKey = new Map(readings.map(r => [r.providerEVSEKey,r]));
+  if (byKey.size !== readings.length) return [];
+  const outlets: IdentityEvidence["outlets"][number][] = [];
+  for (const point of points) {
+    const evseId = point.evseKey;
+    const observation = byKey.get(evseId);
+    if (observation && (!validReading(site,observation) || (brand === "allego" &&
+        rows.some(r => r.key === evseId && r.native?.includes("_")) && observation.nativeIdentity !== evseId))) return [];
+    outlets.push({ evseId, powerKW:point.powerKW, ...(observation ? reported(observation) : { state:"unknown" }) });
+  }
+  return [{...details(rows,site),selectable:false,outlets}];
 }

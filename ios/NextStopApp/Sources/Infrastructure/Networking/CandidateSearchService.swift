@@ -779,28 +779,68 @@ struct CandidateSearchResponseDTO: Decodable, Equatable {
     let staleReportAt: String?
     let voltage800: Voltage800DTO?
     let researchURL: ResearchURLDTO?
+    let researchURLs: [ResearchURLDTO]?
+    let verifiedTotal: Int?
 
-    /// An invalid optional citation never invalidates the operator's counts.
+    /// Preserve tool order, including legacy replies containing only the first source.
+    var sources: [URL] {
+      guard (researchURLs?.count ?? 0) <= 20 else { return [] }
+      var result: [URL] = []
+      for case let url? in [researchURL?.url] + (researchURLs ?? []).map(\.url) {
+        if !result.contains(url) { result.append(url) }
+      }
+      return result.count <= 20 ? result : []
+    }
+
+    /// Validate public DNS syntax locally. No DNS, link preview or website request is needed.
     struct ResearchURLDTO: Decodable, Equatable {
-      private static let hosts: Set<String> = [
-        "www.jet.de", "www.ewe-go.de", "www.enbw.com", "www.ionity.eu", "maps.ionity.eu",
-        "www.aral.de", "tankstelle.aral.de", "find.shell.com", "www.allego.eu",
+      private static let reserved: Set<String> = [
+        "localhost", "local", "internal", "private", "lan", "home", "corp", "intranet",
+        "invalid", "test", "example", "onion", "arpa", "alt", "localdomain",
       ]
       let url: URL?
 
       init(from decoder: Decoder) {
-        guard let raw = try? String(from: decoder), raw.utf8.count <= 2_048,
+        guard let raw = try? String(from: decoder), raw.utf8.count <= 1_024,
           let parts = URLComponents(string: raw, encodingInvalidCharacters: false),
           parts.scheme?.lowercased() == "https",
-          let host = parts.percentEncodedHost?.lowercased(), Self.hosts.contains(host),
+          let host = parts.percentEncodedHost?.lowercased(), Self.publicDomain(host),
           parts.user == nil, parts.password == nil, parts.port == nil,
           parts.query == nil, parts.fragment == nil,
+          raw.lowercased().hasPrefix("https://\(host)/"),
+          parts.percentEncodedPath.count > 1, !parts.percentEncodedPath.hasPrefix("//"),
+          Self.validPath(parts.percentEncodedPath),
           let destination = parts.url, destination.host()?.lowercased() == host
         else {
           url = nil
           return
         }
         url = destination
+      }
+
+      private static func publicDomain(_ host: String) -> Bool {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard host.utf8.count <= 253, labels.count > 1, let last = labels.last,
+          last.count >= 2, last.allSatisfy({ $0.isASCII && $0.isLetter }),
+          !reserved.contains(String(last)),
+          !["example.com", "example.net", "example.org"].contains(labels.suffix(2).joined(separator: "."))
+        else { return false }
+        return labels.allSatisfy { part in
+          (1...63).contains(part.count) && !part.hasPrefix("xn--") && part.first != "-" && part.last != "-"
+            && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+      }
+
+      private static func validPath(_ path: String) -> Bool {
+        guard path.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_.*~@%+/-".contains($0)) })
+        else { return false }
+        return path.split(separator: "/").allSatisfy { segment in
+          guard let decoded = segment.removingPercentEncoding,
+            decoded != ".", decoded != "..",
+            decoded.rangeOfCharacter(from: .controlCharacters) == nil
+          else { return false }
+          return !decoded.contains(where: { "/\\%".contains($0) })
+        }
       }
     }
 

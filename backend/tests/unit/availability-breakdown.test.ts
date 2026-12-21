@@ -75,24 +75,27 @@ void test("known-only refreshes and unrelated Swiss keys keep the legacy signal 
   assert.ok(result.candidates.every(c => c.operators === undefined));
 });
 
-void test("the HTTP response preserves all mixed operators or drops the breakdown as a whole at the UTF-8 byte limit", async t => {
+void test("large HTTP responses retain complete reviewed operator breakdowns and their citations", async t => {
   const bearer = "unit-test-only-availability-breakdown-access-key";
-  const repository: AvailabilityReading = { read: (_, selections) => Promise.resolve({
-    candidates: selections.map(selection => ({ ...selection, availability: { ...unknown, total: 20, unknown: 20 },
-      operators: selection.operatorNames.map(operatorName => ({ operatorName, availability: unknown })) })),
+  const url="https://example.org/station/42";
+  const repository: AvailabilityReading = { read: (ctx, selections) => Promise.resolve({
+    candidates: selections.map((selection,i) => ({ ...selection, availability: { ...unknown, total: 20,
+      ...(ctx.acceptsReview && !i ? {unknown:19,knownUnavailable:1} : {unknown:20}) },
+      operators: selection.operatorNames.map((operatorName,j) => ({ operatorName, availability:
+        ctx.acceptsReview && !i && !j ? {...known,researchURL:url,researchURLs:[url]} : unknown })) })),
     refreshProviders: ["enbw"], refreshScopes: new Map(selections.map(selection => [selection.id,
       new Map(selection.operatorNames.map(name => [name, { ...empty, providers: ["enbw" as const] }]))])),
   }) };
   const candidateAvailability = new CandidateAvailability(codec, repository, { signal: () => Promise.resolve(true) }, () => now);
   const app = createApp({ searchBearerToken: bearer, candidateAvailability });
   t.after(() => app.close());
-  const send = async (letter: string) => {
+  const send = async (letter: string,review=false) => {
     const candidates = Array.from({ length: 43 }, (_,i) => ({ id: publicId(i),
       operatorNames: Array.from({ length: 20 }, (_,k) => letter.repeat(42) + String(k)) }));
     const payload = { context, candidates };
     assert.ok(Buffer.byteLength(JSON.stringify(payload)) < availabilityLimits.maximumBodyBytes);
     const response = await app.inject({ method: "POST", url: "/v1/charging-parks/availability",
-      headers: { authorization: `Bearer ${bearer}` }, payload });
+      headers: { authorization: `Bearer ${bearer}`,...(review && {"x-nextstop-availability-review":"2"}) }, payload });
     assert.equal(response.statusCode, 200);
     assert.ok(response.rawPayload.length <= 256 * 1_024);
     const result = response.json<AvailabilityResponse>();
@@ -105,4 +108,8 @@ void test("the HTTP response preserves all mixed operators or drops the breakdow
     o.operatorName === c.operatorNames[i] && o.refreshPending && o.retryAfterSeconds === 2)));
   const oversized = await send("東");
   assert.ok(oversized.candidates.every(c => !("operators" in c)));
+  const reviewed = await send("東",true);
+  assert.equal(reviewed.candidates[0]?.operators?.length,20);
+  assert.deepEqual(reviewed.candidates[0]?.operators?.[0]?.availability.researchURLs,[url]);
+  assert.ok(reviewed.candidates.slice(1).every(c=>!("operators" in c)));
 });

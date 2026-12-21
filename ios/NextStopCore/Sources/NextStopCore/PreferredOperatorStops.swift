@@ -23,14 +23,17 @@ extension ChargingParkSearchPolicy {
   /// park ID, never by growing a new circle around an ordinary neighbouring park.
   func preferredStops(
     from candidates: [EnrichedChargingParkCandidate], criteria: RideCriteria,
-    confirmed: Set<String>? = nil
+    confirmed: Set<String>? = nil, deferCountMinimum: Bool = false,
+    verifiedTotals: [UUID: [String: Int]]? = nil
   ) -> [RouteSearchResult] {
     var seen = Set<UUID>()
     let parks = candidates.filter { candidate in
       candidate.distanceFromRoute <= SearchConfiguration.maximumDistanceFromRoute
         && criteria.distanceRange.range.contains(candidate.actualDrivingDistance)
         && candidate.park.maximumPower.value >= criteria.minimumPower.rawValue
-        && candidate.park.operatorChargingPoints.contains { confirmed?.contains($0.name) ?? true }
+        && candidate.park.operatorChargingPoints.contains {
+          (confirmed?.contains($0.name) ?? true) && verifiedTotals?[candidate.id]?[$0.name] != 0
+        }
         && seen.insert(candidate.id).inserted
     }.sorted {
       if $0.actualDrivingDistance == $1.actualDrivingDistance {
@@ -44,7 +47,8 @@ extension ChargingParkSearchPolicy {
       let park = candidate.park
       let anchorNames = Set(
         park.operatorChargingPoints.map(\.name).filter {
-          (confirmed?.contains($0) ?? true) && PreferredChargingOperators.contains($0)
+          (confirmed?.contains($0) ?? true) && verifiedTotals?[candidate.id]?[$0] != 0
+            && PreferredChargingOperators.contains($0)
         })
       guard !anchorNames.isEmpty else { continue }
       let pins = park.locationLookups.filter { anchorNames.contains($0.operatorName) }
@@ -66,11 +70,12 @@ extension ChargingParkSearchPolicy {
       let result = RouteSearchResult(
         candidate: first, relatedCandidates: Array(members.dropFirst()), matchingFoodPOI: nil,
         eligibleOperatorNames: confirmed.map { names.intersection($0) },
-        isPreferredOperatorGroup: true)
+        isPreferredOperatorGroup: true
+      ).applyingVerifiedTotals(verifiedTotals ?? [:])
       let requiredCount = max(
         criteria.minimumChargingPoints.rawValue,
         criteria.minimumAvailableChargingPoints?.rawValue ?? 0)
-      return result.chargingPointCount >= requiredCount ? result : nil
+      return deferCountMinimum || result.chargingPointCount >= requiredCount ? result : nil
     }.sorted(by: Self.precedes)
   }
 
@@ -99,11 +104,14 @@ extension ChargingParkSearchPolicy {
   /// A rejected anchor can remove a whole neighbourhood or split an overlap.
   /// The app confirms reduced groups again using just the surviving parks.
   public func confirmedPreferredStops(
-    in group: RouteSearchResult, operatorNames: Set<String>, criteria: RideCriteria
+    in group: RouteSearchResult, operatorNames: Set<String>, criteria: RideCriteria,
+    deferCountMinimum: Bool = false
   ) -> [RouteSearchResult] {
     preferredStops(
       from: group.candidates, criteria: criteria,
-      confirmed: operatorNames.intersection(group.operatorChargingPoints.map(\.name)))
+      confirmed: operatorNames.intersection(
+        group.eligibleOperatorNames ?? Set(group.operatorChargingPoints.map(\.name))),
+      deferCountMinimum: deferCountMinimum, verifiedTotals: group.verifiedTotals)
   }
 
   /// Check one combined threshold after all member readings have been resolved.
@@ -117,7 +125,8 @@ extension ChargingParkSearchPolicy {
     for member in group.candidates {
       let count = member.park.operatorChargingPoints.reduce(0) { count, row in
         count
-          + ((group.eligibleOperatorNames?.contains(row.name) ?? true) ? row.chargingPointCount : 0)
+          + ((group.eligibleOperatorNames?.contains(row.name) ?? true)
+            ? group.chargingPointCount(for: row, in: member.id) : 0)
       }
       let reading = availability == nil ? member.park.availability : availability?[member.id]
       if let reading, reading.isCurrent(at: now),

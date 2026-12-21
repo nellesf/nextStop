@@ -83,7 +83,8 @@ struct ChargingAvailabilityRefresh: Sendable {
 struct OperatorAvailabilityReading: Sendable {
   let value: ParkAvailability
   let refresh: ChargingAvailabilityRefresh?
-  var researchURL: URL? = nil
+  var researchURLs: [URL] = []
+  var verifiedTotal: Int? = nil
 }
 
 struct ChargingAvailabilityBatch: Sendable {
@@ -96,7 +97,8 @@ struct ChargingAvailabilityBatch: Sendable {
   let candidates: [UUID: ParkAvailability]
   var candidateRefresh: [UUID: ChargingAvailabilityRefresh] = [:]
   var operators: [UUID: [String: OperatorAvailabilityReading]] = [:]
-  var singleOperatorSources: [UUID: URL] = [:]
+  var singleOperatorSources: [UUID: [URL]] = [:]
+  var singleVerifiedTotals: [UUID: Int] = [:]
 
   func refresh(for id: UUID) -> ChargingAvailabilityRefresh {
     candidateRefresh[id] ?? ChargingAvailabilityRefresh(
@@ -179,6 +181,7 @@ final class HTTPChargingAvailabilityService: ChargingAvailabilityFetching {
     request.cachePolicy = .reloadIgnoringLocalCacheData
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("2", forHTTPHeaderField: "X-NextStop-Availability-Review")
     request.httpBody = try JSONEncoder().encode(body)
 
     for attempt in 0...1 {
@@ -281,28 +284,45 @@ private struct AvailabilityResponseDTO: Decodable {
     var values: [UUID: ParkAvailability] = [:]
     var refreshes: [UUID: ChargingAvailabilityRefresh] = [:]
     var operators: [UUID: [String: OperatorAvailabilityReading]] = [:]
-    var singleOperatorSources: [UUID: URL] = [:]
+    var singleOperatorSources: [UUID: [URL]] = [:]
+    var singleVerifiedTotals: [UUID: Int] = [:]
     for candidate in candidates {
       guard let selection = expected[candidate.id],
         candidate.operatorNames.count == selection.operatorNames.count,
-        Set(candidate.operatorNames) == Set(selection.operatorNames),
-        candidate.availability.total == selection.expectedChargingPoints
+        Set(candidate.operatorNames) == Set(selection.operatorNames)
       else { throw ChargingAvailabilityError.invalidResponse }
       let aggregate = try validatedValue(candidate.availability, generated: generated, expires: expires)
       values[candidate.id] = aggregate
       refreshes[candidate.id] = candidate.refresh
-      if selection.operatorNames.count == 1, aggregate.unknownCount < aggregate.totalCount {
-        singleOperatorSources[candidate.id] = candidate.availability.researchURL?.url
-      }
-      if let rows = candidate.operators, selection.operatorNames.count > 1 {
-        operators[candidate.id] = try? validatedOperators(
-          rows, selection: selection, aggregate: aggregate, generated: generated, expires: expires)
+      if selection.operatorNames.count == 1 {
+        let verified = candidate.availability.verifiedTotal
+        guard aggregate.totalCount == (verified ?? selection.expectedChargingPoints) else {
+          throw ChargingAvailabilityError.invalidResponse
+        }
+        singleVerifiedTotals[candidate.id] = verified
+        let sources = candidate.availability.sources
+        if !sources.isEmpty, verified != nil || aggregate.unknownCount < aggregate.totalCount {
+          singleOperatorSources[candidate.id] = sources
+        }
+      } else {
+        guard candidate.availability.verifiedTotal == nil else {
+          throw ChargingAvailabilityError.invalidResponse
+        }
+        if let rows = candidate.operators {
+          operators[candidate.id] = try? validatedOperators(
+            rows, selection: selection, aggregate: aggregate, generated: generated, expires: expires)
+        }
+        // An aggregate alone can never override an operator's registered capacity.
+        guard aggregate.totalCount == selection.expectedChargingPoints
+          || operators[candidate.id]?.values.contains(where: { $0.verifiedTotal != nil }) == true
+        else { throw ChargingAvailabilityError.invalidResponse }
       }
     }
     return ChargingAvailabilityBatch(
       generatedAt: generated, contextExpiresAt: expires,
       refreshPending: refreshPending, retryAfterSeconds: retryAfterSeconds, candidates: values,
-      candidateRefresh: refreshes, operators: operators, singleOperatorSources: singleOperatorSources
+      candidateRefresh: refreshes, operators: operators, singleOperatorSources: singleOperatorSources,
+      singleVerifiedTotals: singleVerifiedTotals
     )
   }
 
@@ -327,7 +347,9 @@ private struct AvailabilityResponseDTO: Decodable {
       unknown -= value.unknownCount
       result[row.operatorName] = OperatorAvailabilityReading(
         value: value, refresh: row.refresh,
-        researchURL: value.unknownCount < value.totalCount ? row.availability.researchURL?.url : nil)
+        researchURLs: value.unknownCount < value.totalCount || row.availability.verifiedTotal != nil
+          ? row.availability.sources : [],
+        verifiedTotal: row.availability.verifiedTotal)
     }
     guard free == 0, unavailable == 0, unknown == 0 else {
       throw ChargingAvailabilityError.invalidResponse
@@ -338,7 +360,12 @@ private struct AvailabilityResponseDTO: Decodable {
   private func validatedValue(
     _ availability: CandidateSearchResponseDTO.AvailabilityDTO, generated: Date, expires: Date
   ) throws -> ParkAvailability {
-      guard availability.total > 0, availability.complete == (availability.unknown == 0) else {
+      if let verified = availability.verifiedTotal {
+        guard (0...256).contains(verified), verified == availability.total,
+          availability.unknown == 0, !availability.sources.isEmpty
+        else { throw ChargingAvailabilityError.invalidResponse }
+      }
+      guard availability.total >= 0, availability.complete == (availability.unknown == 0) else {
         throw ChargingAvailabilityError.invalidResponse
       }
       guard availability.knownAvailable >= 0, availability.knownUnavailable >= 0,

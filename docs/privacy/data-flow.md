@@ -135,27 +135,39 @@ destination, power filter and device identifiers stay out of provider requests.
 
 ### Optional Staging operator page research
 
-Only the private site worker sends requests to OpenAI. Each round includes
-public brands, station addresses, full CCS power lists, allowed domains
-and temporary labels in hash order. A URL hint can include a public Shell
-station number or a JET address. Nearby API options include operator and
-address, distance between public station pins, powers and counts of free,
-unavailable and unknown outlets.
+Only the private site worker sends requests to OpenAI. A round bundles up
+to 20 [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
+with gaps in their availability. Each site has a temporary label in hash
+order. The input includes the public operator and brand, station address,
+full CCS power list and preferred domains. A URL hint can include a public
+Shell station number or a JET address.
+
+The worker can supply normalized public EVSE identifiers and ratings from
+the register. Nearby API options include operator, address, distance
+between public station pins, ratings and counts of free, unavailable and
+unknown outlets. Where available, the worker supplies the individual
+public IDs, powers and states. Incomplete inventories may also supply
+locally checked ID, power and state tuples for research. These fields
+exclude internal point UUIDs, raw register records and source credentials.
 
 The worker excludes account and device IDs, driver coordinates, destination,
 route, driving distances, filters, internal keys and search tokens. Public
 sites and request timing can still suggest a travel area. Hosted web search
-may involve a search partner. Use `store: false` and review provider retention
-separately before broader use. Neither the app nor the backend fetches
-operator pages during the search. Tapping a numbered source on iPhone opens
-the public URL and exposes the visit to that website.
+can send station names, addresses and public EVSE IDs to a search partner
+and open third-party pages beyond the preferred operator domains. Use
+`store: false` and review provider retention separately before broader use.
+Neither the app nor the backend fetches operator websites during the
+search. Opening a citation on iPhone exposes the visit to that website.
 
-Keep the selected URL, evidence hash, source metadata, timestamps and counts
-in short-lived, backup-excluded receipts. Only accepted web readings supply
-a citation URL to the app. Do not retain prompts, raw model output, web
-documents or search terms. The budget markers are empty JSON objects with
-an administrative batch ID and ordinal. Diagnostics contain coarse outcomes,
-counts, HTTP status and numeric usage when available.
+Keep selected URLs, evidence hashes, source metadata, timestamps and counts
+in short-lived, backup-excluded receipts. An individual correction can
+also retain the affected EVSE IDs, powers, states and the matching base
+readings for revalidation. Receipts expire for reads after 140 seconds.
+Only accepted web readings supply citation URLs to the app. Do not retain
+prompts, raw model output, web documents or search terms. The budget
+markers are empty JSON objects with an administrative batch ID and ordinal.
+Diagnostics contain coarse outcomes, counts, HTTP status and numeric usage
+when available.
 
 ## Retention and logging
 

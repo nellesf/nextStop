@@ -1,6 +1,7 @@
 // Hosted-test overlay only. The runner copies this file into an isolated simulator build.
 #if DEBUG && targetEnvironment(simulator)
   import Combine
+  import CryptoKit
   import Foundation
   import MapKit
   import NextStopCore
@@ -68,6 +69,10 @@
     struct Value: Decodable {
       let knownAvailable, knownUnavailable, unknown, total: Int
       let researchURL: String?
+      let researchURLs: [String]?
+      let verifiedTotal: Int?
+
+      var sources: [String] { researchURLs ?? researchURL.map { [$0] } ?? [] }
     }
     struct Operator: Decodable {
       let operatorName: String
@@ -128,6 +133,7 @@
       else { throw CancellationError() }
       let live = url.path == "/v1/charging-parks/availability"
       guard live || url.path == "/v1/charging-parks/search" else { throw CancellationError() }
+      XCTAssertEqual(request.value(forHTTPHeaderField: "X-NextStop-Availability-Review"), live ? "2" : nil)
       if live && liveStart == nil { liveStart = Date() }
       readCount += 1
       let response: (Data, URLResponse)
@@ -157,7 +163,8 @@
             }
           } else {
             XCTAssertTrue(
-              park.availability.researchURL == nil, "A shared total must not cite a single operator")
+              park.availability.sources.isEmpty && park.availability.verifiedTotal == nil,
+              "A shared total must not cite a single operator")
             for row in park.operators ?? [] where !(row.refreshPending ?? pending) {
               replies[park.id, default: [:]][row.operatorName] = (
                 row.availability, reply.generatedAt
@@ -178,16 +185,34 @@
         $0.operatorNames == [op.name]
       }
       let records = selected.compactMap { replies[$0.id]?[op.name] }
-      let required = selected.reduce(0) { $0 + $1.expectedChargingPoints }
+      let registered = selected.reduce(0) { $0 + $1.expectedChargingPoints }
+      var required = 0
+      for key in selected {
+        guard let value = replies[key.id]?[op.name]?.0 else { continue }
+        if let verified = value.verifiedTotal {
+          XCTAssertTrue((0...256).contains(verified))
+          XCTAssertEqual(value.unknown, 0)
+          XCTAssertFalse(value.sources.isEmpty)
+        }
+        let count = value.verifiedTotal ?? key.expectedChargingPoints
+        XCTAssertEqual(value.total, count)
+        required += count
+        XCTAssertLessThanOrEqual(value.sources.count, 20)
+        if let primary = value.researchURL { XCTAssertEqual(primary, value.sources.first) }
+      }
       let free = records.reduce(0) { $0 + $1.0.knownAvailable }
       let blocked = records.reduce(0) { $0 + $1.0.knownUnavailable }
       let unknown = records.reduce(0) { $0 + $1.0.unknown }
       let total = records.reduce(0) { $0 + $1.0.total }
       let complete = !selected.isEmpty && selected.count == records.count
-      let wire: [String: Any] = [
+      var wire: [String: Any] = [
+        "registered": registered,
         "free": free, "blocked": blocked, "unknown": unknown, "total": total,
         "required": required, "complete": complete, "generatedAt": records.map { $0.1 }.max() ?? "",
       ]
+      if selected.count == 1, let verified = records.first?.0.verifiedTotal {
+        wire["verifiedTotal"] = verified
+      }
       XCTAssertTrue(complete, op.name)
       XCTAssertEqual(total, required, op.name)
       XCTAssertEqual(total, live.totalCount, op.name)
@@ -196,8 +221,8 @@
       XCTAssertEqual(unknown, live.unknownCount, op.name)
       XCTAssertEqual(op.chargingPointCount, free + blocked > 0 ? free + blocked : total, op.name)
       var cited: [String] = []
-      for (value, _) in records {
-        if let source = value.researchURL, !cited.contains(source) { cited.append(source) }
+      for (value, _) in records where value.total > 0 {
+        for source in value.sources where !cited.contains(source) { cited.append(source) }
       }
       XCTAssertTrue(op.citations.map { $0.url.absoluteString } == cited, "Citation mismatch for \(op.name)")
       XCTAssertTrue(op.citations.allSatisfy { $0.operatorName == op.name })
@@ -214,6 +239,9 @@
         "free": live.knownAvailableCount, "blocked": live.knownUnavailableCount,
         "unknown": live.unknownCount, "text": op.status ?? "", "voltageHint": op.voltageHint ?? "",
         "citationNumbers": op.citations.map(\.id),
+        "citationHashes": op.citations.map { citation in
+          SHA256.hash(data: Data(citation.url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        },
         "api": wire,
       ]
       if let site = sites.first {
@@ -321,9 +349,12 @@
         XCTAssertEqual(readings.count, members.count)
         let eligible = readings.map { $0.knownAvailableCount + $0.unknownCount }
         let minimum = scenario.available?.rawValue ?? 0
+        XCTAssertEqual(readings.reduce(0) { $0 + $1.totalCount }, row.chargingPointCount)
         if scenario.preferred {
+          XCTAssertGreaterThanOrEqual(row.chargingPointCount, scenario.points.rawValue)
           XCTAssertGreaterThanOrEqual(eligible.reduce(0, +), minimum)
         } else {
+          XCTAssertTrue(readings.allSatisfy { $0.totalCount >= scenario.points.rawValue })
           XCTAssertTrue(eligible.allSatisfy { $0 >= minimum })
         }
       }

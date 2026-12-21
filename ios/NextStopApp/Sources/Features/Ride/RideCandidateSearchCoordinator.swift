@@ -323,7 +323,9 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     context: String?,
     nextLowerBound: Meters?
   ) async throws -> [RouteSearchResult] {
-    let ranked = policy.rankedResults(from: candidates, criteria: criteria)
+    let review = context != nil && availabilityFetcher != nil
+    let ranked = policy.rankedResults(
+      from: candidates, criteria: criteria, deferCountMinimum: review)
     if criteria.nearPreferredOperators {
       var results: [RouteSearchResult]
       repeat {
@@ -334,14 +336,14 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       } while try live.discardExpiredReadings()
       return results
     }
-    if let minimum = criteria.minimumAvailableChargingPoints {
+    if criteria.minimumAvailableChargingPoints != nil || review {
       // Another park can take long enough for an earlier acceptance or rejection
       // to expire. Reuse the route and place checks and reread just those counts.
       var results: [RouteSearchResult]
       repeat {
         try Task.checkCancellation()
         results = try await checkedAvailableResults(
-          ranked, criteria: criteria, minimum: minimum.rawValue,
+          ranked, criteria: criteria, minimum: criteria.minimumAvailableChargingPoints?.rawValue,
           checkedOperators: &checkedOperators, live: live, context: context,
           nextLowerBound: nextLowerBound)
       } while try live.discardExpiredReadings()
@@ -391,8 +393,15 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     var pending = ranked[...]
     var confirmed = [RouteSearchResult]()
     var winners = [RouteSearchResult]()
-    while winners.count < SearchConfiguration.maximumResultCount {
-      let slots = SearchConfiguration.maximumResultCount - winners.count
+    let review = context != nil && availabilityFetcher != nil
+    while true {
+      let slots = max(1, SearchConfiguration.maximumResultCount - winners.count)
+      // A verified zero can remove the nearest member or split a neighbourhood.
+      if winners.count == SearchConfiguration.maximumResultCount, let fifth = winners.last,
+        ![pending.first, confirmed.first].compactMap({ $0 }).contains(where: {
+          ChargingParkSearchPolicy.precedes($0, fifth)
+        })
+      { break }
       while let group = pending.first,
         confirmed.count < slots || ChargingParkSearchPolicy.precedes(group, confirmed[slots - 1])
       {
@@ -400,7 +409,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
         pending.removeFirst()
         let names = try await confirmedOperators(in: group, cache: &checkedOperators)
         let stops = policy.confirmedPreferredStops(
-          in: group, operatorNames: names, criteria: criteria)
+          in: group, operatorNames: names, criteria: criteria, deferCountMinimum: review)
         if let first = stops.first, first.candidates.count < group.candidates.count {
           // Splitting the original group changes the available Apple lookup evidence.
           // Recheck each smaller group before handoff. Its member count strictly decreases.
@@ -413,22 +422,31 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       guard !confirmed.isEmpty else { break }
       let batch = Array(confirmed.prefix(slots))
       confirmed.removeFirst(batch.count)
-      guard criteria.minimumAvailableChargingPoints != nil else {
-        // The common outcome path resolves all operator rows for the final five.
-        return batch
-      }
       if let context {
         // The threshold belongs to the whole stop. A single smaller park must
         // still finish polling and return its complete operator breakdown.
-        try await live.resolve(batch, context: context, minimum: 0)
+        try await live.resolve(
+          batch, context: context, minimum: criteria.minimumAvailableChargingPoints == nil ? nil : 0)
       }
       let instant = now()
-      winners += batch.filter { group in
-        policy.meetsPreferredStopMinimum(
-          group, criteria: criteria,
-          availability: context == nil ? nil : live.availability(for: group, at: instant),
+      for group in batch {
+        let reviewed = live.reviewed(group, at: instant)
+        let stops = policy.confirmedPreferredStops(
+          in: reviewed, operatorNames: reviewed.eligibleOperatorNames ?? [], criteria: criteria)
+        if let first = stops.first, first.candidates.count < group.candidates.count {
+          pending = (pending + stops).sorted(by: ChargingParkSearchPolicy.precedes)[...]
+          continue
+        }
+        for stop in stops where policy.meetsPreferredStopMinimum(
+          stop, criteria: criteria,
+          availability: context == nil ? nil : live.availability(for: stop, at: instant),
           now: instant)
+        {
+          winners.append(stop)
+        }
       }
+      winners.sort(by: ChargingParkSearchPolicy.precedes)
+      winners = Array(winners.prefix(SearchConfiguration.maximumResultCount))
     }
     return winners
   }
@@ -437,9 +455,10 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
   /// individual park that survives. Farther members need live reads only for winning groups.
   private func checkedAvailableResults(
     _ groups: [RouteSearchResult], criteria: RideCriteria,
-    minimum: Int, checkedOperators: inout [RouteSearchResult: Set<String>],
+    minimum: Int?, checkedOperators: inout [RouteSearchResult: Set<String>],
     live: SearchAvailabilityLookup, context: String?, nextLowerBound: Meters?
   ) async throws -> [RouteSearchResult] {
+    let review = context != nil && availabilityFetcher != nil
     let members = groups.enumerated().flatMap { index, group in
       group.candidates.compactMap {
         candidate -> (group: Int, park: EnrichedChargingParkCandidate)? in
@@ -467,7 +486,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
         let names = try await confirmedOperators(in: group, cache: &checkedOperators)
         if let unit = policy.restrictToOperators(
           group, operatorNames: names, criteria: criteria,
-          availability: [:], candidateIDs: [member.park.id])
+          availability: [:], candidateIDs: [member.park.id], deferCountMinimum: review)
         {
           pending.append((member.group, unit))
         }
@@ -481,7 +500,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       let checkedAt = now()
       for member in pending {
         if policy.restrictToOperators(
-          member.unit, operatorNames: member.unit.eligibleOperatorNames ?? [],
+          live.reviewed(member.unit, at: checkedAt), operatorNames: member.unit.eligibleOperatorNames ?? [],
           criteria: criteria,
           availability: context == nil ? nil : live.availability(for: member.unit, at: checkedAt), now: checkedAt)
           != nil
@@ -493,7 +512,7 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     let confirmedGroups = winners.sorted().compactMap { index in
       policy.restrictToOperators(
         groups[index], operatorNames: checkedOperators[groups[index]] ?? [],
-        criteria: criteria, availability: [:])
+        criteria: criteria, availability: [:], deferCountMinimum: review)
     }
     if let context {
       try await live.resolve(confirmedGroups, context: context, minimum: minimum)
@@ -501,7 +520,8 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     let evaluatedAt = live.markEvaluationTime()
     return confirmedGroups.compactMap { group in
       policy.restrictToOperators(
-        group, operatorNames: group.eligibleOperatorNames ?? [], criteria: criteria,
+        live.reviewed(group, at: evaluatedAt),
+        operatorNames: group.eligibleOperatorNames ?? [], criteria: criteria,
         availability: context == nil ? nil : live.availability(for: group, at: evaluatedAt), now: evaluatedAt)
     }.sorted(by: ChargingParkSearchPolicy.precedes)
   }
@@ -520,15 +540,6 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     }
     let results = try validatedResults(
       results, routingFailureLowerBounds: routingFailureLowerBounds, criteria: criteria)
-    if criteria.minimumAvailableChargingPoints == nil {
-      // Only the final ranking needs live data when availability cannot affect membership.
-      repeat {
-        if let availabilityContext {
-          try await live.resolve(results, context: availabilityContext, minimum: nil)
-        }
-        live.markEvaluationTime()
-      } while try live.discardExpiredReadings()
-    }
     try Task.checkCancellation()
     let selections = Set(ChargingAvailabilitySelection.from(results))
     return RideCandidateSearchOutcome(
@@ -681,7 +692,8 @@ struct RideAvailabilityReading: Equatable, Sendable {
   let value: ParkAvailability
   let expiresAt: Date
   let refreshPending: Bool
-  var researchURL: URL? = nil
+  var researchURLs: [URL] = []
+  var verifiedTotal: Int? = nil
 }
 
 /// One window for the selections submitted together, including all status polls.
@@ -770,6 +782,23 @@ private final class SearchAvailabilityLookup {
     return values
   }
 
+  /// Bind corrections only to the exact candidate and confirmed operator selection.
+  /// The registered counts remain the keys for all subsequent polls and snapshots.
+  func reviewed(_ result: RouteSearchResult, at instant: Date) -> RouteSearchResult {
+    var totals: [UUID: [String: Int]] = [:]
+    for selection in ChargingAvailabilitySelection.from([result]) {
+      guard let reading = readings[selection], reading.expiresAt > instant else { continue }
+      if selection.operatorNames.count == 1, let total = reading.verifiedTotal {
+        totals[selection.id] = [selection.operatorNames[0]: total]
+      } else if let rows = breakdowns[selection] {
+        for (key, row) in rows where row.expiresAt > instant {
+          if let total = row.verifiedTotal { totals[key.id, default: [:]][key.operatorNames[0]] = total }
+        }
+      }
+    }
+    return result.applyingVerifiedTotals(totals)
+  }
+
   func resolve(_ results: [RouteSearchResult], context: String, minimum: Int?)
     async throws
   {
@@ -825,10 +854,11 @@ private final class SearchAvailabilityLookup {
     to park: ChargingAvailabilitySelection
   ) {
     guard let original = readings[park] else { return }
-    let known = details.values.filter { $0.value.unknownCount < $0.value.totalCount }
+    let known = details.values.filter { $0.value.unknownCount < $0.value.totalCount || $0.verifiedTotal != nil }
+    let corrected = details.values.reduce(0) { $0 + $1.value.totalCount }
     let free = known.reduce(0) { $0 + $1.value.knownAvailableCount }
     let unavailable = known.reduce(0) { $0 + $1.value.knownUnavailableCount }
-    let unknown = park.expectedChargingPoints - free - unavailable
+    let unknown = corrected - free - unavailable
     // A later partial response must not erase confirmed occupied points. A complete
     // newer breakdown can supersede the earlier total for both filter and display.
     guard unknown <= original.value.unknownCount,
@@ -836,7 +866,7 @@ private final class SearchAvailabilityLookup {
       let expiry = known.map(\.expiresAt).min(), expiry > now(),
       let aggregate = try? ParkAvailability(
         knownAvailableCount: free, knownUnavailableCount: unavailable,
-        unknownCount: unknown, totalCount: park.expectedChargingPoints,
+        unknownCount: unknown, totalCount: corrected,
         lastLiveObservationAt: known.compactMap(\.value.lastLiveObservationAt).max(),
         validUntil: expiry, staleReportAt: known.compactMap(\.value.staleReportAt).min())
     else { return }
@@ -1004,20 +1034,40 @@ private final class SearchAvailabilityLookup {
     _ response: ChargingAvailabilityBatch, for batch: [ChargingAvailabilitySelection],
     operators: [UUID: [ChargingAvailabilitySelection]], minimum: Int?
   ) throws -> Set<ChargingAvailabilitySelection> {
-    guard Set(response.candidates.keys) == Set(batch.map(\.id)),
-      batch.allSatisfy({ response.candidates[$0.id]?.totalCount == $0.expectedChargingPoints })
-    else { throw ChargingAvailabilityError.invalidResponse }
+    guard Set(response.candidates.keys) == Set(batch.map(\.id)) else {
+      throw ChargingAvailabilityError.invalidResponse
+    }
     var pending = Set<ChargingAvailabilitySelection>()
     let received = now()
     for selection in batch {
       guard var value = response.candidates[selection.id] else { continue }
       let refresh = response.refresh(for: selection.id)
+      let expected = operators[selection.id] ?? []
+      let rows = response.operators[selection.id] ?? [:]
+      let exact = !rows.isEmpty && rows.count == expected.count && expected.allSatisfy { key in
+        guard let row = rows[key.operatorNames[0]],
+          row.value.totalCount == (row.verifiedTotal ?? key.expectedChargingPoints)
+        else { return false }
+        return row.value.unknownCount == row.value.totalCount || row.value.isCurrent(at: received)
+      }
+      let singleTotal = response.singleVerifiedTotals[selection.id]
+      if selection.operatorNames.count == 1 {
+        guard value.totalCount == (singleTotal ?? selection.expectedChargingPoints) else {
+          throw ChargingAvailabilityError.invalidResponse
+        }
+      } else if value.totalCount != selection.expectedChargingPoints
+        || rows.values.contains(where: { $0.verifiedTotal != nil })
+      {
+        guard exact, rows.values.reduce(0, { $0 + $1.value.totalCount }) == value.totalCount else {
+          throw ChargingAvailabilityError.invalidResponse
+        }
+      }
       // An observation can expire in transit. Discard its breakdown at the same time.
       let expired = value.unknownCount < value.totalCount && !value.isCurrent(at: received)
       if expired {
         value = try ParkAvailability(
           knownAvailableCount: 0, knownUnavailableCount: 0,
-          unknownCount: value.totalCount, totalCount: value.totalCount,
+          unknownCount: selection.expectedChargingPoints, totalCount: selection.expectedChargingPoints,
           voltage800: value.voltage800.map { Voltage800Counts(total: $0.total, reported: 0) })
       }
       // A pending placeholder must not erase a still-valid partial reading while
@@ -1032,31 +1082,27 @@ private final class SearchAvailabilityLookup {
       }
       readings[selection] = reading(
         value, refresh: refresh, response: response,
-        researchURL: expired ? nil : response.singleOperatorSources[selection.id])
+        researchURLs: expired ? [] : response.singleOperatorSources[selection.id] ?? [],
+        verifiedTotal: expired ? nil : singleTotal)
       breakdowns[selection] = nil
       var terminalUnknown = 0
-      if !expired, let rows = response.operators[selection.id], let expected = operators[selection.id],
-        rows.count == expected.count, expected.allSatisfy({ key in
-          guard let row = rows[key.operatorNames[0]], row.value.totalCount == key.expectedChargingPoints else {
-            return false
-          }
-          return row.value.unknownCount == row.value.totalCount || row.value.isCurrent(at: received)
-        })
-      {
+      if !expired, exact {
         var details: [ChargingAvailabilitySelection: RideAvailabilityReading] = [:]
         for key in expected {
           guard let row = rows[key.operatorNames[0]] else { continue }
           details[key] = reading(
-            row.value, refresh: row.refresh ?? refresh, response: response, researchURL: row.researchURL)
+            row.value, refresh: row.refresh ?? refresh, response: response,
+            researchURLs: row.researchURLs, verifiedTotal: row.verifiedTotal)
           // Only explicitly final unknowns can qualify while another operator is pending.
           if row.refresh?.pending == false { terminalUnknown += row.value.unknownCount }
         }
         breakdowns[selection] = details
       }
-      // Final unknowns are already settled. For any park that could appear in the
-      // list, finish the other pending reports even if enough EVSEs are free now.
+      // A scoped pending review can expand a site's capacity. Only a legacy shared
+      // hint lets us reject a park immediately using the registered upper bound.
       if refresh.pending, value.unknownCount > terminalUnknown,
-        value.knownAvailableCount + value.unknownCount >= (minimum ?? 0)
+        response.candidateRefresh[selection.id] != nil
+          || value.knownAvailableCount + value.unknownCount >= (minimum ?? 0)
       {
         pending.insert(selection)
       }
@@ -1066,11 +1112,12 @@ private final class SearchAvailabilityLookup {
 
   private func reading(
     _ value: ParkAvailability, refresh: ChargingAvailabilityRefresh, response: ChargingAvailabilityBatch,
-    researchURL: URL?
+    researchURLs: [URL], verifiedTotal: Int?
   ) -> RideAvailabilityReading {
+    let expiry = value.effectiveExpiry ?? response.contextExpiresAt
     return RideAvailabilityReading(
-      value: value, expiresAt: min(response.contextExpiresAt, value.effectiveExpiry ?? response.generatedAt),
-      refreshPending: refresh.pending, researchURL: researchURL)
+      value: value, expiresAt: min(response.contextExpiresAt, expiry),
+      refreshPending: refresh.pending, researchURLs: researchURLs, verifiedTotal: verifiedTotal)
   }
 
   /// Bound a stalled request independently of the wait for the provider's publication.

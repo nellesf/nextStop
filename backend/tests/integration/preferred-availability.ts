@@ -17,9 +17,9 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const projectionId = randomUUID(), now = new Date("2026-12-20T08:30:00Z");
   const time = now.toISOString(), hash = "b".repeat(64), providerId = bundesnetzagenturDescriptor.id;
   const jet = "JET Tankstellen Deutschland GmbH", ewe = "EWE Go GmbH", enbw = "EnBW mobility+ AG und Co.KG";
-  const tesla = "Tesla Germany GmbH", shell = "Shell Deutschland GmbH", ionity = "IONITY GmbH";
+  const unsupported = "Independent Test Operator", shell = "Shell Deutschland GmbH", ionity = "IONITY GmbH";
   const aral = "BP Europa SE", allego = "Allego GmbH";
-  const operators = [jet,jet,jet,jet,ewe,enbw,tesla,shell,ionity,aral,allego];
+  const operators = [jet,jet,jet,jet,ewe,enbw,unsupported,shell,ionity,aral,allego];
   const stations = operators.map((name): NormalizedLocationObservation => {
     const sourceReference = { providerId, sourceRecordId: randomUUID(), qualityTier: "authority" as const,
       observedAt: time, fetchedAt: time, contentHash: hash };
@@ -45,7 +45,7 @@ export async function verifyPreferredAvailability(pool: Pool) {
   const rounds = () => tasks.filter((t):t is PreferredTask => t.providerId === "preferred_sources");
   const changed = new Date(+now-7_200_000).toISOString();
   const jetURL = "https://www.jet.de/tankstellen/guenzburg/lochfelbenstrasse-39";
-  const brands = ["jet","ewe","enbw","shell","ionity","aral","allego"] as const;
+  const brands: ResearchSite["brand"][] = ["jet","ewe","enbw","shell","ionity","aral","allego"];
   const reports: unknown[] = [];
   let reservations = 0, budget = true;
   const reservationCount = () => reservations;
@@ -106,19 +106,19 @@ export async function verifyPreferredAvailability(pool: Pool) {
     const chargingPointCount = locations.reduce((n,l)=>n+l.chargingPoints.length,0);
     await writer.publish(projectionId,{locationCount:stations.length,chargingPointCount,parkCount:parks.length,campusCount:campuses.length,
       quarantineCount:0,conflictCount:0},time);
-    const first = query([jet,enbw,tesla]);
+    const first = query([jet,enbw,unsupported]);
     await makeService(false).read(first);
     await finishFeeds();
     await makeService(false).read(first);
     assert.equal(rounds().length,0);
-    const fresh = query([jet,enbw,tesla],context());
+    const fresh = query([jet,enbw,unsupported],context());
     assert.equal((await service.read(fresh)).candidates[0]?.refreshPending,true);
     assert.equal(rounds().length,0,"the primary feeds have not settled");
     await finishFeeds();
     const waiting = (await service.read(fresh)).candidates[0]!;
     assert.equal(waiting.operators?.find(o => o.operatorName === jet)?.refreshPending,true);
     assert.equal(waiting.availability.knownAvailable,0);
-    assert.deepEqual(rounds().map(t => t.sites.length),[2],"Tesla is unsupported");
+    assert.deepEqual(rounds().map(t => t.sites.length),[2],"An unsupported operator does not leave the API");
     const round = rounds()[0]!;
     // Reject duplicate anchors or keys before claiming any work.
     const [a,b] = round.sites;
@@ -185,6 +185,18 @@ export async function verifyPreferredAvailability(pool: Pool) {
     const single = (await service.read(query([jet],fresh.context))).candidates[0]!.availability;
     assert.equal(single.knownAvailable,6);
     assert.equal(single.researchURL,jetURL);
+
+    // A complete CCS breakdown can change the qualifying total for opted-in clients.
+    const publishedKey=round.sites.find(s=>locations.some(l=>l.name===jet && s.anchor===l.id))!.key;
+    await pool.query(`UPDATE nextstop.site_status_receipts SET payload=jsonb_set(payload,'{status,groups}',$2::jsonb)
+      WHERE receipt_key=$1`,[publishedKey,JSON.stringify([{powerKW:50,total:4,free:4},{powerKW:400,total:4,free:2}])]);
+    const corrected=(await service.read(query([jet,enbw],fresh.context),true)).candidates[0]!;
+    assert.deepEqual([corrected.availability.total,corrected.availability.knownAvailable,corrected.availability.knownUnavailable],[5,2,3]);
+    const correctedJet=corrected.operators?.find(o=>o.operatorName===jet)?.availability;
+    assert.equal(correctedJet?.verifiedTotal,4);
+    assert.deepEqual(correctedJet?.researchURLs,[jetURL]);
+    assert.equal((await service.read(query([jet],fresh.context))).candidates[0]?.availability.total,8);
+    await pool.query("UPDATE nextstop.site_status_receipts SET payload=payload #- '{status,groups}' WHERE receipt_key=$1",[publishedKey]);
 
     // A changed registered membership invalidates even a valid previous selection.
     const key = round.sites.find(s => locations.some(l => l.name === jet && s.anchor === l.id))!.key;

@@ -22,7 +22,7 @@ const status = { total:8,free:6,fetchedAt:now.toISOString(),observedAt:now.toISO
   contentHash:"f".repeat(64),powerKW:Array<number>(8).fill(300),url };
 const reply = {qualityTier:"web",source:"shell",status,pointIds:site.researchPoints};
 
-function run(rows: AvailabilityRow[], receipt?: object) {
+function run(rows: AvailabilityRow[], receipt?: object, acceptsReview=false) {
   const calls: PreferredTask[] = [];
   const pool = {query: (_text:string,[keys]: [string[]]) => Promise.resolve({
     rows:receipt ? keys.map(key => ({key,payload:receipt})) : []})} as unknown as Pool;
@@ -30,7 +30,7 @@ function run(rows: AvailabilityRow[], receipt?: object) {
     if (task.providerId !== "preferred_sources") assert.fail();
     calls.push(task);
     return Promise.resolve(true);
-  }},context,now,rows).then(result => ({result,calls}));
+  }},{...context,acceptsReview},now,rows).then(result => ({result,calls}));
 }
 
 void test("one discovery batch contains only unresolved, verifiable operators after the feeds settle", async () => {
@@ -87,4 +87,46 @@ void test("published stale and partially unknown operators all trigger review be
     assert.equal(pending.result[0]?.knownAvailable,0);
     assert.equal((await run([stale],{})).result[0]?.knownAvailable,0);
   }
+});
+
+void test("Friedberg: replace one known missing point, retain the other fifteen and the source",async()=>{
+  const keys=Array.from({length:16},(_,i)=>"DEIOYE"+(217900+i));
+  const station={...site,operatorName:"IONITY GmbH",total:16,knownAvailable:9,knownUnavailable:6,
+    researchPoints:keys.map((_,i)=>String(i)),researchStates:keys.map((evseId,i)=>({evseId,
+      state:i<9?"available":i===15?"unknown":"occupied"}))};
+  const source="https://www.ladestopp.de/ladestation/friedberg/DE%2AIOY%2AE217915";
+  const update={evseId:keys[15],state:"available",powerKW:350,url:source,observedAt:status.observedAt,contentHash:status.contentHash};
+  const proof={...reply,source:"ionity",pointIds:station.researchPoints,status:{
+    ...status,powerKW:keys.map(()=>350),url:source,urls:[source],updates:[update]}};
+  const result=await run([station],proof,true);
+  assert.deepEqual(result.result.map(r=>[r.knownAvailable,r.knownUnavailable,r.researchURLs]),[[10,6,[source]]]);
+  assert.deepEqual((await run([station],proof,false)).result,[station]);
+  const wrong=[{...update,evseId:"DEIOYE1234"}];
+  for (const updates of [[update,update],wrong,[{...update,observedAt:new Date(+now-70_000).toISOString()}]]) {
+    assert.deepEqual((await run([station],{...proof,status:{...proof.status,updates}},true)).result,[station]);
+  }
+  const anonymous={...station,researchStates:keys.map(()=>({evseId:null,state:"unknown"}))};
+  assert.deepEqual((await run([anonymous],proof,true)).result,[anonymous]);
+  const base={fetchedAt:status.fetchedAt,contentHash:status.contentHash,
+    outlets:keys.map((evseId,i)=>({evseId,powerKW:350,state:i<9?"available":i===15?"unknown":"unavailable"}))};
+  const withBase=await run([anonymous],{...proof,status:{...proof.status,base}},true);
+  assert.equal(withBase.result[0]!.knownAvailable,10);
+});
+
+void test("verified equipment edits reapply the signed power floor, including zero and additional points",async()=>{
+  const grouped=(groups:{powerKW:number;total:number;free:number}[])=>({...reply,status:{...status,
+    total:groups.reduce((n,g)=>n+g.total,0),free:groups.reduce((n,g)=>n+g.free,0),groups}});
+  for(const [powerKW,total,expected] of [[150,4,0],[300,4,4],[400,10,10]] as const) {
+    const data=grouped([{powerKW,total,free:2}]);
+    const accepted=(await run([site],data,true)).result[0]!;
+    assert.equal(accepted.verifiedTotal,expected);
+    assert.equal(accepted.total,expected);
+    assert.equal(accepted.knownAvailable,expected ? 2 : 0);
+    assert.deepEqual((await run([site],data)).result,[site]);
+  }
+  const two=grouped([{powerKW:150,total:4,free:4},{powerKW:350,total:4,free:1}]);
+  const mixed=(await run([site],two,true)).result[0]!;
+  assert.deepEqual([mixed.total,mixed.knownAvailable,mixed.knownUnavailable],[4,1,3]);
+  const wrong={...two,status:{...two.status,total:6}};
+  assert.deepEqual((await run([site],wrong,true)).result,[site]);
 });
