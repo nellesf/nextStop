@@ -13,13 +13,20 @@ function slug(value: string): string {
     .replace(/[ -]+/gu, "-");
 }
 
+// Only the spacing of a final house-number suffix can vary. Never
+// discard a letter or accept a different number on the same street.
+export function jetAddress(value:string):string {
+  return normalized(value).replace(/ (\d+) ([a-z])$/u," $1$2");
+}
+
 /** These are hints for OpenAI's hosted web tool. The worker never follows a link. */
 export function stationHint(site: ResearchSite): string | undefined {
   if (site.brand === "shell" && site.stationNumber && /^\d{6,12}$/u.test(site.stationNumber)) {
     return "https://find.shell.com/de/fuel/" + site.stationNumber;
   }
   if (site.brand !== "jet") return;
-  const path = slug(site.city) + "/" + slug(site.street + " " + site.houseNumber);
+  if (!site.houseNumber || site.houseNumber==="0") return;
+  const path = slug(site.city) + "/" + slug(jetAddress(site.street + " " + site.houseNumber));
   return /^[a-z0-9-]+\/[a-z0-9-]+$/u.test(path) ? "https://www.jet.de/tankstellen/" + path : undefined;
 }
 
@@ -30,6 +37,8 @@ export function sourceURL(brand: ResearchSite["brand"], value: unknown, stationN
   // reject credentials, lookalike operator hosts, local names and routing tricks.
   if (!/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_.*~@%+/-]+$/u.test(link) || !URL.canParse(link)) return;
   const url = new URL(link), host = url.hostname;
+  // Other JET origins cannot bypass the station check as third-party maps.
+  if ((host==="jet.de" || host.endsWith(".jet.de")) && host!=="www.jet.de") return;
   // GoingElectric's station counter reports operability based on user
   // reports, even where the text says "verfügbar". It can help identify
   // equipment but cannot substantiate a vacancy or occupied state.
@@ -49,16 +58,27 @@ export function sourceURL(brand: ResearchSite["brand"], value: unknown, stationN
   return url.origin + path;
 }
 
-// Shell redirects a station number to a localised path. Only the same
-// numeric station on the same operator origin is an equivalent citation.
+// Compare official URLs by station. Shell uses a numeric ID. JET uses
+// the town, street and full civic number. Keep the actual opened URL.
+const jetOrigin = "https://www.jet.de/tankstellen/";
 export function citationKey(brand: ResearchSite["brand"], value:unknown, stationNumber?:string) {
   const link=sourceURL(brand,value,stationNumber);
+  if (brand==="jet" && link?.startsWith(jetOrigin)) {
+    return link.replace(/-(\d+)-([a-z])$/u,"-$1$2").replace(/str(?=-\d+[a-z]?$)/u,"strasse");
+  }
   return link?.match(/^https:\/\/find\.shell\.com\/de\/fuel\/\d+(?=[-/]|$)/u)?.[0] ?? link;
+}
+
+export function wrongJetStation(site:ResearchSite, value:unknown) {
+  if (site.brand!=="jet") return false;
+  const key=citationKey(site.brand,value,site.stationNumber);
+  return !!key?.startsWith(jetOrigin) &&
+    key!==citationKey(site.brand,stationHint(site));
 }
 
 export function openedCitation(site:ResearchSite, value:unknown, opened:ReadonlySet<string>) {
   const key=citationKey(site.brand,value,site.stationNumber);
-  if (!key) return;
+  if (!key || wrongJetStation(site,value)) return;
   for (const raw of opened) {
     if (citationKey(site.brand,raw,site.stationNumber)===key) return sourceURL(site.brand,raw,site.stationNumber);
   }

@@ -1,6 +1,6 @@
 import { maximumResearchSites } from "../../application/site-status-task.js";
 import { normalizeOICPEVSEIdentity } from "../../domain/evse-identity.js";
-import { citationKey, domains, openedCitation, stationHint } from "./pages.js";
+import { citationKey, domains, openedCitation, stationHint, wrongJetStation } from "./pages.js";
 import { fresh, maxSnapshotAgeMs, record } from "./shared-page.js";
 import { stationAddress, stationReport, pointReports } from "./web-evidence.js";
 import type { ResearchSite, SiteProposal, PublicOutlet } from "./types.js";
@@ -22,13 +22,17 @@ Omit a key if no option is a plausible match. Return at most one choice per key.
 
 const instructions = `Investigate live German CCS availability. For sites without assignmentOnly:
 Open every supplied hint URL first using open_page, including
-JET station pages. Check their live counter and exact address before searching. A directly observed
+JET station pages. Open each complete HTTPS URL literally even if search already found a result for it.
+If a hint does not load, search by exact street, number and postal code and explicitly open the result.
+Check the page's actual live counter and exact address before searching further. A directly observed
 current CCS count at the matching address and total can resolve a site without any individual IDs.
 Prioritize JET, Shell, IONITY, Aral pulse, EnBW, Allego and EWE Go. Check the operator first.
 Domains are preferences, not limits. If incomplete, actively search the public web including Ladestopp and PUMP for this location,
 street aliases and individual unknown EVSE IDs. Try site:find.shell.com/de/fuel with the operator's
 address spelling, including district names. For an operator locator try find_in_page with "verfügbar",
 "Verfügbarkeit", or "Available". Check the charging section, not the timestamp for fuel prices.
+For Shell look for "Elektrisches Laden" and the free fraction next to the kW value. Search the
+English and German operator pages if necessary. A fuel price update is unrelated to EV charging.
 For EWE Go try site:www.ewe-go.de/laden-unterwegs/ewe-go-ladestationen/l/ and the exact street.
 Search by the operator's inventory address as well as the
 register address. If an ID search fails try the station address, e-stations.de and other live maps.
@@ -48,7 +52,8 @@ This judgment is about identity only. Every occupancy value needs a current obse
 cached search snippets, historical observations, opening hours, installed-only counts and forecasts.
 Never estimate, extrapolate totals, rewrite evidence labels or infer a state from the absence of a report.
 Return one final JSON answer with at most one decision per key. Omit sites you cannot resolve. Use one of:
-1. For assignmentOnly sites use choice only, web=null, updates=[].
+1. For assignmentOnly sites use choice only, web=null, updates=[]. Never choose a partial API option
+without individual updates. For a live whole-site count, always set choice=null even if IDs match.
 2. web = live whole-site CCS count, choice=null, updates=[]. Copy the station's charging operator as
 operatorLabel. A multi-operator park count is not a station result. Copy the address, URL and verbatim count
 label like "3 von 4 frei". For a single rating copy just the counter, e.g. "4/4 verfügbar".
@@ -59,6 +64,15 @@ as proof of how many points are blocked. Set live=true and publishedAt=null for 
 Do not treat an EVSE status-change timestamp as the snapshot time. For different counts or ratings, supply exhaustive groups by power with verbatim
 CCS kW equipment and free fraction labels for each rating. If no such correction use groups=[].
 Never transfer a whole-site web count across multiple addresses.`;
+
+const jetInstructions = `Start with JET. Open the full www.jet.de/tankstellen/ URL in hint for each JET key,
+including the town and building number, before doing any other web work. Find "Ladepunkte" on that
+opened page. Copy only its literal 'x/y frei' into web.label, x into free and y into total.
+When the page also has 'Ladestation (x/y)' the numbers must agree. Check the address in the heading.
+The 'max. ... kW' label is a speed, never an outlet count. For the same total at the same rating
+use web.groups=[], choice=null, updates=[] and set operatorLabel to JET. A matching station count
+suffices even without the word CCS on this page. Cite the exact HTTPS URL from the open action.
+Do not use the contact page, a map index, fuel prices or a cached search counter.`;
 
 const optionInstructions = `A missing register ID alone does not disprove a whole-site match.
 coLocatedAddresses are register labels within one metre of the same pin.
@@ -143,6 +157,7 @@ function requestBody(sites: readonly ResearchSite[], now:number): string | null 
   if (Buffer.byteLength(input) > researchLimits.inputBytes) return null;
   const identityOnly=sites.every(assignmentOnly);
   const rules=[identityInstructions,optionInstructions];
+  if (sites.some(site=>site.brand==="jet" && !assignmentOnly(site))) rules.push(jetInstructions);
   if (!identityOnly) rules.push(instructions,pointInstructions);
   return JSON.stringify({
     model: "gpt-6-luna", service_tier: "default", store: false, reasoning: { effort: "low" },
@@ -186,6 +201,9 @@ function list(value: unknown): readonly unknown[] {
 function counters() {
   return {
     searchCalls: 0, openCalls: 0, findCalls: 0, commentaryMessages: 0, answerMessages: 0,
+    hintedSites: 0, openedHints: 0, missingActionURL: 0,
+    rejectedCitationMissing: 0, rejectedCitationWrongStation: 0, rejectedCitationMismatch: 0,
+    rejectedOperator:0, rejectedCount:0, rejectedLabel:0, rejectedGroups:0, rejectedIncompleteOption:0,
     rawRows: 0, invalidOutput: 0, rejectedChoice: 0, rejectedCitation: 0,
     rejectedFreshness: 0, rejectedAddress: 0, rejectedStation: 0, rejectedUpdates: 0, rejectedConflict: 0,
   };
@@ -195,10 +213,15 @@ type Counters = ReturnType<typeof counters>;
 // Classify a rejected decision without modifying the evidence validators.
 // Count at most one apparent reason per rejected station or update set.
 function rejection(items: readonly unknown[], site: ResearchSite, opened: Set<string>, now: number,
-  fallback: "rejectedStation" | "rejectedUpdates"): keyof Counters {
+  stats: Counters, fallback: "rejectedStation" | "rejectedUpdates"): keyof Counters {
   for (const item of items) {
     if (!record(item)) return fallback;
-    if (!openedCitation(site,item.url,opened)) return "rejectedCitation";
+    if (!openedCitation(site,item.url,opened)) {
+      if (typeof item.url!=="string" || !item.url.trim()) stats.rejectedCitationMissing++;
+      else if (wrongJetStation(site,item.url)) stats.rejectedCitationWrongStation++;
+      else stats.rejectedCitationMismatch++;
+      return "rejectedCitation";
+    }
     const published = item.publishedAt;
     if (published === null ? item.live !== true :
       typeof published !== "string" || !fresh(Date.parse(published), now)) return "rejectedFreshness";
@@ -218,8 +241,10 @@ function proposals(envelope: Record<string, unknown>, sites: readonly ResearchSi
       if (action.type === "search") stats.searchCalls++;
       if (action.type === "open_page") stats.openCalls++;
       if (action.type === "find_in_page") stats.findCalls++;
-      if ((action.type === "open_page" || action.type === "find_in_page") &&
-        typeof action.url === "string") opened.add(action.url);
+      if (action.type === "open_page" || action.type === "find_in_page") {
+        if (typeof action.url === "string" && action.url.trim()) opened.add(action.url);
+        else stats.missingActionURL++;
+      }
     }
     if (item.type !== "message" || item.role !== "assistant") continue;
     // A hosted search can send interim assistant commentary. It is never a
@@ -234,6 +259,12 @@ function proposals(envelope: Record<string, unknown>, sites: readonly ResearchSi
     if (content.length === 1 && record(part) && part.type === "output_text" && typeof part.text === "string") {
       text = part.text;
     }
+  }
+  for (const site of sites) {
+    const hint=stationHint(site);
+    if (!hint || assignmentOnly(site)) continue;
+    stats.hintedSites++;
+    if (openedCitation(site,hint,opened)) stats.openedHints++;
   }
   if (stats.answerMessages !== 1 || !text) { stats.invalidOutput++; return []; }
   let result: unknown;
@@ -268,6 +299,7 @@ function proposals(envelope: Record<string, unknown>, sites: readonly ResearchSi
     }
     if (web===null && !updates.length) {
       if (choice!==null && site.options[choice]?.unknown===0) return [{key,choice}];
+      if (choice!==null) stats.rejectedIncompleteOption++;
       stats.rejectedChoice++;
       return [];
     }
@@ -276,16 +308,16 @@ function proposals(envelope: Record<string, unknown>, sites: readonly ResearchSi
     if (web===null) {
       const reports=pointReports(updates,site,opened,now);
       if (!reports) {
-        stats[rejection(updates,site,opened,now,"rejectedUpdates")]++;
+        stats[rejection(updates,site,opened,now,stats,"rejectedUpdates")]++;
         return [];
       }
       if (reports.some(r=>usedElsewhere(r.url))) { stats.rejectedConflict++; return []; }
       return [{key,choice,updates:reports}];
     }
     if (choice!==null || updates.length) { stats.rejectedChoice++; return []; }
-    const validated=stationReport(web,site,opened,now);
+    const validated=stationReport(web,site,opened,now,reason=>{stats[reason]++;});
     if (!validated) {
-      stats[rejection([web],site,opened,now,"rejectedStation")]++;
+      stats[rejection([web],site,opened,now,stats,"rejectedStation")]++;
       return [];
     }
     if (usedElsewhere(validated.url)) { stats.rejectedConflict++; return []; }

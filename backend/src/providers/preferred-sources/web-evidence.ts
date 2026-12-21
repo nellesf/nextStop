@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { normalizeOICPEVSEIdentity } from "../../domain/evse-identity.js";
 import { maximumLocalSiteOutlets } from "../../domain/local-site-proof.js";
 import { germanGeographicMatchRadiusMeters } from "../../domain/live-provider.js";
-import { citationKey, domains, openedCitation, stationHint } from "./pages.js";
+import { citationKey, domains, jetAddress, openedCitation, stationHint } from "./pages.js";
 import { fresh, normalized, record } from "./shared-page.js";
 import type { PowerCount, ResearchSite, SiteProposal, VerifiedOutlet } from "./types.js";
 
@@ -26,7 +26,7 @@ function citation(item:Record<string,unknown>, site:ResearchSite, opened:Set<str
 function fraction(label:unknown, free:number, total:number, powerKW?:number) {
   if (typeof label!=="string" || label.length>120 || !/\b(frei|verfügbar|available|free)\b/iu.test(label) ||
     /\b(nicht|kein|not|unavailable|zuletzt|gestern|yesterday|belegt|occupied|historical|forecast)\b/iu.test(label)) return false;
-  const prefix=/^\s*(\d{1,5})(?:[.,]0+)?\s*kW\s+/iu.exec(label);
+  const prefix=/^\s*(?:max\.\s*)?(\d{1,5})(?:[.,]0+)?\s*kW\s+/iu.exec(label);
   if (prefix && Number(prefix[1])!==powerKW) return false;
   const counts=/^\D*(\d+)\s*(?:\/|von|of)\s*(\d+)\D*$/iu.exec(label.slice(prefix?.[0].length ?? 0));
   return !!counts && Number(counts[1])===free && Number(counts[2])===total;
@@ -59,8 +59,9 @@ export function stationAddress(site: ResearchSite, web:Record<string,unknown>) {
   const {streetAddress,city}=web;
   if (typeof streetAddress!=="string" || typeof city!=="string" || !site.houseNumber ||
       site.houseNumber==="0" || web.postalCode!==site.postalCode) return false;
-  const address=normalized(streetAddress), town=cityName(city);
-  if (town===cityName(site.city) && address===normalized(site.street+" "+site.houseNumber)) return true;
+  const canonical=site.brand==="jet" ? jetAddress : normalized;
+  const address=canonical(streetAddress), town=cityName(city);
+  if (town===cityName(site.city) && address===canonical(site.street+" "+site.houseNumber)) return true;
   // Use only an independently observed spelling from the single isolated
   // inventory. Never fuzzy-match street names or neighbouring house numbers.
   const option=site.options[0];
@@ -91,28 +92,43 @@ function matchingOperator(site:ResearchSite,url:string,label:unknown) {
   return words.includes(site.brand) && !Object.keys(domains).some(b=>b!==site.brand && words.includes(b));
 }
 
-export function stationReport(web:unknown,site:ResearchSite,opened:Set<string>,now:number):SiteProposal["web"] {
+type CounterIssue = "rejectedOperator" | "rejectedCount" | "rejectedLabel" | "rejectedGroups";
+
+export function stationReport(web:unknown,site:ResearchSite,opened:Set<string>,now:number,
+  issue?:(reason:CounterIssue)=>void):SiteProposal["web"] {
   if (!record(web)) return;
   const ref=citation(web,site,opened,now);
-  if (!ref || !matchingOperator(site,ref.url,web.operatorLabel)) return;
+  if (!ref || !stationAddress(site,web)) return;
+  const reject=(reason:CounterIssue)=>{issue?.(reason);return undefined;};
+  if (!matchingOperator(site,ref.url,web.operatorLabel)) return reject("rejectedOperator");
   const {free,total}=web;
   const rating=new Set(site.powerKW).size===1 ? site.powerKW[0] : undefined;
-  if (!stationAddress(site,web) || !integer(total) || !total ||
-      !integer(free,total) || !(fraction(web.label,free,total,rating) || stationTable(site,ref.url,web,rating))) return;
-  if (!Array.isArray(web.groups)) return;
+  if (!integer(total) || !total || !integer(free,total)) return reject("rejectedCount");
+  if (!(fraction(web.label,free,total,rating) || stationTable(site,ref.url,web,rating))) return reject("rejectedLabel");
+  if (!Array.isArray(web.groups)) return reject("rejectedGroups");
   if (web.groups.length===0) {
-    if (total!==site.powerKW.length) return;
+    if (total!==site.powerKW.length) return reject("rejectedCount");
     return {...ref,free,total};
   }
+  // The official JET page displays a single maximum and a station
+  // counter. A redundant copy may corroborate the registered rating.
+  // Never use that maximum to correct equipment or split power groups.
+  const duplicate:unknown=web.groups[0];
+  if (site.brand==="jet" && new URL(ref.url).hostname==="www.jet.de" &&
+      rating && total===site.powerKW.length && web.groups.length===1 && record(duplicate) &&
+      duplicate.powerKW===rating && duplicate.free===free && duplicate.total===total &&
+      typeof duplicate.equipment==="string" && duplicate.equipment.length<=48 &&
+      Number(/^max\.\s*(\d{1,5})\s*kW$/iu.exec(duplicate.equipment.trim())?.[1])===rating &&
+      fraction(duplicate.label,free,total,rating)) return {...ref,free,total};
   const groups:PowerCount[]=[];
   for (const group of web.groups as unknown[]) {
     if (!record(group) || !integer(group.powerKW,10_000) || !group.powerKW ||
       !integer(group.total) || !group.total || !integer(group.free,group.total) ||
       !powerLabel(group.equipment,group.powerKW) || !fraction(group.label,group.free,group.total,group.powerKW) ||
-      groups.some(g=>g.powerKW===group.powerKW)) return;
+      groups.some(g=>g.powerKW===group.powerKW)) return reject("rejectedGroups");
     groups.push({powerKW:group.powerKW,total:group.total,free:group.free});
   }
-  if (groups.reduce((n,g)=>n+g.free,0)!==free || groups.reduce((n,g)=>n+g.total,0)!==total) return;
+  if (groups.reduce((n,g)=>n+g.free,0)!==free || groups.reduce((n,g)=>n+g.total,0)!==total) return reject("rejectedGroups");
   return {...ref,free,total,groups};
 }
 

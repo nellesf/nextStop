@@ -65,6 +65,8 @@ void test("one bounded web search request for all seven operators, public statio
   assert.match(body.input,/www\.ionity\.eu/u);
   assert.match(text,/open_page/u);
   assert.match(text,/Open every supplied hint URL first/u);
+  assert.match(text,/Start with JET/u);
+  assert.match(text,/Ladestation \(x\/y\)/u);
   assert.match(text,/Never estimate/u);
   assert.match(text,/Request time \(UTC\): 2026-12-21T07:30:00.000Z/u);
   assert.match(text,/Maximum snapshot age: 60 seconds/u);
@@ -218,6 +220,9 @@ void test("pilot diagnostics disclose only fixed outcomes and numeric usage even
   assert.deepEqual(events, [
     {outcome:"completed",httpStatus:200,webCalls:1,inputTokens:1250,outputTokens:42,
       searchCalls:0,openCalls:1,findCalls:0,commentaryMessages:0,answerMessages:1,
+      hintedSites:1,openedHints:1,missingActionURL:0,
+      rejectedCitationMissing:0,rejectedCitationWrongStation:0,rejectedCitationMismatch:0,
+      rejectedOperator:0,rejectedCount:0,rejectedLabel:0,rejectedGroups:0,rejectedIncompleteOption:0,
       rawRows:1,invalidOutput:0,rejectedChoice:0,rejectedCitation:0,rejectedFreshness:0,
       rejectedAddress:0,rejectedStation:0,rejectedUpdates:0,rejectedConflict:0},
     {outcome:"rejected",httpStatus:401},
@@ -413,4 +418,96 @@ void test("hosted search receives usable public ID spellings for missing states 
   assert.ok(body.includes("DE*TNM*EGL49*01*2206*01*1"));
   assert.ok(body.includes("reissued"));
   assert.match(body,/"tool_choice":"auto"/u);
+});
+
+void test("JET binds a live report to the exact opened station, including the house number suffix",async()=>{
+  const ingolstadt:ResearchSite={...jet,city:"Ingolstadt",street:"Am Hochfeldweg",houseNumber:"2a",
+    postalCode:"85051",powerKW:[300,300,300,300]};
+  const exact="https://www.jet.de/tankstellen/ingolstadt/am-hochfeldweg-2a",spaced=exact.slice(0,-1)+"-a";
+  const counter={...web,url:exact,city:ingolstadt.city,postalCode:ingolstadt.postalCode,
+    streetAddress:"Am Hochfeldweg 2a",label:"3 von 4 frei",free:3,total:4};
+  async function attempt(url:string, opened:string, address=counter.streetAddress,houseNumber="2a") {
+    const events:unknown[]=[];
+    const result=await researchSites([{...ingolstadt,houseNumber}],new AbortController().signal,testKey,
+      ()=>Promise.resolve(Response.json(envelope([{...claim,web:{...counter,url,streetAddress:address}}],[opened]))),
+      e=>events.push(e));
+    assert.doesNotMatch(JSON.stringify(events),/ingolstadt|hochfeldweg|https:/iu);
+    return {result,stats:events[0] as Record<string,unknown>};
+  }
+  for(const [url,opened] of [[exact,exact],[exact,spaced],[spaced,exact]] as const) {
+    const {result,stats}=await attempt(url,opened,"Am Hochfeldweg 2 A");
+    assert.equal(result[0]?.web?.url,opened);
+    assert.equal(stats.openedHints,1);
+    assert.equal(stats.rejectedCitation,0);
+  }
+  assert.equal((await attempt(exact,exact,undefined,"2 A")).result[0]?.web?.url,exact);
+  for(const other of [exact.slice(0,-1),exact.slice(0,-1)+"b",exact.replace("ingolstadt","laupheim"),
+    exact.replace("hochfeldweg","andererweg")]) {
+    const {result,stats}=await attempt(other,other);
+    assert.deepEqual(result,[]);
+    assert.equal(stats.openedHints,0);
+    assert.equal(stats.rejectedCitationWrongStation,1);
+    assert.deepEqual((await attempt(exact,other)).result,[]);
+    assert.deepEqual((await attempt(other,exact)).result,[]);
+  }
+  assert.deepEqual((await attempt(exact,exact,"Am Hochfeldweg 2b")).result,[]);
+  for(const url of [exact.replace("www.",""),exact.replace("www.","news.")]) {
+    assert.deepEqual((await attempt(url,url)).result,[]);
+  }
+  const missing=await attempt("",exact);
+  assert.deepEqual(missing.result,[]);
+  assert.equal(missing.stats.rejectedCitationMissing,1);
+  const noActionURL=await attempt(exact,"");
+  assert.deepEqual(noActionURL.result,[]);
+  assert.equal(noActionURL.stats.missingActionURL,1);
+  assert.equal(noActionURL.stats.rejectedCitationMismatch,1);
+  assert.equal(noActionURL.stats.openedHints,0);
+  for (const url of ["https://www.jet.de/tankstellen/ingolstadt",exact+"?token=unsafe",exact+"#section"]) {
+    assert.deepEqual((await attempt(url,exact)).result,[]);
+  }
+});
+
+void test("JET Laupheim maximum may repeat the counter but cannot establish a changed inventory",async()=>{
+  const site:ResearchSite={...jet,city:"Laupheim",street:"Kässbohrerstr.",houseNumber:"2",postalCode:"88471",
+    powerKW:Array<number>(8).fill(400)};
+  const exact="https://www.jet.de/tankstellen/laupheim/kaessbohrerstrasse-2";
+  const report={...web,url:exact,streetAddress:"Kässbohrerstraße 2",city:site.city,postalCode:site.postalCode,
+    free:7,total:8,label:"7/8 frei"};
+  const group={powerKW:400,equipment:"max. 400 kW",free:7,total:8,label:"7/8 frei"};
+  async function attempt(change:Partial<typeof group>,url=exact,testSite=site) {
+    const row={...claim,web:{...report,url,groups:[{...group,...change}]}};
+    const events:unknown[]=[];
+    const result=await researchSites([testSite],new AbortController().signal,testKey,
+      ()=>Promise.resolve(Response.json(envelope([row],[url]))),event=>events.push(event));
+    return {result,stats:events[0] as Record<string,unknown>};
+  }
+  const good=await attempt({});
+  assert.equal(good.result[0]?.web?.free,7);
+  assert.equal(good.result[0]?.web?.groups,undefined);
+  for (const test of [{powerKW:300},{equipment:"max. 300 kW"},{free:6},{total:9},{label:"Ladestation (7/8)"},
+    {label:"6/8 frei"},{equipment:"400 kW"}]) {
+    const bad=await attempt(test);
+    assert.deepEqual(bad.result,[]);
+    assert.equal(bad.stats.rejectedGroups,1);
+    assert.equal(bad.stats.rejectedStation,1);
+  }
+  assert.deepEqual((await attempt({},"https://example.org/station")).result,[]);
+  assert.deepEqual((await attempt({},exact,{...site,powerKW:site.powerKW.slice(1)})).result,[]);
+  assert.deepEqual((await attempt({},exact,{...site,powerKW:[300,...site.powerKW.slice(1)]})).result,[]);
+});
+
+void test("JET Laupheim allows only equivalent street slugs with a completed page action",async()=>{
+  const site:ResearchSite={...jet,city:"Laupheim",street:"Kässbohrerstr.",houseNumber:"2",postalCode:"88471"};
+  const exact="https://www.jet.de/tankstellen/laupheim/kaessbohrerstrasse-2";
+  const short=exact.replace("strasse","str");
+  const item={...claim,web:{...web,url:exact,streetAddress:"Kässbohrerstraße 2",city:site.city,postalCode:site.postalCode}};
+  const attempt=(url:string,opened:string)=>research(Response.json(envelope([{...item,web:{...item.web,url}}],[opened])),[site]);
+  assert.equal((await attempt(exact,exact))[0]?.web?.url,exact);
+  assert.equal((await attempt(short,exact))[0]?.web?.url,exact);
+  assert.equal((await attempt(exact,short))[0]?.web?.url,short);
+  assert.deepEqual(await attempt(exact,exact+"a"),[]);
+  assert.deepEqual(await research(Response.json(envelope([item],[],[exact])),[site]),[]);
+  const otherSite={...site,key:"s1"};
+  assert.deepEqual(await research(Response.json(envelope([item,
+    {...item,key:"s1",web:{...item.web,url:short}}],[exact])),[site,otherSite]),[]);
 });

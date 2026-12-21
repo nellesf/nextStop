@@ -145,7 +145,12 @@ async function candidate(pool: Pool, projectionId: string, anchor: string, key: 
   if (!rows.includes(first) || rows.some(row=>row.postal!==first.postal || row.city!==first.city)) return;
   const keys = rows.flatMap(row => row.key ? [row.key] : []);
   const numbers = new Set(brand === "shell" ? rows.flatMap(row => /^(\d{6,12})_/u.exec(row.name)?.[1] ?? []) : []);
-  const sameAddress = !!first.number && first.number !== "0" && rows.every(row=>row.street===first.street && row.number===first.number);
+  // Use the same civic spelling check as the source inventory. A literal
+  // "Str." vs "Straße" must not turn one site into two different addresses.
+  const address=normalized(first.street+" "+first.number);
+  const sameAddress = !!first.number && first.number !== "0" && rows.every(row=>
+    row.number===first.number && (row.street===first.street ||
+      (near(row,first,germanGeographicMatchRadiusMeters) && normalized(row.street+" "+row.number)===address)));
   if (new Set(keys).size !== keys.length || numbers.size > 1) return;
   const nearby = await sources.alternatives(rows,brand,signal).catch(()=>[]);
   const offered="options" in nearby ? nearby.options : nearby;

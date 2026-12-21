@@ -34,10 +34,10 @@ const site: Alternative = {
   meters:0, outlets:keys.map((evseId,i)=>({evseId,powerKW:400,state:i<9 ? "available" : "unavailable",observedAt})),
 };
 
-async function run(option:Alternative, includeGap=false) {
+async function run(option:Alternative, includeGap=false, registerRows=ingolstadt) {
   const gap = ingolstadt.slice(0,2).map((row,i)=>({...row,id:"gap-"+i,location:"other",street:"Andere Straße",
     latitude:48.76, longitude:11.43, number:"7",key:null,native:null,providerKey:null,decision:"unresolved"}));
-  const sites = [{anchor:ingolstadt[0]!.location,key:"known"}];
+  const sites = [{anchor:registerRows[0]!.location,key:"known"}];
   if (includeGap) sites.push({anchor:"other",key:"missing"});
   const calls: (readonly ResearchSite[])[] = [];
   let reservations = 0;
@@ -47,7 +47,7 @@ async function run(option:Alternative, includeGap=false) {
       rowCount:sites.length, rows:sites.map(({key})=>({key})),
     });
     if (sql.includes("normalized_charging_locations")) return Promise.resolve({
-      rows:args[1]==="other" ? gap : ingolstadt,
+      rows:args[1]==="other" ? gap : registerRows,
     });
     if (sql.includes("SET payload")) receipt = String(args[0]);
     return Promise.resolve({});
@@ -84,6 +84,34 @@ void test("EnBW Ingolstadt 3/6: one complete fresh API inventory needs no model 
   const accepted = reviewedReading(row,reply,now,350,true);
   assert.deepEqual([accepted?.total,accepted?.knownAvailable,accepted?.knownUnavailable],[12,9,3]);
   assert.equal(reviewedReading({...row,researchPoints:ingolstadt.slice(1).map(r=>r.id)},reply,now,350,true),undefined);
+});
+
+void test("Goethestr. and Goethestraße 145 are one address for the four verified CCS outlets",async()=>{
+  const rows:PowerRegisterOutlet[]=ingolstadt.slice(0,4).map((r,i)=>({...r,
+    street:i<2?"Goethestr.":"Goethestraße",number:"145",power:300,
+    latitude:i<2?48.772318:48.772269,longitude:i<2?11.451888:11.451975,
+    key:null,native:null,decision:"unresolved",providerKey:null,
+    connectors:[{sourceValue:registerCCS,maximumPowerKW:300}]}));
+  const option:Alternative={...site,address:"Goethestraße 145",meters:9,locationId:"309829",
+    sourceUrl:relayBase+"/ocpi/3.0/locations/309829",
+    outlets:["DEEBWE9054091","DEEBWE9054092","DEEBWE9086001","DEEBWE9086002"].map((evseId,i)=>
+      ({evseId,powerKW:300,state:i===1?"unavailable":"available",observedAt}))};
+  for (const order of [rows,rows.toReversed()]) {
+    const {replies,reservations}=await run(option,false,order);
+    assert.equal(reservations,0);
+    assert.equal(replies.known?.qualityTier,"direct_api");
+    assert.equal(replies.known.status?.total,4);
+    assert.equal(replies.known.status?.free,3);
+  }
+  for (const different of [{number:"145a"},{number:"147"},{street:"Schillerstraße"},{latitude:48.773}]) {
+    const changed=rows.map((r,i)=>i<2?r:{...r,...different});
+    const {replies,reservations}=await run(option,false,changed);
+    assert.deepEqual(replies.known,{});
+    assert.equal(reservations,0);
+  }
+  const partial=await run({...option,outlets:option.outlets.map((o,i)=>i?o:{...o,state:"unknown"})},false,rows);
+  assert.equal(partial.reservations,1);
+  assert.deepEqual(partial.replies.known,{});
 });
 
 void test("a mixed round sends only the unresolved address to hosted research",async()=>{

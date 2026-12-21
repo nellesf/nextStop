@@ -138,6 +138,11 @@ In the aggregate `station_research` event, compare `requested`, `reserved`, `pro
 outcome, HTTP status and numeric usage when available. For completed responses,
 compare search, open and find actions with the raw decision count. An empty
 answer differs from a rejected citation, address, timestamp, count or point.
+Compare `hintedSites` with `openedHints`. An action without a URL cannot
+prove that a station page was opened. Citation diagnostics distinguish
+missing URLs, wrong JET station paths and unmatched actions. For rejected
+station counts inspect the operator, count, label and group counters.
+These breakdowns are part of the rejection totals. Do not add them twice.
 Only numeric diagnostics are retained. The parser skips assistant messages
 explicitly marked as commentary and requires exactly one final JSON answer.
 For HTTP 429 inspect

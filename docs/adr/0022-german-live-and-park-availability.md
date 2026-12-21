@@ -193,6 +193,11 @@ in production. Other operators and Switzerland retain their existing sources.
   A search result snippet or a count of installed connectors is insufficient.
   Exclude operability and community fault reports, including the
   GoingElectric station counter, as evidence of live occupancy.
+  Bind a JET operator page to the town, street and full house number in
+  the station hint, accepting equivalent street abbreviations and spacing
+  of a letter suffix. Use the explicit free fraction on the opened page.
+  A repeated maximum rating may corroborate an unchanged single-rating
+  inventory with the same count, but cannot prove a power or count change.
 - Require a snapshot at most 60 seconds old with up to 10 seconds of clock
   skew. For API options use fetch time. An EVSE's last change may be older.
   For web reports use the snapshot publication time when supplied. For an
