@@ -14,7 +14,7 @@ function sources() {
   return { items: germanLiveProviderIds.map(id => ({
     uid: providers[id].relay, attribution_license: providers[id].license, attribution_contributor: providers[id].contributor,
     static_status: "ACTIVE", static_error_count: 0, static_data_updated_at: "2026-12-17T23:00:53Z",
-    realtime_status: "ACTIVE", realtime_error_count: 0, realtime_data_updated_at: "2026-12-18T09:54:29Z",
+    realtime_status: "ACTIVE", realtime_error_count: 0, realtime_data_updated_at: "2026-12-18T18:54:00Z",
   })) };
 }
 function outlet(evse_id: string, uid: string, power: number, status: string) {
@@ -79,7 +79,37 @@ void test("all five German sources use the same targeted location endpoint and v
     assert.equal(row?.state, "available");
     assert.equal(row?.sourceReference.providerId, id);
     assert.deepEqual(requests, [metadataURL, siteURL]);
+    const delayed = sources();
+    delayed.items.find(item => item.uid === location.source)!.realtime_data_updated_at = "2026-12-18T18:48:59Z";
+    const stale = fixture(() => location, () => delayed);
+    const masked = await stale.reader.read(id, location.id, signal);
+    assert.deepEqual(masked.map(point => point.state), ["unknown"]);
   }
+});
+
+void test("a five-minute publication remains valid but can expire during a targeted lookup with cached metadata", async () => {
+  const catalogue = sources();
+  catalogue.items.find(row => row.uid === providers.enbw.relay)!.realtime_data_updated_at = "2026-12-18T18:49:00Z";
+  let time = +now(), calls = 0, reads = 0;
+  const expiredFeeds: [string, number][] = [];
+  const reader = new GermanSiteStatusClient({ now: () => new Date(time),
+    reportExpired: (provider, age) => expiredFeeds.push([provider, age]), fetchImplementation: input => {
+    if (input === metadataURL) {
+      calls++;
+      return Promise.resolve(Response.json(catalogue));
+    }
+    if (++reads === 2) time++;
+    return Promise.resolve(Response.json(augsburg()));
+  } });
+  const read = () => reader.read("enbw", "309434", signal, inventoryHash);
+  const current = await read();
+  assert.deepEqual(current.map(row => row.state), ["occupied", "available", "reserved", "out_of_service"]);
+  const expired = await read();
+  assert.equal(calls, 1);
+  assert.deepEqual(expiredFeeds, [["enbw", 301]]);
+  assert.ok(expired.every(row => row.state === "unknown"));
+  assert.deepEqual(expired.map(row => [row.providerEVSEKey, row.observedAt, row.sourceReference.contentHash]),
+    current.map(row => [row.providerEVSEKey, row.observedAt, row.sourceReference.contentHash]));
 });
 
 void test("complete reviewed groups use the same site response for equipment and status evidence", async () => {
@@ -91,6 +121,12 @@ void test("complete reviewed groups use the same site response for equipment and
   const { reader, requests } = fixture(() => location);
   const read = () => reader.read(site.providerId, site.locationId, signal);
   assert.deepEqual((await read()).map(row => row.sourceReference.verifiedSiteInventory), site.sourceIds.map(() => site.id));
+  const delayed = fixture(() => location, () => ({
+    items: sources().items.map(row => ({ ...row, realtime_data_updated_at: "2026-12-18T09:54:29Z" })),
+  }));
+  const rows = await delayed.reader.read(site.providerId, site.locationId, signal);
+  assert.deepEqual(rows.map(row => row.sourceReference.verifiedSiteInventory), site.sourceIds.map(() => site.id));
+  assert.ok(rows.every(row => row.state === "unknown"));
   location.charging_pool[0]!.evses.pop();
   assert.ok((await read()).every(row => !row.sourceReference.verifiedSiteInventory));
   const url = relayBase + "/ocpi/3.0/locations/" + site.locationId;
@@ -163,6 +199,26 @@ function teslaOutlet(id: number, powerKW: number, volts: number, status: string)
   const point = outlet("DE*TSL*E" + String(id), String(id), powerKW, status);
   return { ...point, connectors: [{ ...point.connectors[0]!, max_voltage: volts }] };
 }
+
+void test("a stale publication masks only its own occupancy while preserving equipment in both site paths", async () => {
+  const catalogue = sources();
+  catalogue.items.find(row => row.uid === providers.tesla_de.relay)!.realtime_data_updated_at = "2026-12-18T18:48:59.999Z";
+  const station = { ...augsburg(), id: "888", original_id: "888", source: providers.tesla_de.relay,
+    operator: { name: "Tesla, Inc." }, charging_pool: [{ evses: [teslaOutlet(1, 415, 1000, "AVAILABLE"),
+      teslaOutlet(2, 250, 470, "CHARGING")] }] };
+  let response: unknown = page(station, augsburg());
+  const { reader } = fixture(() => response, () => catalogue);
+  const nearby = await reader.discover(registerPin, signal);
+  const inventory = nearby.siteInventories.find(item => item.providerId === "tesla_de")!;
+  assert.deepEqual(inventory.points.map(p => [p.evseKey, p.powerKW]), [["DETSLE1", 415], ["DETSLE2", 250]]);
+  const rows = await nearby.observations("tesla_de", station.id, inventory.contentHash);
+  assert.deepEqual(rows.map(row => [row.providerEVSEKey, row.state, row.sourceReference.tesla800V]),
+    [["DETSLE1", "unknown", true], ["DETSLE2", "unknown", undefined]]);
+  assert.deepEqual((await nearby.observations("enbw", "309434", inventoryHash)).map(row => row.state),
+    ["occupied", "available", "reserved", "out_of_service"]);
+  response = station;
+  assert.deepEqual(await reader.read("tesla_de", station.id, signal, inventory.contentHash), rows);
+});
 
 void test("Tesla DC output evidence follows the selected EVSE through discovery and direct reads", async () => {
   const station = { ...augsburg(), source: "datex2_tesla", operator: { name: "Tesla, Inc." },

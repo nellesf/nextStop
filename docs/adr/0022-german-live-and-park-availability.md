@@ -72,6 +72,20 @@ following rules replace the monthly German catalogue downloads and their
   readings yield unknown. German status-change timestamps still describe
   the event, not the fetch. The publisher may lag behind the physical site.
   Keep the source's freshness flag on each receipt.
+- On 2026-12-21 the owner approved a five-minute limit on the publication
+  of a whole realtime feed. For each MobiData publisher, compare
+  `realtime_data_updated_at` with the time the site worker evaluates the
+  response. Accept exactly five minutes. Even an active source with no
+  reported errors can have stopped updating. For an older publication,
+  keep verified inventory, identities and event times but treat all its
+  states as unknown. Apply this to direct reads, local discovery and a
+  second inventory lookup during research. The age of an individual
+  EVSE's last change remains irrelevant on a current feed.
+- Send remaining gaps to the existing hosted review below. An expired
+  publication cannot confirm a count via an API choice. Require independent
+  current evidence or leave the gap unknown. Keep ViaFrei's explicit
+  freshness flags and the Swiss response clock for their respective
+  protocols. A receipt timestamp cannot establish publisher freshness.
 
 ### Optional Staging availability review
 

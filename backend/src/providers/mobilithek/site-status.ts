@@ -1,5 +1,5 @@
 import type { GeographicCoordinate } from "../../domain/geodesy.js";
-import { germanLiveProviderIds, type GermanLiveProviderId, type LiveProviderId,
+import { freshRealtimeFeed, germanLiveProviderIds, type GermanLiveProviderId, type LiveProviderId,
   type NormalizedAvailabilityObservation } from "../../domain/live-provider.js";
 import { readNearbySites, type GermanNearbySites } from "./nearby-sites.js";
 import { list, LiveObservations, ocpiStatus, record, relayEVSEKey, sourceInstant } from "./observations.js";
@@ -28,8 +28,10 @@ function liveRevision(catalogue: unknown, provider: GermanLiveProviderId, checke
     source.static_status !== "ACTIVE" || source.static_error_count !== 0) {
     throw new RelayError("source_unhealthy", "Operator relay is unavailable.");
   }
-  sourceInstant(source.realtime_data_updated_at, checkedAt);
-  return sourceInstant(source.static_data_updated_at, checkedAt);
+  return {
+    publishedAt: sourceInstant(source.realtime_data_updated_at, checkedAt),
+    inventoryAt: sourceInstant(source.static_data_updated_at, checkedAt),
+  };
 }
 
 // A V4 post can be fed by a lower-voltage cabinet. Use only a single unambiguous
@@ -91,11 +93,14 @@ function observations(provider: GermanLiveProviderId, location: ReturnType<typeo
 export class GermanSiteStatusClient {
   private readonly now: () => Date;
   private readonly fetcher: typeof fetch;
+  private readonly reportExpired?: (provider: GermanLiveProviderId, ageSeconds: number) => void;
   private readonly metadataSlot = new TransferSlot();
   private metadata?: { checkedAt: number; payload: unknown };
 
-  constructor(options: { readonly now?: () => Date; readonly fetchImplementation?: typeof fetch } = {}) {
+  constructor(options: { readonly now?: () => Date; readonly fetchImplementation?: typeof fetch;
+    readonly reportExpired?: (provider: GermanLiveProviderId, ageSeconds: number) => void } = {}) {
     this.now = options.now ?? (() => new Date());
+    if (options.reportExpired) this.reportExpired = options.reportExpired;
     // Keep the shared relay slot through the response body. During a cooldown
     // give the queue slot back immediately so other sources can still finish.
     const relay = new TransferSlot(() => +this.now(), () =>
@@ -113,14 +118,20 @@ export class GermanSiteStatusClient {
     });
   }
 
-  private readings(provider: GermanLiveProviderId, locationId: string, site: ReturnType<typeof record>,
-    catalogue: unknown, fetchedAt: string, revision: string) {
+  private async readings(provider: GermanLiveProviderId, locationId: string, site: ReturnType<typeof record>,
+    catalogue: unknown, fetchedAt: string, revision: ReturnType<typeof liveRevision>) {
     // Both targeted paths bind the same public location URL and collection
     // time. Reviewed equipment and occupancy always use the same response.
     const url = relayBase + "/ocpi/3.0/locations/" + locationId;
-    return verifyReportedSiteInventories(provider, observations(provider, site, url, fetchedAt, revision), {
+    const rows = await verifyReportedSiteInventories(provider, observations(provider, site, url, fetchedAt, revision.inventoryAt), {
       catalogue, locations: new Map([[locationId, site]]), now: () => new Date(fetchedAt),
     });
+    // Check the publication again on every read, including deferred neighbourhood
+    // lookups. Keep the verified equipment and event times for follow-up research.
+    const checkedAt = this.now();
+    if (freshRealtimeFeed(revision.publishedAt, checkedAt.toISOString())) return rows;
+    this.reportExpired?.(provider, Math.ceil((+checkedAt - Date.parse(revision.publishedAt)) / 1000));
+    return rows.map(row => ({ ...row, state: "unknown" as const }));
   }
 
   async discover(center: GeographicCoordinate, signal: AbortSignal): Promise<GermanNearbySites> {
@@ -157,10 +168,10 @@ export class GermanSiteStatusClient {
     if (expectedInventoryHash !== undefined) {
       // Recheck the entire inventory for anonymous groups, including the
       // outlets below the power filter. The hash excludes status and clocks.
-      if (Date.parse(fetchedAt) - Date.parse(revision) > maximumStaticImportAgeMs) {
+      if (Date.parse(fetchedAt) - Date.parse(revision.inventoryAt) > maximumStaticImportAgeMs) {
         throw new RelayError("catalogue_expired", "Operator catalogue is too old.");
       }
-      const current = new GermanSiteCatalogue(provider, revision);
+      const current = new GermanSiteCatalogue(provider, revision.inventoryAt);
       current.add(site, fetchedAt);
       if (current.result()[0]?.contentHash !== expectedInventoryHash) {
         throw new RelayError("catalogue_changed", "Operator site inventory changed.");

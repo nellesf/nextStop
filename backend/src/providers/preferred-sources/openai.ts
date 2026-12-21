@@ -31,6 +31,8 @@ Use stationPin (the public charging station), operator, postal code, public name
 distinguish sites. Coordinates alone are insufficient. Compare conflicting reports against another
 live source when possible. Prefer the most reliable current evidence for the exact eligible equipment.
 fetchedAt is the time of the inventory request. statusChangedAt may be much older for unchanged outlets.
+An expired publisher feed can leave every outlet unknown despite a recent inventory request.
+Use these IDs and ratings to locate independent live evidence. Never infer a state from the change time.
 For verifiedNamedSite the numbered address, serviceArea and the supplied API address describe one
 verified inventory. Look up all three spellings. Accept a complete live CCS counter for that operator
 under any of those exact labels, with the same city, postal code, side and total. Copy the actual label

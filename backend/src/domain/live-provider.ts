@@ -1,6 +1,15 @@
 import type { AvailabilityState, SourceReference } from "./normalized-charging.js";
 
 export const germanLiveProviderIds = ["chargecloud", "tesla_de", "ewe_go", "enbw", "ionity_ecomovement"] as const;
+const maximumRealtimeFeedAgeMs = 5 * 60_000;
+
+/** Compare the publisher's whole-feed update with the lookup time.
+ * A station's last change can legitimately predate a fresh publication. */
+export function freshRealtimeFeed(publishedAt: string, checkedAt: string): boolean {
+  const age = Date.parse(checkedAt) - Date.parse(publishedAt);
+  return age >= 0 && age <= maximumRealtimeFeedAgeMs;
+}
+
 export const germanLiveSiteMatchRadiusMeters = 200;
 export const germanGeographicMatchRadiusMeters = 50;
 /** A different valid German postcode requires an isolated, nearly coincident site. */

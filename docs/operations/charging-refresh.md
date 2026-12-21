@@ -35,6 +35,16 @@ completes failed reads as unknown. Replies expire after 160 seconds and
 subsequent worker calls delete expired rows in bounded batches. The API
 has read-only access. Backups and handoffs exclude the reply data.
 
+- For each MobiData publisher check `realtime_data_updated_at` in
+  `/v1/sources`. Exercise both direct and local reads at five minutes and
+  just beyond. A delayed response must not extend the publication's life.
+  The worker records `station_feed_expired` with only the provider and age
+  in seconds rounded up. Multiple checks can refer to the same publication.
+  Check subsequent `station_research` and `station_model_call` events for
+  eligible unresolved sites. An old API count must stay out of the result
+  even when web research fails. Verify that a healthy neighbour still
+  supplies its current count and that an old EVSE event alone causes no
+  extra research.
 - With a free-EVSE minimum, check that the search waits for pending statuses
   even at parks with enough confirmed free points. A park that fails must
   already be replaced in the first list when another park qualifies. Run

@@ -49,7 +49,11 @@ const controller = !controlPool ? undefined : new CloudLiveRefresh(new PostgresL
     ...(swissEVSEKeys === undefined ? {} : { swissEVSEKeys }),
   }), parallel ? 2 : 1);
 const viaFrei = new ViaFreiClient();
-const german = new GermanSiteStatusClient();
+const german = new GermanSiteStatusClient({
+  reportExpired(provider, ageSeconds) {
+    process.stdout.write(JSON.stringify({ event: "station_feed_expired", provider, ageSeconds }) + "\n");
+  },
+});
 function researchSources(): ResearchSources | undefined {
   if (!sitesOnly || process.env.NEXTSTOP_OPENAI_RESEARCH !== "true") return;
   const key = process.env.OPENAI_API_KEY;

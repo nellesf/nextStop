@@ -208,8 +208,11 @@ normalize to unknown, non-live availability.
 On 2026-12-07, the implemented adapter retrieved current chargecloud observations
 from the MobiData BW relay and a Tesla status delta directly from Mobilithek,
 both without credentials. A register match establishes only that a point can be
-identified. Its status requires a reported state for that EVSE. The German status policy
-uses the last reported value even if the last state change was days ago. The [charging refresh runbook](../operations/charging-refresh.md) records
+identified. Its status requires a reported state for that EVSE. Targeted
+MobiData reads require a realtime publication at most five minutes old per
+publisher. The last state change of an EVSE can still be days old. Expired
+publications supply only structural evidence for follow-up research.
+The [charging refresh runbook](../operations/charging-refresh.md) records
 the publications, attribution, and delivery limits.
 
 At 11:35 UTC on 2026-12-07 the public EWE relay returned 151 German EVSEs with
