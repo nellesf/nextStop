@@ -49,11 +49,13 @@ void test("one bounded web search request for all seven operators, public statio
   const text = await request.text();
   assert.doesNotMatch(text, /private-trip|database-id|test-key-not-for-network|do-not-send/u);
   const body = JSON.parse(text) as {
-    input: string; store: boolean; model: string; max_output_tokens: number; max_tool_calls: number;
+    input: string; store: boolean; model: string; reasoning: { effort: string };
+    max_output_tokens: number; max_tool_calls: number;
     tools: unknown[]; include: string[]; text: { format: { strict: boolean; type: string } };
   };
   assert.equal(body.store, false);
-  assert.equal(body.model, "gpt-6-luna");
+  assert.equal(body.model, "gpt-6.3-astra");
+  assert.equal(body.reasoning.effort, "max");
   assert.equal(body.max_tool_calls, 12);
   assert.equal(body.max_output_tokens, 8192);
   assert.equal(body.text.format.strict, true);
@@ -121,7 +123,11 @@ void test("a complete inventory needs only an identity decision even with a dist
     return Promise.resolve(Response.json({status:"completed",output:envelope([{key:"s0",choice:0}]).output.slice(1)}));
   });
   assert.deepEqual(model,[{key:"s0",choice:0}]);
-  const data=JSON.parse(request) as {text:{format:{name:string}},tool_choice:string,input:string};
+  const data=JSON.parse(request) as {
+    model:string; reasoning:{effort:string}; text:{format:{name:string}}; tool_choice:string; input:string;
+  };
+  assert.equal(data.model,"gpt-6.3-astra");
+  assert.equal(data.reasoning.effort,"max");
   assert.equal(data.tool_choice,"auto");
   assert.equal(data.text.format.name,"operator_matches");
   assert.match(data.input,/"assignmentOnly":true/u);

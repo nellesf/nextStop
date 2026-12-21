@@ -160,7 +160,7 @@ function requestBody(sites: readonly ResearchSite[], now:number): string | null 
   if (sites.some(site=>site.brand==="jet" && !assignmentOnly(site))) rules.push(jetInstructions);
   if (!identityOnly) rules.push(instructions,pointInstructions);
   return JSON.stringify({
-    model: "gpt-6-luna", service_tier: "default", store: false, reasoning: { effort: "low" },
+    model: "gpt-6.3-astra", service_tier: "default", store: false, reasoning: { effort: "max" },
     instructions:rules.join("\n")+"\nRequest time (UTC): "+new Date(now).toISOString()+
       ". Maximum snapshot age: "+String(maxSnapshotAgeMs/1000)+" seconds.", input,
     text: { format:identityOnly ? identityFormat : format },

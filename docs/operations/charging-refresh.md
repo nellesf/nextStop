@@ -105,8 +105,10 @@ any allowance. The owner-approved Staging pilot accepts up to 150 cumulative
 calls across all releases under that ID. The owner manages spending separately.
 Stop the live replay and notify the owner when the call allowance is exhausted
 or the API reports a limit. Never reset a budget on release or switch to another key to
-bypass it. Limit each [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
-request to 48 KiB of public site input, 12 hosted tool calls, 8,192 output
+bypass it. Both inventory matching and web research use
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+with `reasoning.effort` set to `max`. Limit each request to 48 KiB of
+public site input, 12 hosted tool calls, 8,192 output
 tokens, 768 KiB of response and 32 seconds. All sites share those limits.
 The parent task deadline may shorten the request. A reservation is consumed
 even on failure. These caps do not enforce a provider-side dollar limit.
