@@ -105,7 +105,7 @@ export function motorwayEvidence(rows: Rows) {
 }
 
 export function motorwayPoints(rows: Rows, site: Site, nearby: GermanNearbySites,
-  current: (s:Site)=>boolean, issuer: (s:Site)=>string|undefined) {
+  current: (s:Site)=>boolean, issuer: (s:Site)=>string|undefined): Site["points"] | undefined {
   const evidence=motorwayEvidence(rows);
   if (!evidence) return;
   const {own,opposite,floor}=evidence;
