@@ -131,7 +131,7 @@ function fail(outcome, error, status) {
   throw Object.assign(new Error("Agent experiment stopped"), { problem });
 }
 
-export function client(key, fetcher = fetch) {
+export function client(key, fetcher) {
   return async (path, method, data, signal, stream = false) => {
     const response = await fetcher(api + path, { method, signal, redirect: "error", headers: {
       Authorization: "Bearer " + key, "OpenAI-Beta": "agents=v1", "Content-Type": "application/json",
@@ -284,11 +284,5 @@ export async function experiment(env, call, reserve, log) {
 }
 
 if (process.env.NEXTSTOP_AGENT_EXPERIMENT === "yes") {
-  const env = process.env;
-  if (!env.OPENAI_API_KEY || !env.CLOUD_RUN_JOB?.startsWith("nextstop-experiment-") ||
-      env.NEXTSTOP_ENVIRONMENT !== "staging" || env.CLOUD_RUN_TASK_ATTEMPT !== "0")
-    throw new Error("Refusing non-Staging execution or task retry.");
-  const { createCallBudget } = await import("./dist/src/providers/preferred-sources/budget.js");
-  await experiment(env, client(env.OPENAI_API_KEY), createCallBudget(env),
-    result => console.log(JSON.stringify(result)));
+  throw new Error("Live availability research is disabled.");
 }

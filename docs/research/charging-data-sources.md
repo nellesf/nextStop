@@ -6,7 +6,19 @@ German operator availability checked on 2026-12-07.
 “Free/open” here is a technical screening, not legal advice. Re-check terms,
 attribution, caching, and redistribution before enabling a provider.
 
+**Current scope (2026-12-23).** Search uses the German register and Swiss
+Locations inventory for charging data. Live occupancy, direct power reviews,
+cached status reads and OpenAI research are disabled. The preferred-operator
+filter includes Aral pulse through static operator matching. It is independent
+of the former pilot's list of research domains.
+
 ## Optional Staging operator page research
+
+**Historical pilot only.** The following design and operator list do not
+apply to the current version. There are no device or automated model calls.
+
+<details>
+<summary>Archived research scope and evidence requirements</summary>
 
 The hosted-only Staging pilot sends up to 20 selected public stations in one
 [Responses API web search request](https://developers.openai.com/api/docs/guides/tools-web-search)
@@ -56,6 +68,8 @@ defines the validation and filtering rules. Confirm website access, reuse,
 attribution and privacy terms before wider use. Open-data feed licenses
 cover only the respective feed data.
 
+</details>
+
 ## Regulatory and European access layer
 
 EU Regulation 2023/1804 (AFIR), Article 20, requires operators to expose specified
@@ -87,10 +101,13 @@ appears.
 
 ## Screened provider sources
 
+The table records source capabilities and evaluation decisions. All dynamic
+integrations in the table are inactive in this version.
+
 | Coverage | Source | Data/capability | Access/license findings | MVP position |
 |---|---|---|---|---|
 | EU | Country NAPs through AFIR/NAPCORE directory | Heterogeneous static/dynamic metadata/API catalogs | Statutory open access; protocols and operational quality vary | Discovery layer and country-by-country adapters |
-| Germany | Bundesnetzagentur Ladesäulenregister | Authoritative static locations, EVSE/power data; downloadable CSV | Official public register; no useful live availability in the register | Recommended first ingestion; exercises unknown-live behavior |
+| Germany | Bundesnetzagentur Ladesäulenregister | Authoritative static locations, EVSE/power data; downloadable CSV | Official public register; no useful live availability in the register | Active static inventory |
 | Germany | chargecloud and Tesla Germany via Mobilithek or MobiData BW | Dynamic EVSE status for a subset of register points | Operator data CC0. MobiData BW relay under DL-DE/BY 2.0 with attribution. See [ADR 0022](../adr/0022-german-live-and-park-availability.md). | Implemented for exact EVSE matches |
 | Germany | EWE Go and EnBW via MobiData BW | German EWE and EBW EVSE status | EWE uses CC0, EnBW AG uses CC BY 4.0. Relay under DL-DE/BY 2.0. | Exact EVSE matches and reviewed complete site inventories |
 | Germany | [Eco-Movement via MobiData BW](https://mobilithek.info/offers/955166494396665856) | Last reported EVSE status for all operators at published German locations, including IONITY, Fastned, Aral pulse, Shell Recharge, Circle K and E.ON Drive Germany | Eco-Movement CC BY 4.0, relay under DL-DE/BY 2.0. | Unique register EVSE identities and verified operator inventories. Coverage depends on source reports and register matches. |
@@ -101,7 +118,7 @@ appears.
 | France | data.gouv.fr national IRVE base | Large consolidated static CSV/GeoJSON and APIs | Licence Ouverte / Open Licence | Early authority provider after vertical slice |
 | Netherlands | NDW DOT-NL | AFIR charging data, locations and dynamic status; OCPI/DATEX/GeoJSON access evolves | Official NAP platform managed for the ministry; open-data downloads/API | High-priority live provider |
 | Norway | NOBIL / Enova | Broad Norway/Sweden static and real-time data | Free registered API; CC BY 3.0 NO/NLOD references | High-priority non-EU provider |
-| Switzerland | [BFE `ich-tanke-strom`](https://www.bfe.admin.ch/de/ich-tanke-strom-api) | OCPI REST Locations and EVSE Status | Public, attribution required, prior BFE consent for commercial use | Complete inventory and targeted live status |
+| Switzerland | [BFE `ich-tanke-strom`](https://www.bfe.admin.ch/de/ich-tanke-strom-api) | OCPI REST Locations and EVSE Status | Public, attribution required, prior BFE consent for commercial use | Active Locations inventory only |
 | UK | National Charge Point Registry + operator OCPI feeds | Registry claims a real-time view; UK rules mandate OCPI reference and availability data | OGL; public machine-readable data free of charge | High-priority adapter; audit registry coverage vs operator endpoints |
 | Europe/world | Open Charge Map | Supplemental community/aggregated locations | Free key; records have mixed licensing; `opendata=true` required for open-only results | Fallback/gap analysis, never silently mix non-open records |
 
@@ -205,6 +222,11 @@ as CC BY 4.0 and requires attribution as `bundesnetzagentur.de`. Each numbered
 types inside that block do not increase the count. Static register rows always
 normalize to unknown, non-live availability.
 
+### Historical German availability checks
+
+These observations document earlier experiments. Current imports and searches
+do not request these feeds or use their cached statuses.
+
 On 2026-12-07, the implemented adapter retrieved current chargecloud observations
 from the MobiData BW relay and a Tesla status delta directly from Mobilithek,
 both without credentials. A register match establishes only that a point can be
@@ -243,10 +265,12 @@ Laupheim (Monta) and EDRI in Karlsfeld (Ampeco). ViaFrei flagged the JET
 observation as stale. These are spot checks. The provider publishes counts by
 site, so a count for a mixed-power site cannot answer a query that selects
 only its higher-power EVSEs. ViaFrei offers rate-limited, account-free access
-during its setup phase. The worker uses its public MCP without Monta
+during its setup phase. The pilot worker used its public MCP without Monta
 credentials or a direct Mobilithek subscription.
 [ViaFrei access and source directory](https://viafrei.de/de/connect),
 [charging tool contract](https://viafrei.de/de/developers).
+
+### Static import sample
 
 The complete combined shadow import on 2026-08-15 used the current 2026-07-28
 German CSV plus the current Swiss static feed. It produced 133,206 valid
@@ -272,11 +296,12 @@ Use the explicit connector power in watts when supplied. If absent, use the
 [OCPI electrical ratings](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_locations.asciidoc)
 for the stated power type.
 
-The worker obtains current status from the status module. Only `AVAILABLE`
-counts as free. A missing change in a delta requires a direct status check
-for that selected point. A reading expires five minutes after the status
-response, independent of when the CPO last changed it. See the [refresh
-runbook](../operations/charging-refresh.md#swiss-ocpi-refresh).
+The worker imports the Locations inventory and excludes removed and planned
+points. It does not query the EVSE Status module or infer occupancy from
+Locations. The former status adapter counted only `AVAILABLE` as free. It
+required a direct check for points missing from a delta and expired readings
+five minutes after the response, independent of the CPO's last change.
+See the [refresh runbook](../operations/charging-refresh.md#swiss-ocpi-refresh).
 
 In an offline replay of the December 18, 2026 public samples, the four
 Locations pages contained 3,791 locations and 9,512 EVSE entries. After

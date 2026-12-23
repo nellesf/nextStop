@@ -1,18 +1,12 @@
-import { liveProviderIds, type LiveProviderId } from "../domain/live-provider.js";
 import type { Pool } from "pg";
 
-import {
-  refreshStaticProviders,
-  refreshLiveProvider,
-} from "./refresh-providers.js";
+import { refreshStaticProviders } from "./refresh-providers.js";
 import { refreshFoodPOIs } from "./refresh-food-pois.js";
 import { pruneRetiredChargingSearchProjections } from "../persistence/projection-retention.js";
 import { PostgresMonthlySchedule, runDueMonthlyImports } from "./monthly-ingestion.js";
 
 const staticSuccessIntervalMilliseconds = 24 * 60 * 60 * 1_000;
 const staticRetryIntervalMilliseconds = 15 * 60 * 1_000;
-const liveSuccessIntervalMilliseconds = 60 * 1_000;
-const liveRetryIntervalMilliseconds = 30 * 1_000;
 const foodSuccessIntervalMilliseconds = 24 * 60 * 60 * 1_000;
 const foodRetryIntervalMilliseconds = 30 * 60 * 1_000;
 const retentionIntervalMilliseconds = 2 * 60 * 1_000;
@@ -24,13 +18,11 @@ export interface IngestionLogger {
 
 export interface IngestionScheduleOptions {
   readonly monthlyStaticRefresh?: boolean;
-  readonly demandLiveAvailability?: boolean;
 }
 
 export class ProviderIngestionCoordinator {
   private stopped = true;
   private staticTimer: NodeJS.Timeout | undefined;
-  private readonly liveTimers = new Map<LiveProviderId, NodeJS.Timeout>();
   private foodTimer: NodeJS.Timeout | undefined;
   private retentionTimer: NodeJS.Timeout | undefined;
   private monthlyTimer: NodeJS.Timeout | undefined;
@@ -55,11 +47,6 @@ export class ProviderIngestionCoordinator {
         this.foodTimer = setTimeout(() => void this.refreshFood(), 0);
       }
     }
-    if (this.options.demandLiveAvailability !== true) {
-      for (const providerId of liveProviderIds) {
-        this.liveTimers.set(providerId, setTimeout(() => void this.refreshLive(providerId), 0));
-      }
-    }
     this.retentionTimer = setTimeout(() => void this.pruneSearchHistory(), this.retentionDelay());
   }
 
@@ -68,8 +55,6 @@ export class ProviderIngestionCoordinator {
     if (this.staticTimer !== undefined) {
       clearTimeout(this.staticTimer);
     }
-    for (const timer of this.liveTimers.values()) clearTimeout(timer);
-    this.liveTimers.clear();
     if (this.foodTimer !== undefined) {
       clearTimeout(this.foodTimer);
     }
@@ -135,26 +120,6 @@ export class ProviderIngestionCoordinator {
     }
     if (!this.stopped) {
       this.staticTimer = setTimeout(() => void this.refreshStatic(), nextDelay);
-    }
-  }
-
-  private async refreshLive(providerId: LiveProviderId): Promise<void> {
-    let nextDelay = liveSuccessIntervalMilliseconds;
-    try {
-      const result = await refreshLiveProvider(this.pool, providerId);
-      this.logger.info(
-        { event: "live-provider-refresh", providerId, result: result.kind },
-        "Live charging availability refreshed.",
-      );
-    } catch (error) {
-      nextDelay = providerId === "ich_tanke_strom" ? liveRetryIntervalMilliseconds : liveSuccessIntervalMilliseconds;
-      this.logger.warn(
-        { event: "live-provider-refresh-failed", providerId, failure: failureCode(error) },
-        "Live charging availability refresh failed; availability will age to unknown.",
-      );
-    }
-    if (!this.stopped) {
-      this.liveTimers.set(providerId, setTimeout(() => void this.refreshLive(providerId), nextDelay));
     }
   }
 

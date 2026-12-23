@@ -35,9 +35,9 @@ cross-device sync, user profiling, or third-party analytics SDKs are permitted i
 ### iPhone to Apple services
 
 - MapKit destination search and directions.
-- A bounded MapKit charger or restaurant lookup around one result only after the
-  user taps that item's Maps button. It matches against already-known authority/OSM
-  coordinates and does not run during backend filtering or for untouched items.
+- Bounded MapKit charger lookups to confirm candidate operators before display.
+  The app can reuse a confirmed Place ID when the public site evidence is
+  unchanged. Restaurant lookup uses the known OSM location after a user action.
 - Siri/App Intents system processing when invoked.
 - App Attest key generation, initial attestation, and Apple verification traffic on
   supported physical devices. Assertions after attestation are generated locally.
@@ -78,6 +78,12 @@ Do not transmit:
 
 The backend needs the LineString to enforce the exact 5 km rule. This is the
 minimum functional disclosure; a coarse bounding box would violate correctness.
+
+For charging searches, iPhone and CarPlay use the paginated
+`/v1/charging-parks/search` endpoint only. A free-point minimum from an older
+profile stays on the device and is omitted from the ride and its requests.
+The app sends no follow-up selection of stations or operators for occupancy,
+performs no status polling and displays only static EVSE totals.
 
 ### iPhone to nextStop support endpoint
 
@@ -124,16 +130,26 @@ diagnostic service. Google Cloud is still a hosting processor and must be disclo
 
 ### Backend to data providers
 
-Searches use the local normalized PostGIS projection. Scheduled jobs import static
-data, including Geofabrik-hosted OSM restaurant extracts. Availability requests can
-refresh a shared operator feed or the cached status of an individual public station.
-For JET and E.ON Drive Infrastructure the backend queries ViaFrei using coordinates
-from the public charging register. If several stations are returned, it can look up
-one public station from that response to verify its source. ViaFrei sees the public
-station coordinates and the time of the request. The driver's location, route,
-destination, power filter and device identifiers stay out of provider requests.
+Searches use the local normalized PostGIS projection. Scheduled jobs import
+the German Bundesnetzagentur register, Swiss BFE OCPI Locations inventory
+and Geofabrik-hosted OSM restaurant extracts. Swiss inventory data may include
+status fields. The import excludes removed and planned points and does not
+use occupancy for search. The driver's location, route, destination, filters
+and device identifiers stay out of provider requests.
+
+The current version makes no calls to occupancy feeds, individual status
+endpoints, ViaFrei or OpenAI. Searches trigger no external power reviews or
+web research and use no cached occupancy readings. Neither device searches
+nor automated runs send a station list to a model.
 
 ### Optional Staging operator page research
+
+**Historical pilot, disabled in this version.** The following description
+records the earlier data flows and retention rules. They do not apply to
+searches in the current version.
+
+<details>
+<summary>Archived pilot data flows</summary>
 
 Only the private site worker sends requests to OpenAI. A round bundles up
 to 20 [eligible German sites](../research/charging-data-sources.md#optional-staging-operator-page-research)
@@ -178,6 +194,8 @@ Diagnostics contain coarse outcomes, counts, HTTP status, the billing class
 task can carry a device-review flag. It contains no token or device identifier.
 Keep this flag out of model requests. Separate the two classes' short-lived
 review receipts by hash namespace.
+
+</details>
 
 ## Retention and logging
 

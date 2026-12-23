@@ -48,6 +48,10 @@ export async function verifyPreferredOperators(pool: Pool): Promise<void> {
     // The last neighbour on the first page belongs to an anchor on the next page.
     ...Array.from({ length: 44 }, (_, i) => station("JET", 52.08 + i * 0.0027)),
     station("Page one neighbour", 52.204), station("EWE Go", 52.208),
+    // Both register names establish a stop, one on each side of the 100 km mark.
+    station("Aral Pulse", 52.9), station("Aral neighbour", 52.903),
+    station("Aral Pulse Partner GmbH", 53), station("BP Europa SE", 53.4),
+    station("Aral Pulse", 53.7), // Beyond the 150 km origin bound.
   ].map(observation => ({ kind: "observation" as const, observation }));
   const projection = await importStaticProjection(pool, [
     { providerId, datasetHash: hash, observedAt: asOf, records },
@@ -89,6 +93,29 @@ export async function verifyPreferredOperators(pool: Pool): Promise<void> {
     assert.deepEqual(ordinary.candidates.map(c => c.name), ["EnBW Partner GmbH"]);
     assert.ok(ordinary.availabilityContext);
     assert.equal(codec.decode(ordinary.availabilityContext, now).candidateKind, "campus");
+
+    const staticSearch = new PostGISCandidateSearch(pool, new SignedPaginationCodec(key), () => now);
+    await assert.rejects(staticSearch.search({ ...request, page }), InvalidPaginationTokenError);
+    const staticFirst = await staticSearch.search(request);
+    assert.ok(staticFirst.nextCursor);
+    const staticLast = await staticSearch.search({ ...request,
+      page: { snapshotToken: staticFirst.snapshotToken, cursor: staticFirst.nextCursor } });
+    assert.deepEqual(staticLast.candidates.map(c => c.name), ["EWE Go"]);
+    const extended = await staticSearch.search({
+      ...request,
+      route: { type: "LineString", coordinates: [[10, 52.3], [10, 53.75]] },
+      criteria: { ...request.criteria, distanceRangeMeters: { minimum: 50_000, maximum: 150_000 } },
+    });
+    for (const result of [staticFirst, staticLast, extended]) {
+      assert.equal(result.availabilityContext, undefined);
+      assert.equal(result.reportedAvailabilityContext, undefined);
+      assert.deepEqual(result.coverage.unavailableSources, []);
+      for (const candidate of result.candidates) {
+        assert.deepEqual(candidate.availability, { knownAvailable: 0, knownUnavailable: 0,
+          unknown: candidate.chargingPoints, total: candidate.chargingPoints, complete: false, observedAt: null });
+      }
+    }
+    assert.deepEqual(extended.candidates.map(c => c.name), ["Aral Pulse", "Aral neighbour", "BP Europa SE"]);
   } finally {
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1", [projection.projectionId]);
   }

@@ -3,7 +3,7 @@ import type { LiveRefreshLease } from "../persistence/live-refresh-control.js";
 import { fileURLToPath } from "node:url";
 
 import type { Pool } from "pg";
-import { liveProviderIds, type GermanLiveProviderId, type LiveProviderId, type NormalizedAvailabilityObservation } from "../domain/live-provider.js";
+import type { GermanLiveProviderId, LiveProviderId, NormalizedAvailabilityObservation } from "../domain/live-provider.js";
 import { downloadGermanLiveFeed } from "../providers/mobilithek/live-provider.js";
 import type { GermanSiteInventoryDiagnostic } from "../providers/mobilithek/relay-diagnostics.js";
 
@@ -268,11 +268,7 @@ async function main(): Promise<void> {
   const pool = createDatabasePool(connectionString);
   try {
     const staticResult = await refreshStaticProviders(pool);
-    const live = await Promise.all(liveProviderIds.map(async (providerId) => {
-      try { return { providerId, ...await refreshLiveProvider(pool, providerId) }; }
-      catch (error) { process.exitCode = 1; return { providerId, kind: "failed", failure: failureCode(error) }; }
-    }));
-    process.stdout.write(`${JSON.stringify({ static: staticResult, live })}\n`);
+    process.stdout.write(`${JSON.stringify({ static: staticResult })}\n`);
   } finally {
     await pool.end();
   }

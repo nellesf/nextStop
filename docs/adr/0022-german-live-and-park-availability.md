@@ -4,6 +4,24 @@
 - Date: 2026-12-07
 - Owner decision: introduce a minimum number of free EVSEs in Germany and Switzerland, count unknown EVSEs toward it, and stop evaluating additional parks once the closest qualifying results are established.
 
+## Static searches from 2026-12-23
+
+The owner disabled all live occupancy searches, including OpenAI. This
+supersedes the pilot, per-search site reads, live power checks, scheduled
+status polling, inline readings and free-point filter described below.
+Keep static imports, equipment evidence, expiry cleanup and attributions.
+iPhone and CarPlay hide the free minimum and discard it only in the ride
+copy. Show full qualifying counts without status, citations or the voltage
+hint formerly derived from site readings.
+
+The v1 candidate response marks every qualifying point unknown and omits
+both availability contexts. Do not query status snapshots or accept a
+continuation from the previous search mode. Keep the existing unavailable
+endpoint behavior (404). Private workers validate and acknowledge older
+tasks without executing them. Prior pilot reservations remain intact.
+
+The following sections document previous decisions for historical builds.
+
 ## Hosted-only Staging searches
 
 On 2026-12-21 the owner selected hosted ChatGPT web research as the sole

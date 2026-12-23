@@ -47,7 +47,7 @@ PostgreSQL + PostGIS <---- authority charging feeds + OSM extracts via Geofabrik
 
 - Domain value types and central option catalog.
 - Ride-scoped search draft copied from an optional profile.
-- Park-wide optional free-EVSE minimum with separate free and unknown counts for filtering.
+- Full qualifying EVSE counts by confirmed operator. The ride copy ignores legacy free minima.
 - Candidate enrichment orchestration, exact-distance filtering, sequential Apple
   charger confirmation through an application port, minimum-EVSE rechecks,
   restaurant grouping, confirmed-operator aggregation, sorting and five-result cap.
@@ -193,13 +193,9 @@ The read-only API database role adds a 15-second statement deadline. Geometry ov
 a boundary is rejected rather than simplified, preserving the exact corridor
 contract.
 
-Cloud Run staging resolves live coverage after candidate and operator selection.
-The site worker reads a known public location or discovers a missing binding
-around a public register pin. It verifies the complete equipment before
-reusing a power group. The API checks that the returned group exactly covers
-the selected register points. The existing regional and national structural
-evidence remains separate from the per-search reply. See
-[ADR 0022](../adr/0022-german-live-and-park-availability.md#search-scoped-site-reads).
+Cloud Run search uses the published static inventory. Private refresh
+workers validate and acknowledge legacy deliveries without reading or
+publishing occupancy. See [ADR 0022](../adr/0022-german-live-and-park-availability.md).
 
 ### PostgreSQL + PostGIS
 
@@ -217,8 +213,7 @@ evidence remains separate from the per-search reply. See
   EVSE count, exact-name operators, static availability, lookup evidence, and
   power-filtered display/navigation coordinates. Normalized fine-park/location and
   campus/fine-park memberships replace array scans on the search path.
-- Live availability remains a separate snapshot and is joined only for the
-  selected result page; it cannot affect candidate inclusion or ordering.
+- Historical availability snapshots remain separate and unused by static search.
 
 No Redis, message broker, or separate search cluster is required in the MVP.
 Ingestion uses durable database jobs/advisory locks and can be extracted only after
@@ -277,31 +272,27 @@ rows. It selects the request's power projection and applies the exact route
 corridor, motorway direction, origin bound and applicable proximity predicate
 before stable pagination. Preferred-operator searches retain parks with even
 one qualifying EVSE for the joint count. Other modes apply the requested
-minimum to each row. In demand mode it returns a signed context for the separate
-availability lookup. In legacy mode it includes live counts for the selected
-page. The iOS application completes the search using MapKit for driving
+minimum to each row. Results omit availability contexts and mark all
+qualifying points unknown in the v1 occupancy fields. The iOS application completes the search using MapKit for driving
 distances and Apple place confirmation.
 
 1. Calculate the exact driving distance from the current location to each
    candidate's power-filtered navigation coordinate.
 2. Apply the final distance-range filter.
 3. Group restaurant matches by stable restaurant POI ID. For preferred
-   operators, collect nearby fine parks around power-qualified EnBW, JET and
-   EWE Go locations as specified by [ADR 0023](../adr/0023-preferred-operator-stops.md).
+   operators, collect nearby fine parks around power-qualified EnBW, JET,
+   EWE Go and Aral pulse locations as specified by [ADR 0023](../adr/0023-preferred-operator-stops.md).
 4. Confirm each exact operator through bounded, sequential Apple lookups.
    Count only confirmed operators and recheck the minimum EVSE count per
    campus, individual restaurant-matched fine park or preferred-operator group.
-   Rebuild groups if preferred operators disappear. Apply the optional
-   minimum of confirmed free plus unknown EVSEs at the same scope.
+   Rebuild groups if preferred operators disappear.
 5. Regroup restaurants using surviving fine parks, summing counts by exact
    operator name. The nearest surviving fine park supplies the restaurant
    group's actual driving distance. Use the same distance rule for preferred
    operators. Each campus keeps its original distance.
    Replace discarded results with later candidates, sort by driving distance
    alone and keep at most five results.
-6. With the optional free-EVSE minimum off, request availability only for the
-   final results. In all modes complete the availability snapshot before
-   showing the list.
+6. Publish the confirmed counts for each operator without occupancy lookups.
 
 Only campus searches may stop once lower bounds prove five fully confirmed and
 count-qualified campuses. Both grouped modes collect all candidates within the
@@ -366,14 +357,14 @@ After name-based matching, the app may accept a unique native charger within
 locality, competing Apple places and register operators, and the food-distance
 limit when applicable. At ambiguous sites, a reviewed pair of register lookup
 IDs and an Apple Place ID can identify the destination. The backend supplies
-EVSE identity, power and live availability independently. See
+EVSE identity and power independently. See
 [ADR 0010](../adr/0010-routing-and-distance.md#site-level-navigation-when-names-differ).
 
 Verified motorway pairs are direction-filtered in PostGIS. For individual
 German motorway rest areas the API can mark a power-qualified park or campus
 without finding an opposite location. Both clients use the directed route and,
 when necessary, the MapKit approach from distance enrichment. Eligibility is
-decided before Apple place matching, live lookups and ranking. See
+decided before Apple place matching and ranking. See
 [ADR 0010](../adr/0010-routing-and-distance.md).
 
 The backend's restaurant predicate uses an OSM snapshot pinned into the same
@@ -391,52 +382,15 @@ progress or straight-line distance.
 
 ## Stable ride snapshot
 
-The opt-in staging flow in [ADR 0019](../adr/0019-demand-driven-staging-ingestion.md)
-uses a separate availability endpoint during search. The app sends selected
-candidate IDs and confirmed exact operator names with a signed context bound
-to the static projection, candidate mode and power threshold. Each search has its
-own signed nonce. The API resolves site IDs against the static inventory and
-dispatches only the requested sites. The private worker returns normalized
-readings under opaque per-target keys that change with every search. The candidate database
-role remains read-only. The internal worker signal is the staging-only exception
-to the listenerless worker described above.
-
-Under [ADR 0022](../adr/0022-german-live-and-park-availability.md#search-and-presentation),
-the app immediately excludes a park if even its free and unknown EVSEs together
-cannot meet the selected minimum. For parks that could qualify, the search
-waits for pending updates to unknown EVSEs even when enough points are already
-free. Without a minimum, only the final results need availability checks.
-Each targeted read has ten seconds after admission and one retry on timeout.
-Each new batch gets an independent polling window of up to 150 seconds to
-cover dispatch, execution and transport. At expiry, valid counts stand and
-unresolved EVSEs remain unknown.
-
-The API reads the park and operator counts together. Use the selected total
-for a single operator and a validated breakdown for a mixed park. Any separate
-operator lookups needed for a missing or unusable breakdown start their own
-window. Where a restaurant groups multiple surviving parks, each row
-combines only that operator's EVSEs.
-
-[ADR 0020](../adr/0020-cloud-run-cloud-sql-staging.md) moves this opt-in staging
-runtime to separate IAM-protected Cloud Run services and small Cloud SQL. The
-secret-free public gateway pins private API/auth revisions. The staging site queue carries only bounded public
-identifiers, inventory evidence, a deadline and an opaque reply key. The
-handler acknowledges after completing the reply. Scheduled bounded jobs replace idle timers, while the candidate
-database role remains read-only. [ADR 0021](../adr/0021-native-cloud-run-production-and-staging.md) extends this architecture to an independent production project and selects the stable native gateway in each environment. The existing production VM provides the controlled return path.
-
 Each completed search retains the results, driving distances, food matches,
-Apple place evidence and availability counts on device. iPhone and CarPlay
-render the list and operator details from this fixed snapshot. Returning to a
-screen, resuming the app or passing a source expiry time leaves the displayed
-values unchanged and triggers no availability request. A manual search refresh
-creates a new snapshot.
+Apple place evidence and qualifying counts on device. Returning to the list
+keeps those values. A manual search refresh creates a new static snapshot.
+The [former availability workflow](../adr/0022-german-live-and-park-availability.md)
+is disabled.
 
 ## Failure boundaries
 
 - Provider failure: use non-expired cached data and report degraded source health.
-- Partial live data: preserve the full search inventory. For each operator with
-  reports, display only EVSEs with known status. Keep wholly unknown operators
-  visible with their qualifying count and unknown status.
 - POI projection failure: retain the previous active projection. If none exists,
   return a retryable error instead of misrepresenting it as a confirmed no-match.
 - MapKit route failure: no search; offer retry/destination change.

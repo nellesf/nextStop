@@ -106,15 +106,13 @@ The restaurant detail card restores the restaurant name as its title and asks
 “Wohin möchtest du fahren?” in its subtitle. Its summary keeps the actual
 driving-distance label, qualifying EVSE total, each exact operator name with its aggregated count,
 and applied minimum power. The map item's name also retains the site identity.
-Known availability, incomplete/stale coverage, food information, and source
+Incomplete or stale inventory coverage, food information, and source
 attribution remain in the appropriate detail text. CarPlay owns fonts, spacing,
 truncation, and touch/knob layout; visual mockups illustrate content and flow, not
 a custom vehicle UI.
 
-If availability is incomplete, never print a fully known-looking count. Use a
-localized count such as “3 sicher frei, 2 unbekannt”. With the minimum enabled,
-show the unknown count even if every EVSE is unknown. Opening status is
-added only from reliable explicit data.
+Show the number of qualifying charging points without an occupancy label.
+Opening status is added only from reliable explicit data.
 
 ## Apple Maps actions
 
@@ -213,8 +211,7 @@ exact MapKit distance, backend OSM food match, filtering, and distance-only rank
 components as the iPhone flow.
 
 Results use `CPPointOfInterestTemplate`; its picker and map receive the same stable
-zero-to-five result snapshot. Partial or unavailable live coverage remains visible
-in detail text, a manual refresh creates a new snapshot, and panning never changes
+zero-to-five result snapshot. A manual refresh creates a new snapshot, and panning never changes
 or re-ranks the result. No-results keeps the criteria available for an
 explicit user change. Selecting a no-food result opens the operator list directly;
 restaurant results offer the operator list and restaurant action in their detail
@@ -222,9 +219,8 @@ card. Both use the native Apple place handoff described above.
 
 Each result labels the applied minimum-power criterion as “N kW or higher”; it does
 not present the park's highest observed EVSE power as though every EVSE provided
-that value. The optional free-EVSE minimum is checked per park. The operator
-choices show reported free and unknown counts for each navigation target,
-including operators whose entire qualifying inventory has unknown status.
+that value. The ride ignores any stored free minimum. Each operator
+row shows all matching points for that navigation target.
 
 CarPlay performs a location-readiness preflight and never triggers first-time or
 reduced-accuracy permission UI while driving. Missing setup is explained on the

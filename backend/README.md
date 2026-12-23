@@ -30,14 +30,15 @@ candidate API.
   one artifact. The worker immediately refreshes the official Bundesnetzagentur
   and Swiss `ich-tanke-strom` feeds without manual seed data; the API never runs
   DDL or ingestion.
-- Static data is published as an atomic combined PostGIS projection. Swiss live
-  status is published independently as an atomic, freshness-limited snapshot.
+- Static data is published as an atomic combined PostGIS projection.
+  `refresh:providers` and the scheduled importer only refresh inventory.
 - Publication also builds power-filtered park summaries for every supported filter
   value and normalized park/location memberships. Search uses those summaries,
   exact geography `ST_DWithin` for the inclusive 5 km route corridor, and a safe
   straight-line upper-bound rejection before selecting a page.
-- Search joins live state by provider EVSE identity only after page selection and
-  only for informational presentation.
+- Candidate search returns the full qualifying count with the v1 unknown
+  placeholder for occupancy. The runtime exposes no availability endpoint.
+  An old demand or pilot flag cannot enable provider calls.
 
 ## Commands
 

@@ -1,4 +1,4 @@
-import { minimumPowerOptions } from "../domain/candidate-search.js";
+import { distanceRangeOptions, minimumPowerOptions } from "../domain/candidate-search.js";
 import { searchRequestLimits } from "./search-request-limits.js";
 
 const appAttestKeyIdSchema = {
@@ -99,26 +99,12 @@ const coordinateTupleSchema = {
 } as const;
 
 const distanceRangeSchema = {
-  oneOf: [
-    {
-      type: "object",
-      additionalProperties: false,
-      required: ["minimum", "maximum"],
-      properties: { minimum: { const: 15_000 }, maximum: { const: 50_000 } },
-    },
-    {
-      type: "object",
-      additionalProperties: false,
-      required: ["minimum", "maximum"],
-      properties: { minimum: { const: 50_000 }, maximum: { const: 100_000 } },
-    },
-    {
-      type: "object",
-      additionalProperties: false,
-      required: ["minimum", "maximum"],
-      properties: { minimum: { const: 100_000 }, maximum: { const: 150_000 } },
-    },
-  ],
+  oneOf: distanceRangeOptions.map(({ minimum, maximum }) => ({
+    type: "object",
+    additionalProperties: false,
+    required: ["minimum", "maximum"],
+    properties: { minimum: { const: minimum }, maximum: { const: maximum } },
+  })),
 } as const;
 
 export const searchRequestSchema = {

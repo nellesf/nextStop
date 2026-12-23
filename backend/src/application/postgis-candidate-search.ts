@@ -110,18 +110,21 @@ export class PostGISCandidateSearch implements CandidateSearching {
     private readonly pagination: SignedPaginationCodec,
     private readonly now: () => Date = () => new Date(),
     private readonly availabilityContext?: AvailabilityContextCodec,
-    private readonly demandLiveAvailability = availabilityContext !== undefined,
+    private readonly mode: "static" | "inline" | "demand" = availabilityContext ? "demand" : "static",
     private readonly nextAvailabilityNonce: () => string = randomUUID,
     private readonly sites?: SiteStatusDispatch,
   ) {
-    if (demandLiveAvailability && availabilityContext === undefined) {
+    if (mode === "demand" && availabilityContext === undefined) {
       throw new Error("Demand availability requires a context codec.");
     }
     this.availabilitySnapshots = new AvailabilitySnapshotWriter(pool);
   }
 
   async search(request: SearchRequest): Promise<SearchResponse> {
-    const requestFingerprint = fingerprintRequest(request);
+    // Do not resume a live search against a different inventory or issue a
+    // context from an old cursor after switching to static search.
+    const staticOnly = this.mode === "static";
+    const requestFingerprint = fingerprintRequest(request, staticOnly);
     const usesCampus = request.criteria.foodChain == null && !request.criteria.nearPreferredOperators;
     const page = resolvePage(request, requestFingerprint, this.pagination);
     const projection =
@@ -139,13 +142,14 @@ export class PostGISCandidateSearch implements CandidateSearching {
     // Pin mode on the initial signed snapshot. A feature switch must never
     // replace an in-flight search's live IDs or introduce/remove its context.
     const demandLiveAvailability = page.snapshot === undefined
-      ? this.demandLiveAvailability
+      ? this.mode === "demand"
       : page.snapshot.availabilityExpiresAt !== undefined;
     if (demandLiveAvailability && this.availabilityContext === undefined) {
       throw new InvalidPaginationTokenError();
     }
     const queryTime = this.now();
-    const availabilitySnapshots = !demandLiveAvailability ? await this.resolveAvailabilitySnapshots(
+    const includeLiveSnapshots = !staticOnly && !demandLiveAvailability;
+    const availabilitySnapshots = includeLiveSnapshots ? await this.resolveAvailabilitySnapshots(
       projection,
       page.snapshot,
       queryTime,
@@ -212,7 +216,7 @@ export class PostGISCandidateSearch implements CandidateSearching {
       nextCursor,
       generatedAt: this.now().toISOString(),
       candidates: visibleRows.map((row) => mapCandidate(row, availabilitySnapshots, snapshot)),
-      coverage: mapCoverage(projection, availabilitySnapshots, !demandLiveAvailability),
+      coverage: mapCoverage(projection, availabilitySnapshots, includeLiveSnapshots),
       attributions: [
         ...(request.criteria.foodChain == null ? [] : [openStreetMapAttribution]),
         ...(projection.activeSources.includes(bundesnetzagenturDescriptor.id) ? germanLiveAttributions : []),
@@ -330,6 +334,10 @@ export class PostGISCandidateSearch implements CandidateSearching {
         useReportedGermanStatus,
         request.criteria.nearPreferredOperators ? preferredOperatorKeys : null,
       ];
+    if (this.mode === "static") {
+      const result = await this.pool.query<CandidateRow>(staticCandidateQuery, values);
+      return { rows: result.rows, anchors: [] };
+    }
     const edits = context && await this.powerCorrections(context, values, request, cursor);
     if (!edits?.length) return {rows:(await this.pool.query<CandidateRow>(candidateQuery,values)).rows,anchors:[]};
     const result = await this.pool.query<CandidateRow>(adjustedQuery,[...values,JSON.stringify(edits)]);
@@ -551,7 +559,7 @@ WITH parameters AS (
    AND park_location.park_id = campus.park_id
 )`;
 const reviewQuery = powerReviewQuery(candidateScope);
-const candidateQuery = `${candidateScope}, eligible_point_memberships AS (
+const liveMemberships = `eligible_point_memberships AS (
   SELECT candidate.projection_id,
          candidate.candidate_id,
          point.location_id,
@@ -580,7 +588,9 @@ const candidateQuery = `${candidateScope}, eligible_point_memberships AS (
     ON point.projection_id = candidate.projection_id
    AND point.location_id = candidate.location_id
   WHERE point.maximum_power_kw >= $6
-), location_lookup_aggregates AS (
+)`;
+
+const locationLookups = `location_lookup_aggregates AS (
   SELECT eligible.candidate_id,
          -- Restrict the check to the same power-qualified locations as the Apple lookups.
          -- An unmarked neighbour must never inherit a motorway restriction from a mixed group.
@@ -615,7 +625,9 @@ const candidateQuery = `${candidateScope}, eligible_point_memberships AS (
    AND location.location_id = eligible.location_id
    AND location.operator_name = ANY(candidate.operators)
   GROUP BY eligible.candidate_id
-), live_point_states AS (
+)`;
+
+const liveAvailability = `live_point_states AS (
   SELECT candidate.candidate_id,
          membership.evse_key,
          CASE
@@ -676,7 +688,9 @@ const candidateQuery = `${candidateScope}, eligible_point_memberships AS (
          END AS resolved_last_live_observation_at
   FROM selected_candidates AS candidate
   LEFT JOIN live_aggregates AS live USING (candidate_id)
-)
+)`;
+
+const candidateColumns = `
 SELECT candidate_id AS id,
        coalesce(service_area_name, CASE cardinality(operators)
          WHEN 1 THEN operators[1]
@@ -718,6 +732,30 @@ JOIN location_lookup_aggregates AS lookup USING (candidate_id)
 ORDER BY straight_line_lower_bound_meters ASC, candidate_id ASC
 `;
 
+// Reuse the corridor, park, food and Apple lookup predicates. The static
+// query never reads live observations, even if a prior deployment left fresh
+// reports or the power projection includes historical counts. Bind the same
+// parameters as legacy searches and require empty snapshot inputs.
+const staticCandidateQuery = `${candidateScope}, eligible_point_memberships AS (
+  SELECT candidate.projection_id, candidate.candidate_id, candidate.location_id
+  FROM selected_candidate_locations AS candidate
+  JOIN nextstop.normalized_charging_points AS point
+    ON point.projection_id = candidate.projection_id
+   AND point.location_id = candidate.location_id
+  WHERE point.maximum_power_kw >= $6
+), ${locationLookups}, availability AS (
+  SELECT candidate.*, false AS has_german_state, NULL::timestamptz AS swiss_observed_at,
+         0 AS resolved_known_available_count, 0 AS resolved_known_unavailable_count,
+         candidate.charging_point_count AS resolved_unknown_count,
+         NULL::timestamptz AS resolved_last_live_observation_at
+  FROM selected_candidates AS candidate
+  WHERE cardinality($11::uuid[]) = 0 AND $14::timestamptz IS NULL
+    AND $15::timestamptz IS NULL AND NOT $16::boolean
+)
+${candidateColumns}`;
+
+const candidateQuery = `${candidateScope}, ${liveMemberships}, ${locationLookups}, ${liveAvailability}
+${candidateColumns}`;
 const adjustedQuery = withLivePowerProjection(candidateQuery);
 
 // Do not accept a cursor from another search that qualified different
@@ -758,10 +796,11 @@ function resolvePage(
   return { snapshot, cursor };
 }
 
-function fingerprintRequest(request: SearchRequest): string {
+function fingerprintRequest(request: SearchRequest, staticOnly: boolean): string {
   return createHash("sha256")
     .update(
       JSON.stringify({
+        ...(staticOnly ? { inventory: "static" } : {}),
         route: {
           type: "LineString",
           coordinates: request.route.coordinates,

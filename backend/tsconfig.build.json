@@ -6,5 +6,6 @@
     "rootDir": ".",
     "sourceMap": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/providers/preferred-sources/openai.ts", "src/providers/preferred-sources/budget.ts"]
 }

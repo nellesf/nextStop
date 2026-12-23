@@ -345,16 +345,9 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
       detailText: presentation.criteriaSummaryDetail
     )
     summary.isEnabled = false
-    var summaryItems = [summary]
-    if draft.criteria.minimumAvailableChargingPoints != nil,
-      let criterion = presentation.criteria.first(where: { $0.field == .minimumAvailableChargingPoints }) {
-      let availability = CPListItem(text: criterion.title, detailText: criterion.value)
-      availability.isEnabled = false
-      summaryItems.append(availability)
-    }
     return [
       CPListSection(items: [search, edit]),
-      CPListSection(items: summaryItems),
+      CPListSection(items: [summary]),
     ]
   }
 

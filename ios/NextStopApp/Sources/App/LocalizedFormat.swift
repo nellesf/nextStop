@@ -38,8 +38,26 @@ struct ChargingPointPresentation {
   let chargingPointCount: Int
   var citations: [Citation] { operators.flatMap(\.citations) }
 
-  /// Assign numbers after all filtering and grouping, in the same order as the visible rows.
-  static func results(_ outcome: RideCandidateSearchOutcome) -> [Self] {
+  /// Always display all confirmed points for a static search. An older backend
+  /// may still embed partial availability in the original candidate page.
+  private init(staticResult result: RouteSearchResult) {
+    operators = result.operatorChargingPoints.map {
+      OperatorRow(
+        name: $0.name, chargingPointCount: $0.chargingPointCount,
+        voltageHint: nil, status: nil, citations: [])
+    }
+    chargingPointCount = result.chargingPointCount
+    voltageHint = nil
+  }
+
+  static func results(
+    _ outcome: RideCandidateSearchOutcome,
+    locale: Locale = .current,
+    localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
+  ) -> [Self] {
+    guard outcome.availabilityContext != nil else {
+      return outcome.results.map { Self(staticResult: $0) }
+    }
     let snapshot = RideAvailabilitySnapshot(outcome)
     var number = 0
     return outcome.results.enumerated().map { index, result in
@@ -50,7 +68,7 @@ struct ChargingPointPresentation {
           return Citation(id: number, rank: index + 1, operatorName: name, url: url)
         }
         return (evidence.value, citations)
-      })
+      }, locale: locale, localize: localize)
     }
   }
 

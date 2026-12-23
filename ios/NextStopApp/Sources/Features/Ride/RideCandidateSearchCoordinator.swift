@@ -115,6 +115,14 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     preparedRide: PreparedRideSearch
   ) async throws -> RideCandidateSearchOutcome {
     var request = preparedRide.request
+    // Both app surfaces use static inventory only. Also ignore a saved minimum when
+    // the request came from an older draft instead of the current profile editor.
+    if availabilityFetcher == nil, request.criteria.minimumAvailableChargingPoints != nil {
+      request = RouteSearchRequest(
+        requestID: request.requestID, route: request.route,
+        criteria: request.criteria.staticSearchCriteria,
+        snapshotToken: request.snapshotToken, cursor: request.cursor)
+    }
     var enrichedCandidates: [EnrichedChargingParkCandidate] = []
     var routingFailureLowerBounds: [Meters] = []
     var seenPageIdentities = Set<String>()
@@ -152,11 +160,10 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
       {
         throw RideCandidateSearchError.candidateResponseInvalid
       }
-      if receivedFirstPage {
-        guard availabilityContext == page.availabilityContext else {
+      if availabilityFetcher != nil {
+        if receivedFirstPage, availabilityContext != page.availabilityContext {
           throw RideCandidateSearchError.candidateResponseInvalid
         }
-      } else {
         availabilityContext = page.availabilityContext
         receivedFirstPage = true
       }
@@ -541,6 +548,10 @@ final class RideCandidateSearchCoordinator: RideCandidateSearching {
     let results = try validatedResults(
       results, routingFailureLowerBounds: routingFailureLowerBounds, criteria: criteria)
     try Task.checkCancellation()
+    guard availabilityFetcher != nil else {
+      return RideCandidateSearchOutcome(
+        results: results, coverage: coverage, attributions: attributions)
+    }
     let selections = Set(ChargingAvailabilitySelection.from(results))
     return RideCandidateSearchOutcome(
       results: results,

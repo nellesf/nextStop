@@ -42,6 +42,9 @@ export const expectations: Record<Scenario, Stops> = {
   // The free minimum can change which restaurants survive. Validate the
   // complete, nonempty result and its filter decisions, not a particular rank.
   A8McDonalds: { parks: [] },
+  // The larger window can change all five results. Check every returned
+  // operator against the candidate response and require a preferred anchor.
+  A8PreferredWide: { parks: [] },
   Merklingen250: single("IONITY", merklingen, 24),
   Merklingen300: single("IONITY", merklingen, 24),
   Merklingen350: single("IONITY", merklingen, 24),
@@ -125,5 +128,15 @@ export const expectations: Record<Scenario, Stops> = {
   TripKM528: { parks: [
     [["EWE Go", "41189 Mönchengladbach Adolf-Kempken-Weg 121", 2], ["Shell", "41189 Mönchengladbach Adolf-Kempken-Weg 141", 6]],
     [["EnBW", "41238 Mönchengladbach Ottostraße 3-5", 2]],
+  ] },
+};
+
+// Without a per-search Tesla power correction only 20 of the 36 register
+// points at Seligweiler qualify at 250 kW. See fixtures/seligweiler.ts.
+export const staticExpectations: Record<Scenario, Stops> = {
+  ...expectations,
+  A8Preferred: { parks: [
+    [["JET", "89312 Günzburg Lochfelbenstr. 39", 8]],
+    [["EnBW", "89129 Langenau/Seligweiler Flurstück 313", 4], ["Tesla", "89081 Ulm Seligweiler 1", 20]],
   ] },
 };

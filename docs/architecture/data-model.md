@@ -115,10 +115,9 @@ in the search snapshot and omit the age and timestamp from result rows.
 - `lastLiveObservationAt?`
 - `validUntil?`, `staleReportAt?`
 
-The optional park minimum uses `knownAvailableCount + unknownCount` after
-power qualification, deduplication and Apple operator confirmation. Each
-operator row counts reported points and shows the number reported free.
-An operator with no reports retains the full qualifying count as unknown.
+Static search retains this structure for wire compatibility. Both known
+counts are zero. The unknown count equals the total. Display the full
+qualifying count without occupancy information.
 
 ### `PowerCapability`
 
@@ -142,9 +141,8 @@ lower-bound, and pagination filtering.
 The static projection build materializes these summaries once per centrally
 supported `minimumPowerKW` option. The search selects one row instead of joining,
 deduplicating, and aggregating every EVSE for every request. Fine-park and campus
-membership are stored as normalized relational rows for efficient joins. Fresh
-live observations remain separate. The demand endpoint aggregates the selected
-park IDs and operators. The legacy endpoint includes counts on the requested page.
+membership are stored as normalized relational rows for efficient joins. Static searches
+omit availability contexts and leave any stored observations unused.
 
 Passenger-car access is a boundary of the search projection. An evidence-backed
 exact-operator policy removes locations known to forbid passenger cars before
@@ -275,9 +273,9 @@ separate iPhone-only use case.
 
 The domain exposes ordered configuration rather than scattering literals:
 
-- distance: 15–50, 50–100, 100–150 km;
+- distance: 15–50, 50–100, 50–150, 100–150 km;
 - minimum EVSEs: 2, 4, 6, 8, 10, 12, 16, 20;
-- optional free EVSE minimum: off, 1, 2, 4, 6, 8 or 10;
+- older profiles can retain a free EVSE minimum, ignored on rides;
 - power: 11, 22, 50, 100, 150, 200, 250, 300, 350, 400 kW;
 - restaurant: not required (`foodChain = nil`), or required with McDonald's,
   Burger King, KFC, or Subway;
@@ -287,7 +285,7 @@ The domain exposes ordered configuration rather than scattering literals:
 
 Approved non-profile defaults are 50–100 km, at least 4 EVSEs, at least 100 kW, and
 no required nearby restaurant (`foodChain = nil`). They are visible on the ride
-summary and are never hidden or automatically adjusted. The free-EVSE minimum defaults to off.
+summary and are never hidden or automatically adjusted.
 
 Each option has a stable machine ID and localization key. API DTOs transmit stable
 values, never localized labels.

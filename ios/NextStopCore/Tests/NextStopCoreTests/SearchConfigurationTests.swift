@@ -9,6 +9,7 @@ final class SearchConfigurationTests: XCTestCase {
       [
         Meters(15_000)...Meters(50_000),
         Meters(50_000)...Meters(100_000),
+        Meters(50_000)...Meters(150_000),
         Meters(100_000)...Meters(150_000),
       ]
     )

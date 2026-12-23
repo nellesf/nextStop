@@ -1,6 +1,7 @@
 {
   "A8Preferred": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":250,"points":4,"available":null,"food":null,"range":"100_150_km","preferred":true},
   "A8McDonalds": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":300,"points":2,"available":4,"food":"mcdonalds","range":"50_100_km","preferred":false},
+  "A8PreferredWide": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":250,"points":4,"available":null,"food":null,"range":"50_150_km","preferred":true},
   "Merklingen250": {"from":[48.462,10.095],"to":[48.552,9.645],"power":250,"points":16,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "Merklingen300": {"from":[48.462,10.095],"to":[48.552,9.645],"power":300,"points":16,"available":null,"food":null,"range":"15_50_km","preferred":false},
   "MunichA8MG": {"from":[48.147,11.48],"to":[51.1947,6.4354],"power":300,"points":2,"available":null,"food":null,"range":"50_100_km","preferred":false},

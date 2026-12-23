@@ -162,17 +162,18 @@ xcrun devicectl device install app --device "$DEVICE_UDID" \
 The app and CarPlay use the native staging gateway and the device's development
 App Attest credential. Keychain access and report withdrawal receipts are scoped
 to staging. With the same device build settings, run the `test` action with
-`-only-testing:NextStopAppTests/CandidateSearchRequestDTOTests/testPhysicalStagingSearchAndLiveAvailabilityWithAppAttest`.
-This test uses the normal App Attest client, the public Frankfurt–Wertheim test
-route, and one selected park. It verifies the feature backend's attribution and
-the EVSE total from its availability endpoint without using the driver's
-location. A point with a current operator observation is needed to verify a
-specific live status.
+`-only-testing:NextStopAppTests/CandidateSearchRequestDTOTests/testPhysicalStagingStaticSearchWithAppAttest`.
+This test uses the normal App Attest client and the public Frankfurt–Wertheim
+route without reading the driver's location. It verifies the static EVSE
+minimum, the absence of an availability context and a compatibility count
+that marks all points unknown.
 
 The device test `CandidateSearchRequestDTOTests/testPhysicalStagingIngolstadtNavigationWithSixRegisterPoints`
 uses the public route from Munich's Marienplatz to Eriagstraße in Ingolstadt.
-It exercises the 50–100 km McDonald's search with a 300 kW minimum and checks
-that Staging returns availability for the six points confirmed through MapKit.
+It exercises the 50–100 km McDonald's search at 300 kW and checks six
+MapKit-confirmed points across Numbat and EnBW. The legacy minimum of two
+free points has no effect. `testPhysicalStagingOperatorCountsAtReichertshofen`
+checks four EWE Go and six EnBW points with no occupancy shown.
 
 ### Verified environment regression tests
 
@@ -298,15 +299,14 @@ destination lookup, location request, or navigation.
 
 ### Backend
 
-The opt-in staging policy is described in [ADR 0019](adr/0019-demand-driven-staging-ingestion.md).
-Set `INGESTION_SCHEDULE=monthly` and `DEMAND_LIVE_AVAILABILITY_ENABLED=true` only
-with the matching release and private worker configuration. Existing defaults
-remain daily/minute polling for production compatibility. Monthly due dates are
-persisted; an existing corpus is first due on the next month's first day at
-02:00 UTC. The private refresh endpoint requires `LIVE_REFRESH_TOKEN` on API and
-worker, and `LIVE_REFRESH_URL=http://worker:8091/refresh` on the API. Do not publish
-the worker port. Simulator builds receive the optional availability capability
-from staging; no app-wide environment switch or production rollout is implied.
+The local worker imports static charging and restaurant data daily by default.
+Set `INGESTION_SCHEDULE=monthly` for the static schedule in
+[ADR 0019](adr/0019-demand-driven-staging-ingestion.md). Monthly due dates
+are persisted. An existing corpus is first due on the next month's first day
+at 02:00 UTC. Both schedules leave live occupancy disabled. Omit the old
+refresh credentials, availability flags and OpenAI configuration. Search
+uses only the published static projection, even with cached observations
+from an earlier build.
 
 ```bash
 cd backend
@@ -331,18 +331,17 @@ TEST_DATABASE_URL=postgresql://127.0.0.1/nextstop_test npm run test:integration
 
 The suite recreates only the `nextstop` schema in that dedicated test database.
 It verifies the inclusive 5 km corridor boundary, a bounding-box false positive,
-availability counts independent of static candidate eligibility, GiST index use, automatic authority-feed refresh,
-German and Swiss live-status joins, atomic publication, and stable pagination across
-projection changes.
+GiST index use, automatic authority-feed refresh, atomic publication, stable
+pagination across projection changes and static results with previous live
+data present. Separate fixtures exercise the disabled availability logic offline.
 
 With `DATABASE_URL` configured, run pending migrations explicitly and start the
 search API and provider worker as separate processes. Physical-device App Attest
 also uses the separately started authentication service described below. The
 worker discovers the official Bundesnetzagentur CSV and fetches the complete
 Swiss BFE OCPI Locations inventory when the static import is due. It publishes
-the combined projection atomically. In demand mode the secondary availability
-endpoint triggers per-provider refreshes. The [Swiss OCPI runbook](operations/charging-refresh.md#swiss-ocpi-refresh)
-describes the separate status checks and failure modes. To test the adapters
+the combined projection atomically. The [Swiss OCPI runbook](operations/charging-refresh.md#swiss-ocpi-refresh)
+describes inventory validation and failure handling. To test the adapters
 without external traffic, run `node --import tsx --test tests/unit/ocpi-*.test.ts`
 from `backend/`. Neither HTTP service runs migrations or ingestion. The manual
 import command remains a
@@ -564,19 +563,24 @@ target, refresh signing assets, and run one integrated acceptance pass:
    invalidated; a late result must neither open Maps nor show an error over the
    current screen. Repeat one successful target to verify ride-local cache reuse.
    Relaunch and repeat with identical park evidence. Confirm zero charger
-   searches for stored IDs, current driving distances and a fresh availability
-   decision. Open a charger to verify native ID resolution. Change a site or
+   searches for stored IDs, current driving distances and zero occupancy
+   requests, including on refresh. Open a charger to verify native ID resolution. Change a site or
    carriageway to confirm a new bounded match. Keep restaurant lookup tap-only.
-7. Test a Swiss route with `ich-tanke-strom` and a German route with an exact EVSE
-   match. The A9 towards Rostock also exercises complete EWE Go/EnBW inventories
+7. Test a Swiss route with `ich-tanke-strom` and a German route with register
+   data. The A9 towards Rostock also exercises complete EWE Go/EnBW inventories
    in Reichertshofen and IONITY at Köschinger Forst. At 300 kW verify six
    IONITY points on Ost northbound and six on West southbound. The
    [A9 integration test](../backend/tests/integration/reviewed-motorway.ts)
    also exercises both search modes with synthetic restaurants, including a
-   nearer restaurant across the motorway. Check that points reported free and unknown points are
-   distinct and that an unmatched German park can qualify through unknown EVSEs.
-   With the minimum on, a park known to have too few qualifying points must give
-   way to the next eligible park by driving distance.
+   nearer restaurant across the motorway. Verify that iPhone and CarPlay show
+   qualifying EVSE totals without occupancy labels or a free-point picker.
+   Repeat with a saved free minimum. The ride ignores it and the profile retains it.
+
+For connected Staging checks, follow the [historical simulator guide](operations/historical-availability.md).
+Run both required Munich West to Mönchengladbach profiles against a static-only
+backend and compare the displayed totals with the confirmed operator counts.
+The runner's `--live` flag connects to Staging and MapKit. It does not enable
+occupancy lookups.
 
 This is the single user acceptance build requested for the integrated milestone;
 CI builds before entitlement approval are verification runs, not user acceptance

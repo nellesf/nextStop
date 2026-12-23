@@ -157,21 +157,39 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
     XCTAssertEqual(appleRequests, requestsBeforeHandoff)
   }
 
-  func testAvailabilityContextIsRetainedWithoutAnAvailableFetcher() async throws {
-    let candidate = try makeBackendCandidate(index: 1, lowerBoundKilometers: 30)
-    let coordinator = RideCandidateSearchCoordinator(
-      pageSearcher: CandidatePageSearcherStub(pages: [
+  func testStaticSearchIgnoresLegacyMinimumAndServerContextInEveryMode() async throws {
+    for mode in [ChargingStopMode.allParks, .preferredOperators, .restaurant] {
+      let candidate = try mode == .preferredOperators
+        ? operatorPark(1, "BP Europa SE", meters: 0)
+        : makeBackendCandidate(
+          index: 1, lowerBoundKilometers: 30, foodPOIID: mode == .restaurant ? "food" : nil)
+      let pages = CandidatePageSearcherStub(pages: [
         CandidateSearchPage(
           snapshotToken: "snapshot", nextCursor: nil,
           candidates: [candidate], coverage: coverage, availabilityContext: "live-context")
-      ]),
-      enricher: CandidateEnricherStub(distances: [candidate.id: Meters(60_000)]),
-      resultChecker: ChargingResultCheckerStub()
-    )
-    let outcome = try await coordinator.search(
-      preparedRide: preparedRide(distanceRange: .kilometers50To100))
-    XCTAssertEqual(outcome.availabilityContext, "live-context")
-    XCTAssertEqual(outcome.results.map(\.id), [candidate.id])
+      ])
+      let coordinator = RideCandidateSearchCoordinator(
+        pageSearcher: pages,
+        enricher: CandidateEnricherStub(distances: [candidate.id: Meters(60_000)]),
+        resultChecker: ChargingResultCheckerStub(),
+        sleep: { _ in XCTFail("Static search must not poll for availability") }
+      )
+      let ride = try preparedRide(
+        distanceRange: .kilometers50To150,
+        foodChain: mode == .restaurant ? .mcdonalds : nil,
+        minimumFree: .ten, nearPreferredOperators: mode == .preferredOperators)
+      let outcome = try await coordinator.search(preparedRide: ride)
+      XCTAssertEqual(pages.requests.map(\.criteria), [ride.request.criteria.staticSearchCriteria])
+      XCTAssertNil(outcome.availabilityContext)
+      XCTAssertTrue(outcome.initialAvailability.isEmpty)
+      XCTAssertTrue(outcome.initialOperatorAvailability.isEmpty)
+      XCTAssertFalse(outcome.liveCheckTimedOut)
+      XCTAssertEqual(outcome.results.map(\.id), [candidate.id])
+      let display = try XCTUnwrap(ChargingPointPresentation.results(outcome).first)
+      XCTAssertEqual(display.chargingPointCount, candidate.park.chargingPointCount)
+      XCTAssertTrue(display.operators.allSatisfy { $0.status == nil })
+      XCTAssertTrue(display.citations.isEmpty)
+    }
   }
 
   func testAvailabilityContextCannotChangeAcrossSnapshotPages() async throws {
@@ -189,7 +207,8 @@ final class RideCandidateSearchCoordinatorTests: XCTestCase {
       enricher: CandidateEnricherStub(distances: [
         first.id: Meters(60_000), second.id: Meters(70_000),
       ]),
-      resultChecker: ChargingResultCheckerStub()
+      resultChecker: ChargingResultCheckerStub(),
+      availabilityFetcher: FilterAvailabilityStub(now: Date()) { _, _ in (0, 0) }
     )
     await assertInvalidResponse(from: coordinator)
   }

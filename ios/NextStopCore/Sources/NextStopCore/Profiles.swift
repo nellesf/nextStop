@@ -57,7 +57,7 @@ public struct RideSearchDraft: Hashable, Codable, Sendable {
 
   public init(profile: UserProfile) {
     destination = profile.destination
-    criteria = profile.criteria
+    criteria = profile.criteria.staticSearchCriteria
     sourceProfileID = profile.id
   }
 

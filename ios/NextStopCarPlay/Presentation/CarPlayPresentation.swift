@@ -34,7 +34,6 @@ struct CarPlayProfilePresentation: Equatable, Sendable {
 enum CarPlayCriteriaField: String, CaseIterable, Hashable, Sendable {
   case distanceRange
   case minimumChargingPoints
-  case minimumAvailableChargingPoints
   case minimumPower
   case chargingStop
 }
@@ -42,7 +41,6 @@ enum CarPlayCriteriaField: String, CaseIterable, Hashable, Sendable {
 enum CarPlayCriteriaSelection: Hashable, Sendable {
   case distanceRange(DistanceRangeOption)
   case minimumChargingPoints(MinimumChargingPointsOption)
-  case minimumAvailableChargingPoints(MinimumAvailableChargingPointsOption?)
   case minimumPower(MinimumPowerOption)
   case allParks
   case preferredOperators
@@ -166,18 +164,6 @@ struct CarPlayPresenter {
           selected: value == draft.criteria.minimumChargingPoints
         )
       }
-    case .minimumAvailableChargingPoints:
-      [CarPlayCriteriaOptionPresentation(
-        selection: .minimumAvailableChargingPoints(nil),
-        title: localizer.text("profile.available_charging_points.off"),
-        selected: draft.criteria.minimumAvailableChargingPoints == nil
-      )] + MinimumAvailableChargingPointsOption.allCases.map { value in
-        CarPlayCriteriaOptionPresentation(
-          selection: .minimumAvailableChargingPoints(value),
-          title: minimumCount(value.rawValue),
-          selected: value == draft.criteria.minimumAvailableChargingPoints
-        )
-      }
     case .minimumPower:
       MinimumPowerOption.allCases.map { value in
         CarPlayCriteriaOptionPresentation(
@@ -215,11 +201,12 @@ struct CarPlayPresenter {
     criteria: RideCriteria
   ) -> CarPlayResultsPresentation {
     precondition(outcome.results.count <= SearchConfiguration.maximumResultCount)
-    let snapshot = RideAvailabilitySnapshot(outcome)
+    let points = ChargingPointPresentation.results(
+      outcome, locale: localizer.locale, localize: localizer.text)
     return CarPlayResultsPresentation(
       title: localizer.text("ride.results.screen.title"),
-      points: outcome.results.map {
-        result($0, criteria: criteria, snapshot: snapshot)
+      points: zip(outcome.results, points).map {
+        result($0, criteria: criteria, points: $1)
       },
       coverageMessage: coverageMessage(outcome.coverage),
       attributionMessage: outcome.attributions.isEmpty
@@ -257,15 +244,6 @@ struct CarPlayPresenter {
         title: localizer.text("profile.minimum_charging_points"),
         value: minimumCount(criteria.minimumChargingPoints.rawValue)
       )
-    case .minimumAvailableChargingPoints:
-      return CarPlayCriterionPresentation(
-        field: field,
-        title: localizer.text("profile.available_charging_points"),
-        value: criteria.minimumAvailableChargingPoints.map {
-          localizer.format("carplay.criteria.available.value.format", Int64($0.rawValue))
-        }
-          ?? localizer.text("profile.available_charging_points.off")
-      )
     case .minimumPower:
       return CarPlayCriterionPresentation(
         field: field,
@@ -284,7 +262,7 @@ struct CarPlayPresenter {
   private func result(
     _ routeResult: RouteSearchResult,
     criteria: RideCriteria,
-    snapshot: RideAvailabilitySnapshot
+    points: ChargingPointPresentation
   ) -> CarPlayResultPresentation {
     let candidate = routeResult.candidate
     let park = candidate.park
@@ -293,9 +271,6 @@ struct CarPlayPresenter {
       "carplay.result.driving_distance.format",
       Int64(roundedKilometers(candidate.actualDrivingDistance.value))
     )
-    let points = ChargingPointPresentation(
-      routeResult, availability: snapshot.availability,
-      locale: localizer.locale, localize: localizer.text)
     let total = points.chargingPointCount
     let matchingChargingPoints = LocalizedFormat.matchingChargingPoints(
       total, locale: localizer.locale, localize: localizer.text)
@@ -331,7 +306,7 @@ struct CarPlayPresenter {
   }
 
   private func coverageMessage(_ coverage: CandidateSearchCoverage) -> String? {
-    switch coverage.status {
+    switch coverage.staticStatus {
     case .complete:
       nil
     case .degraded:
@@ -386,8 +361,6 @@ final class CarPlayRideDraftController {
       current.criteria.distanceRange = value
     case .minimumChargingPoints(let value):
       current.criteria.minimumChargingPoints = value
-    case .minimumAvailableChargingPoints(let value):
-      current.criteria.minimumAvailableChargingPoints = value
     case .minimumPower(let value):
       current.criteria.minimumPower = value
     case .allParks:

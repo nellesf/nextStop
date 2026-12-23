@@ -83,13 +83,9 @@ stable snapshot; retry and refresh remain explicit after an error or result.
     confirm smaller groups again and check the combined minimum. Discard units
     below it. Lookup failure or throttling yields a retryable search error;
     cancellation stops the search. Neither outcome is a confirmed no-match.
-14. If a free-EVSE minimum is set, check the power-qualified EVSEs of the confirmed
-    operators together per campus, per restaurant-matched fine park or across
-    the whole preferred-operator group. Check the nearest candidates
-    first, up to the number of open slots. Wait for a pending lookup when the
-    unknown EVSEs can decide the outcome. Count reported free plus remaining
-    unknown EVSEs after that lookup. Replace rejected parks before publishing
-    results. See [ADR 0022](../adr/0022-german-live-and-park-availability.md).
+14. Use the complete qualifying count per confirmed operator. The ride
+    ignores any stored free-point minimum. No status request is made.
+    See [ADR 0022](../adr/0022-german-live-and-park-availability.md).
 15. Rebuild restaurant groups from surviving fine parks and aggregate only their
     confirmed operators. Use the nearest surviving fine park's actual distance for
     the restaurant's displayed distance and ordering. Keep its original complete
@@ -195,7 +191,7 @@ order, subject to query planning:
    Both use the power-filtered fine-park coordinate.
 6. stable cursor ordering and result-page selection, with one row per campus in
    campus mode;
-7. provide the signed availability context for on-demand reads when enabled.
+7. return the qualifying point count without any availability context.
 
 Actual driving-distance predicates and the subsequent Apple-confirmed operator
 filter remain on-device. The latter rechecks the EVSE minimum per campus,
@@ -296,7 +292,7 @@ After the name-based rules, a unique native charger within 100 m may serve as
 the operator's navigation target. The app checks the requested operator's own
 register locations, competing nearby chargers and operators, locality, and
 the food-distance limit. A reviewed association of register lookups and an
-Apple Place ID may resolve an ambiguous site. Power and availability come
+Apple Place ID may resolve an ambiguous site. Power ratings come
 from the backend. See [ADR 0010](../adr/0010-routing-and-distance.md#site-level-navigation-when-names-differ).
 
 The 2026-08-20 Wertheim regression fixes the intended boundary: Apple's Tesla

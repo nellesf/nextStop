@@ -485,6 +485,34 @@ final class SearchPolicyTests: XCTestCase {
       ).isEmpty)
   }
 
+  func testAralPulseAnchorsPreferredStopsAcrossTheInclusive50To150KilometerRange() throws {
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.distanceRange = .kilometers50To150
+    criteria.nearPreferredOperators = true
+    let start = try makeCandidate(
+      name: "start", drivingKilometers: 50, operatorName: "Aral Pulse")
+    let end = try makeCandidate(
+      name: "end", drivingKilometers: 150, operatorName: "BP Europa SE", offsetMeters: 2_000)
+    let nearby = try makeCandidate(
+      name: "nearby", drivingKilometers: 115, operatorName: "Allego", offsetMeters: 1_600)
+    let candidates = [
+      end, nearby, start,
+      try makeCandidate(name: "before", drivingKilometers: 49, operatorName: "Aral pulse"),
+      try makeCandidate(name: "after", drivingKilometers: 151, operatorName: "Aral pulse"),
+      try makeCandidate(
+        name: "partner", drivingKilometers: 75, operatorName: "Aral pulse Partner", offsetMeters: 4_000),
+    ]
+
+    let results = policy.selectResults(from: candidates, criteria: criteria)
+    XCTAssertEqual(results.map { $0.candidates.map(\.id) }, [[start.id], [nearby.id, end.id]])
+    let second = try XCTUnwrap(results.last)
+    XCTAssertEqual(second.operatorChargingPoints.map(\.name), ["BP Europa SE", "Allego"])
+    XCTAssertTrue(
+      policy.confirmedPreferredStops(
+        in: second, operatorNames: ["Allego"], criteria: criteria
+      ).isEmpty)
+  }
+
   func testPreferredStopsEnforceDirectDistanceAndExcludeUnqualifiedAnchors() throws {
     var criteria = SearchConfiguration.defaultCriteria
     criteria.nearPreferredOperators = true

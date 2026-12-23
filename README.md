@@ -26,7 +26,7 @@ each campus or individual fine park must still meet the selected minimum count.
 Each remaining operator appears once per restaurant result with its combined EVSE
 count and one 48-point Apple Maps button. iPhone and CarPlay reuse confirmed
 charger Place IDs on device across launches while the original site evidence
-matches. Each search checks availability along the selected route. Handoff uses the match and
+matches. Handoff uses the match and
 original lookup scope to open the native Apple place by stable Place ID. The
 restaurant has a separate button whose Apple lookup runs only on tap; OSM remains
 the restaurant search predicate. CarPlay uses the same confirmed operator list,
@@ -39,7 +39,7 @@ choices, and stable maximum-five POI results. Each picker result shows its quali
 EVSE total and actual driving distance on two lines. The selected result keeps its
 place name and asks where to go when a restaurant is available; without a
 restaurant it opens the operator list directly. The app supplies operator selection,
-power, known availability, coverage, and attribution through native detail templates.
+power, coverage, and attribution through native detail templates.
 The [CarPlay layout audit](docs/testing/carplay-layout/visual-review.md) records
 clipped text and detail summaries omitted by the native layout on some displays.
 Explicit refresh, no-result
@@ -48,22 +48,14 @@ recent-destination list are shared by the iPhone and CarPlay surfaces. A localiz
 App Intent lets Siri resolve a spoken destination through MapKit and open the same
 ride preparation. The strict
 TypeScript/Fastify backend now discovers and imports the current official
-Bundesnetzagentur register automatically. With the optional
-[Staging pilot](deploy/gcp-run/README.md#optional-openai-pilot-on-staging)
-enabled, only the OpenAI Responses API with hosted web search supplies
-live status for EnBW, JET, EWE Go, IONITY, Aral pulse, Shell Recharge and Allego.
-Other operators stay in the static results with unknown availability.
-The worker checks public station identity, age, power and citations before
-filtering. Each request can use up to 12 web actions in the worker's remaining
-time. A failed search leaves the relevant points unknown. The pilot bypasses
-both direct status feeds and preliminary relay power lookups.
-See [ADR 0022](docs/adr/0022-german-live-and-park-availability.md#hosted-only-staging-searches).
-
-Outside this pilot, feed-based deployments can use German publisher
-sources and the [Swiss BFE API](docs/operations/charging-refresh.md#swiss-ocpi-refresh).
+Bundesnetzagentur register automatically. The app shows qualifying charging points without live occupancy. Searches use
+the published equipment inventory. They send no availability requests to
+OpenAI, operator feeds or relays. Scheduled static imports of the German
+register and [Swiss BFE locations](docs/adr/0008-initial-charging-data-sources.md)
+continue. See [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
 The backend builds deterministic
 complete-link charging parks plus bounded no-food campuses, publishes versioned
-PostGIS static/live snapshots atomically, and serves exact 5 km route-corridor
+PostGIS projections atomically, and serves exact 5 km route-corridor
 candidates through signed stable snapshots. Supported physical devices use Apple
 App Attest to obtain short-lived search access tokens; Debug Simulator builds use
 a loopback Mac broker authenticated through Google Cloud IAP and contain no shared
@@ -105,26 +97,11 @@ it can receive reports.
 - In Germany, a complete operator-confirmed inventory at an unambiguously
   matched site can replace the register count. A point with missing status
   stays in the inventory used by the search and counts as unknown.
-- The optional minimum of free charging points counts EVSEs reported free and EVSEs of unknown status
-  across the confirmed operators of each campus, individual food-matched
-  park or preferred-operator stop. Fully occupied, reserved or out-of-service
-  points cannot satisfy it.
-  The minimum defaults to off. Each operator with status reports shows
-  its reported EVSE count and the number reported free. Operators without
-  reports retain their full qualifying count with unknown status. The
-  displayed result total sums these operator counts. See
-  [ADR 0022](docs/adr/0022-german-live-and-park-availability.md).
-- German Tesla rows show **800 V** when the operator's connector ratings
-  support it. At mixed sites the hint counts only the capable EVSEs in the
-  displayed row. It does not indicate which EVSEs are free or affect search.
-- iPhone and CarPlay finish availability checks before showing results. With
-  the minimum off, only the final results need a lookup. With it on, the app
-  skips parks that cannot qualify and waits for pending statuses at qualifying
-  parks even when enough points are already free. Each targeted status read
-  has ten seconds from transfer start and one retry on timeout. Later batches
-  have independent polling windows. Unresolved points remain unknown.
-  The displayed counts stay fixed while the list is open and on return.
-  Choose **Refresh search** to get a new reading.
+- Select 15–50, 50–100, 50–150 or 100–150 km of actual driving distance.
+  Both endpoints are inclusive. The default stays 50–100 km.
+- Older profiles retain their saved free-point minimum. iPhone and CarPlay
+  omit that control and ignore the value during a ride. Display the full
+  power-qualified count per confirmed operator and the corresponding total.
 - A selected food chain must be within 500 m geodesic distance of the
   power-filtered fine-park navigation coordinate.
 - With a selected food chain, fine parks that match the same stable restaurant POI
@@ -134,10 +111,9 @@ it can receive reports.
   distance determines result order and displayed driving distance. Collect the
   complete original restaurant group before matching; preserve that group's
   power-qualified lookup evidence for matching, ride-local caching and handoff.
-- **My charging operators** looks for a qualifying EnBW, JET or EWE Go
+- **My charging operators** looks for a qualifying EnBW, JET, EWE Go or Aral pulse
   location and includes other qualifying fine parks within 500 m. The
-  combined stop can meet both minimum counts through its alternatives
-  even if every preferred operator is occupied. Preferred operators appear
+  combined stop can meet the size minimum through its alternatives. Preferred operators appear
   first in the stop. This option does not compare tariffs. See
   [ADR 0023](docs/adr/0023-preferred-operator-stops.md).
 - Opening hours are informational only.
@@ -156,13 +132,10 @@ it can receive reports.
 
 ## Architecture
 
-Staging can opt into [monthly static imports and demand-driven
-availability](docs/adr/0019-demand-driven-staging-ingestion.md). The app requests
-status for selected sites during each search. The monthly import stores site
-and EVSE identities. Only polls in the same signed search can read a worker
-reply. A new search never triggers a national status import or falls back to
-an earlier search's response. Production keeps its existing schedule until
-separately released.
+Staging retains [monthly static imports](docs/adr/0019-demand-driven-staging-ingestion.md).
+The private refresh services acknowledge authenticated legacy deliveries
+without fetching data. Search reads no status snapshots and issues no
+availability context. Production requires separate promotion.
 The subsequent staging hosting
 decision uses [Cloud Run and small Cloud SQL](docs/adr/0020-cloud-run-cloud-sql-staging.md),
 with bounded jobs and private provider caches. Application instances can scale to
@@ -299,7 +272,6 @@ Complete the environment rollout, configure the exact App ID prefix for
 production App Attest, and verify a production-signed Release/TestFlight device
 exchange. Production continues to reject development attestations. Separately
 obtain Apple's managed EV-charging CarPlay entitlement and matching provisioning.
-Availability depends on an unambiguous match to a live source. Swiss readings
-expire five minutes after the BFE status response. The app credits
+The app credits
 `Bundesamt für Energie BFE, ich-tanke-strom.ch`. The [BFE terms](https://www.bfe.admin.ch/de/ich-tanke-strom-api)
 require prior BFE consent for commercial use.

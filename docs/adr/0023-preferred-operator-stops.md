@@ -4,6 +4,15 @@
 - Date: 2026-12-20
 - Owner decision: Offer EnBW, JET and EWE Go as an alternative to selecting a restaurant. Include other nearby operators and keep the stop eligible when the preferred operators are occupied.
 
+## Amendment on 2026-12-23
+
+The owner added Aral pulse to the fixed list. The existing operator identity
+covers both `Aral pulse` and `BP Europa SE` after exact normalization. Either
+can anchor a stop. A similar name or a roaming agreement cannot. The owner
+also added the inclusive 50–150 km range to all search modes. Existing ranges
+and the 50–100 km default remain unchanged. [ADR 0022](0022-german-live-and-park-availability.md)
+disables live occupancy and the free-point criterion.
+
 ## Decision
 
 The stop selector has three mutually exclusive modes. The existing all-parks
@@ -29,11 +38,8 @@ extends the search rules of ADRs 0006, 0010, 0012 and 0022 as follows.
   the circles with the confirmed operators, remove unsupported neighbours
   and check smaller groups again if the set of parks changes. Keep one
   count and Maps destination per exact operator name, preferred names first.
-- Apply the size minimum and the optional free-EVSE minimum to the entire
-  confirmed group. Count confirmed free plus unknown once per eligible EVSE.
-  A fully occupied preferred operator still establishes the location.
-  Complete demand reads before publishing a fixed result list. Only check
-  as many groups as necessary to fill the remaining slots.
+- Apply the size minimum to the entire confirmed group. Occupancy has no
+  bearing on whether a preferred operator establishes a stop.
 - The nearest surviving member supplies the MapKit driving distance. Rank
   only by that distance and return at most five stops. No tariff comparison
   or price guarantee is implied.

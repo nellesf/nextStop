@@ -3,6 +3,7 @@ import Foundation
 public enum DistanceRangeOption: String, CaseIterable, Codable, Sendable {
   case kilometers15To50 = "15_50_km"
   case kilometers50To100 = "50_100_km"
+  case kilometers50To150 = "50_150_km"
   case kilometers100To150 = "100_150_km"
 
   public var range: ClosedRange<Meters> {
@@ -11,6 +12,8 @@ public enum DistanceRangeOption: String, CaseIterable, Codable, Sendable {
       Meters(15_000)...Meters(50_000)
     case .kilometers50To100:
       Meters(50_000)...Meters(100_000)
+    case .kilometers50To150:
+      Meters(50_000)...Meters(150_000)
     case .kilometers100To150:
       Meters(100_000)...Meters(150_000)
     }
@@ -78,6 +81,13 @@ public struct RideCriteria: Hashable, Codable, Sendable {
   }
 
   public var requiresCompleteGroups: Bool { foodChain != nil || nearPreferredOperators }
+
+  /// Preserve the stored choice for older profiles without applying it to a static search.
+  public var staticSearchCriteria: Self {
+    var copy = self
+    copy.minimumAvailableChargingPoints = nil
+    return copy
+  }
 
   public init(
     distanceRange: DistanceRangeOption,

@@ -1,6 +1,4 @@
 import { createApp } from "./api/app.js";
-import { AvailabilityContextCodec, CandidateAvailability } from "./application/candidate-availability.js";
-import { PostgresCandidateAvailability } from "./persistence/postgres-candidate-availability.js";
 import { AccessTokenAuthenticator, AccessTokenCodec } from "./api/access-token.js";
 import {
   BearerTokenAuthenticator,
@@ -18,7 +16,6 @@ import { SearchReadiness } from "./persistence/runtime-readiness.js";
 import { installHTTPShutdown } from "./runtime/graceful-shutdown.js";
 import { deploymentRuntime, httpShutdownGraceMilliseconds } from "./runtime/deployment-runtime.js";
 import { startReportPurge } from "./runtime/report-purge.js";
-import { liveRefreshTransport } from "./runtime/live-refresh-transport.js";
 
 function parsePort(value: string | undefined): number {
   if (value === undefined) {
@@ -38,31 +35,19 @@ const signingKey = process.env.SNAPSHOT_SIGNING_KEY;
 if ((databaseURL === undefined) !== (signingKey === undefined)) {
   throw new Error("DATABASE_URL and SNAPSHOT_SIGNING_KEY must be configured together.");
 }
-const demandLiveEnabled = parseBooleanEnvironmentValue("DEMAND_LIVE_AVAILABILITY_ENABLED", false);
 const pool =
   databaseURL === undefined
     ? undefined
     : createDatabasePool(databaseURL, {
         applicationName: "nextstop-api",
-        reusePreparedPlans: demandLiveEnabled,
+        reusePreparedPlans: true,
         queryTimeoutMilliseconds: 15_000,
         statementTimeoutMilliseconds: 15_000,
       });
-// Keep encoding existing demand snapshots after disabling the rollout flag;
-// only new searches and the optional refresh endpoint depend on that flag.
-const availabilityCodec = signingKey === undefined ? undefined : new AvailabilityContextCodec(signingKey);
-const refreshTransport = demandLiveEnabled ? await liveRefreshTransport(runtime) : undefined;
-const researchEnabled = runtime === "cloud-run" && process.env.NEXTSTOP_ENVIRONMENT === "staging" &&
-  parseBooleanEnvironmentValue("NEXTSTOP_OPENAI_RESEARCH", false);
-const candidateAvailability = pool !== undefined && availabilityCodec !== undefined && refreshTransport !== undefined
-  ? new CandidateAvailability(availabilityCodec, new PostgresCandidateAvailability(pool, refreshTransport.sites,
-      researchEnabled ? "webOnly" : false), refreshTransport.signal) : undefined;
 const candidateSearch =
   pool === undefined || signingKey === undefined
     ? undefined
-    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey), () => new Date(), availabilityCodec, demandLiveEnabled,
-        // A power review also contacts the live relay. Start hosted searches with the signed register alone.
-        undefined, researchEnabled ? undefined : refreshTransport?.sites);
+    : new PostGISCandidateSearch(pool, new SignedPaginationCodec(signingKey));
 
 const accessTokenSigningKey = process.env.SEARCH_ACCESS_TOKEN_SIGNING_KEY;
 const accessTokenCodec =
@@ -102,8 +87,6 @@ const stopReportPurge = await startReportPurge(reportRepository, runtime, {
 });
 
 const app = createApp({
-  stagingDeviceReviews: researchEnabled && process.env.NEXTSTOP_STAGING_DEVICE_REVIEWS === "true",
-  ...(candidateAvailability === undefined ? {} : { candidateAvailability }),
   ...(process.env.RELEASE_IMAGE_DIGEST === undefined ? {} : { release: process.env.RELEASE_IMAGE_DIGEST }),
   ...(candidateSearch === undefined ? {} : { candidateSearch }),
   searchAuthenticator,
@@ -117,7 +100,6 @@ const app = createApp({
 
 app.addHook("onClose", async () => {
   stopReportPurge();
-  await refreshTransport?.close();
   await supportPool?.end();
   await readinessPool?.end();
 });

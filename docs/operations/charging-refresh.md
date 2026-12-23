@@ -4,7 +4,58 @@ The search API reads the last published charging version while the worker builds
 the next one. A slow or failed build must retain that active version. Provider
 refresh timing is not an availability safeguard.
 
+## Current search and refresh checks
+
+This version disables occupancy lookup for every operator. Run only the
+scheduled static charging and restaurant imports. For charging inventory,
+verify the [German register](bundesnetzagentur-import.md), Swiss Locations
+pages and [atomic publication](#build-phases). Leave the live queues, provider
+feeds and OpenAI pilot out of manual tests. Existing status observations and
+receipts can remain in storage. They must have no effect on a search.
+
+1. Check that the search returns static EVSE totals with no availability
+   context, live timestamps, voltage hints or power corrections. The
+   compatibility fields count all points as unknown. The app shows the
+   qualifying totals without status labels.
+2. Verify that search, paging and refresh issue no occupancy requests,
+   direct power reviews or provider tasks. The private Cloud Run handlers
+   authenticate and validate any outstanding deliveries from older revisions
+   and acknowledge them with HTTP 204 without database or provider work.
+3. Once the static-only backend is on Staging, use the
+   [historical simulator guide](historical-availability.md). Run both
+   Munich West to Mönchengladbach profiles and compare the app with the
+   underlying static operator counts. The saved four-free minimum on the
+   McDonald's profile must stay out of the ride. The runner's `--live` flag
+   connects to Staging and MapKit only.
+
+### Swiss OCPI refresh
+
+The [December 16 federal notice](https://www.geo.admin.ch/de/neue-daten-16122026)
+confirms withdrawal of the OICP JSON downloads. An old URL can still return
+HTTP 200 with no EVSEs. Use the [official REST contract](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20query%20ich%20tanke%20strom.md)
+at `https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi`. No credentials
+are required. Credit `Bundesamt für Energie BFE, ich-tanke-strom.ch`.
+[Commercial use requires prior BFE consent](https://www.bfe.admin.ch/de/ich-tanke-strom-api).
+
+**Inventory.** On a due static import fetch all `/locations` pages in order.
+Check HTTP 200, OCPI code 1000, UTC response time, `X-Total-Count`, `X-Limit`
+and continuity of the next link. Advance by the number returned, including
+short pages. A complete valid import replaces the Swiss inventory. Never
+merge old OICP rows back in. If validation fails, keep the current projection
+and investigate before retrying. Check public Swiss sites by `country=CHE`.
+A CPO can have a foreign `country_code`. Count each EVSE once and exclude
+`REMOVED` and `PLANNED`. Inspect duplicate IDs, missing power and implausible
+coordinates in quarantine. The directory can include empty locations.
+Do not use the inline occupancy fields or request `/status`.
+
 ## Live status in Germany and Switzerland
+
+**Archived procedures.** All instructions in this section, including the
+Staging pilot and worker upgrades, apply only to historical versions.
+Do not execute them for this version. Continue with [Build phases](#build-phases).
+
+<details>
+<summary>Historical availability checks, pilot and provider procedures</summary>
 
 Cloud Run staging requires schema 33 and a configured private site queue.
 Apply the additive migration and worker grants before updating the worker,
@@ -104,6 +155,9 @@ all retries and replacement candidates.
 
 ### Operator page pilot
 
+**Historical only.** OpenAI research is disabled for all environments and
+test classes in this version. The following pilot instructions are inactive.
+
 Use the [Staging-only configuration and isolation procedure](../../deploy/gcp-run/README.md#optional-openai-pilot-on-staging).
 The default release sends zero model requests. Run local tests with
 `cd backend && node --import tsx --test tests/unit/preferred-*.test.ts tests/unit/site-status-task.test.ts`
@@ -191,24 +245,7 @@ be superseded, after checking the new publication, complete equipment,
 address, operator, pin and conflicts. A timeout, missing metadata or a
 new claim for the same keys cannot establish a replacement.
 
-### Swiss OCPI refresh
-
-The [December 16 federal notice](https://www.geo.admin.ch/de/neue-daten-16122026)
-confirms withdrawal of the OICP JSON downloads. An old URL can still return
-HTTP 200 with no EVSEs. Use the [official REST contract](https://github.com/SFOE/ichtankestrom_Documentation/blob/main/How%20to%20query%20ich%20tanke%20strom.md)
-at `https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi`. No credentials
-are required. Credit `Bundesamt für Energie BFE, ich-tanke-strom.ch`.
-[Commercial use requires prior BFE consent](https://www.bfe.admin.ch/de/ich-tanke-strom-api).
-
-**Inventory.** On a due static import fetch all `/locations` pages in order.
-Check HTTP 200, OCPI code 1000, UTC response time, `X-Total-Count`, `X-Limit`
-and continuity of the next link. Advance by the number returned, including
-short pages. A complete valid import replaces the Swiss inventory. Never
-merge old OICP rows back in. If validation fails, keep the current projection
-and investigate before retrying. Check public Swiss sites by `country=CHE`.
-A CPO can have a foreign `country_code`. Count each EVSE once and exclude
-`REMOVED` and `PLANNED`. Inspect duplicate IDs, missing power and implausible
-coordinates in quarantine. The directory can include empty locations.
+### Historical Swiss EVSE Status checks
 
 **Live demand.** The private worker resolves up to 64 public register
 locations per task. Check the opaque identity in the new projection or the
@@ -221,6 +258,8 @@ Simulate an outage and check that previously known points return unknown
 when the new search has no report.
 
 ### German publications
+
+**Archived checks.** Current searches and imports skip these reads.
 
 For staging, fetch `/ocpi/3.0/locations/{locationId}` once per selected
 source location. Confirm its publisher, publication scope, identifiers and
@@ -496,6 +535,8 @@ alternate blocks that same EVSE. Missing evidence cannot confirm it free.
 
 ### Targeted site reads through ViaFrei
 
+**Archived checks.** Current searches and imports do not call ViaFrei.
+
 The authenticated availability request can enqueue `viafrei` with the signed
 projection's ID and a public register location ID. Each availability request
 can enqueue at most five distinct sites. The private worker looks
@@ -670,6 +711,8 @@ per read for pruned or missing projections after seven days of inactivity.
 
 ### Upgrading from IONITY-only to nationwide Eco-Movement coverage
 
+**Historical upgrade only.** Do not start a status refresh for this version.
+
 Both workers use the provider ID `ionity_ecomovement` and share its database
 lease. Even a tagged candidate API sends Cloud Tasks to the stable private live
 service. While that service runs the IONITY-only worker, an ordinary demand
@@ -697,6 +740,8 @@ Search through the app's default endpoint. After a normal demand refresh, read
 PostgreSQL again. Confirm the delta cursor advanced, the full cursor stayed
 fixed, the national catalogue and UID bindings persisted, and the task released
 its lease.
+
+</details>
 
 ## Build phases
 
@@ -729,7 +774,7 @@ CSV. HTTP 304 can reuse a body only after size and hash verification. The
 Swiss adapter validates a complete paginated inventory. Its static hash
 ignores ordinary status and timestamp changes but detects withdrawals and
 planned stations. The retained per-EVSE source payload has its own content
-hash. A live directory lookup never changes the static import schedule.
+hash.
 
 The dataset hashes provide the first skip check. If raw files changed, validated
 records are fingerprinted independently of their order, JSON object key order,

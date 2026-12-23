@@ -59,6 +59,20 @@ export class GoogleTaskAuthenticator implements SearchAuthenticating {
   }
 }
 
+// Acknowledge valid deliveries left over from an older revision without opening a
+// database connection, scheduling follow-up work or contacting a provider.
+export function createDisabledRefreshApp(authenticator: SearchAuthenticating, sitesOnly: boolean): FastifyInstance {
+  const app = createRefreshWorkerApp(5_000, !sitesOnly, sitesOnly);
+  app.get("/health", () => ({ status: "ok" }));
+  app.post("/refresh", {
+    onRequest: async (request, reply) => {
+      if (!await authenticator.isAuthorized(request.headers.authorization)) return reply.status(401).send({ status: "rejected" });
+    },
+    schema: { body: sitesOnly ? { oneOf: [...liveRefreshRequestSchema.oneOf, ...siteTaskSchemas] } : liveRefreshRequestSchema },
+  }, (_request, reply) => reply.status(204).send());
+  return app;
+}
+
 export function createCloudLiveRefreshApp(controller: CloudLiveRefresh | undefined, authenticator: SearchAuthenticating,
   failure: (provider: LiveRefreshRequest["providerId"] | SiteStatusTask["providerId"], error: unknown) => void = () => {}, refreshSite?: SiteRefreshHandler,
   targeted?: (task: SiteStatusTask) => Promise<void>): FastifyInstance {

@@ -1645,7 +1645,7 @@ void test(
         await snapshotWriter.publish(snapshotId, live.length, 0, liveObservedAt);
         const pagination = new SignedPaginationCodec(signingKey);
         const disabledSearch = new PostGISCandidateSearch(pool, pagination,
-          () => availabilityNow, new AvailabilityContextCodec(signingKey), false);
+          () => availabilityNow, new AvailabilityContextCodec(signingKey), "inline");
         const legacyFirst = await disabledSearch.search(request);
         assert.ok(legacyFirst.nextCursor);
         assert.equal(legacyFirst.availabilityContext, undefined);
@@ -2081,6 +2081,7 @@ function candidateSearch(pool: Pool): PostGISCandidateSearch {
     pool,
     new SignedPaginationCodec(signingKey),
     () => new Date("2026-08-14T09:00:00.000Z"),
+    undefined, "inline",
   );
 }
 

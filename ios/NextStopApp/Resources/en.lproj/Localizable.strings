@@ -16,7 +16,6 @@
 "carplay.filters.action" = "Edit filters";
 "carplay.filters.action.detail" = "For this ride only";
 "carplay.filters.title" = "Filters for this ride";
-"carplay.criteria.available.value.format" = "min. %lld available or unknown";
 "carplay.criteria.summary.title.format" = "%@ · min. %lld charging points";
 "carplay.criteria.summary.detail.format" = "%lld kW or higher · %@";
 "carplay.result.metrics.format" = "%lld km driving distance · %@";
@@ -34,7 +33,7 @@
 "carplay.operators.next_page" = "More";
 "carplay.operator.detail.format" = "%@ · %@";
 "carplay.place.opening" = "Opening …";
-"carplay.coverage.degraded" = "Live data partially available";
+"carplay.coverage.degraded" = "Incomplete charging data";
 "carplay.coverage.stale" = "Charging data is not current";
 "carplay.attribution.detail" = "License details in the iPhone app";
 "carplay.alert.ok" = "OK";
@@ -45,7 +44,7 @@
 "carplay.search.error.configuration" = "CarPlay could not connect to nextStop. Disconnect and reconnect CarPlay.";
 "carplay.search.error.phone_setup" = "Open nextStop on the iPhone and allow precise location there before starting a CarPlay search.";
 "carplay.search.error.presentation" = "CarPlay could not update the search screen. Try again.";
-"carplay.search.loading.description" = "Checking the route, current charging status, and actual driving distances.";
+"carplay.search.loading.description" = "Checking the route and driving distances to charging parks.";
 "carplay.search.loading.title" = "Finding charging parks…";
 "carplay.saved_rides.empty.description" = "Create a profile on the iPhone or search for a destination there once.";
 "carplay.saved_rides.empty.title" = "No rides prepared";
@@ -72,9 +71,6 @@
 "profile.distance_range" = "Driving distance";
 "profile.distance_to_stop" = "Distance to charging stop";
 "profile.food_distance.info.format" = "At most %lld m from the charging park";
-"profile.available_charging_points" = "Available charging points";
-"profile.available_charging_points.description" = "The minimum includes charging points at the selected power across all confirmed operators in the park when they are available or their status is unknown.";
-"profile.available_charging_points.off" = "Off";
 "profile.minimum_charging_points" = "Minimum charging points";
 "profile.minimum_power" = "Minimum power";
 "profile.minimum_power.option_count.format" = "%lld power levels";
@@ -87,8 +83,8 @@
 "profile.stop.all" = "All charging parks";
 "profile.stop.all.description" = "All matching charging points in the park count toward the minimum, even across different operators.";
 "profile.stop.preferred" = "My charging operators";
-"profile.stop.preferred.names" = "EnBW, JET and EWE Go";
-"profile.stop.preferred.description.format" = "At EnBW, JET or EWE Go stops, matching charging points from other operators within %lld m also count.";
+"profile.stop.preferred.names" = "EnBW, JET, EWE Go and Aral pulse";
+"profile.stop.preferred.description.format" = "At EnBW, JET, EWE Go or Aral pulse stops, matching charging points from other operators within %lld m also count.";
 "profile.stop.restaurant" = "Nearby restaurant";
 "profile.route_corridor.info.format" = "Along the route · max. %lld km";
 "profile.save.action" = "Save profile";
@@ -110,7 +106,7 @@
 "licenses.geofabrik" = "Geofabrik download page";
 "licenses.charging.title" = "Charging stations";
 "licenses.charging.description" = "German charging data comes from the Bundesnetzagentur charging-station register (CC BY 4.0); Swiss data comes from the Swiss Federal Office of Energy via ich-tanke-strom.ch.";
-"licenses.charging.live.description" = "chargecloud and Tesla publish the status of individual German charging points under CC0. nextStop matches reports from Mobilithek and MobiData BW to the charging register and summarizes them by charging park.";
+"licenses.charging.live.description" = "Additional equipment details for German charging parks come from Mobilithek and MobiData BW, including data from chargecloud and Tesla (CC0). nextStop shows the number of matching charging points without live availability.";
 "licenses.charging.live.relayLicense" = "MobiData BW · Data Licence Germany – Attribution 2.0";
 "licenses.charging.live.relaySource" = "MobiData BW · EV charging stations";
 "licenses.maps.title" = "Route & Navigation";
@@ -148,8 +144,8 @@
 "ride.results.title" = "Matching charging parks";
 "ride.apple_maps.error.title" = "Apple Maps could not be opened";
 "ride.apple_maps.error.description" = "Apple Maps is currently unavailable. Try again.";
-"ride.coverage.degraded.title" = "Live data partially available";
-"ride.coverage.degraded.description" = "In Germany, availability reflects the last status reported by the provider. Charging points without a valid report appear as unknown and count toward the minimum when the available charging points filter is on.";
+"ride.coverage.degraded.title" = "Incomplete charging data";
+"ride.coverage.degraded.description" = "Some data sources are missing. Results may omit matching charging parks.";
 "ride.coverage.stale.title" = "Charging data is not current";
 "ride.coverage.stale.description" = "The last complete dataset is shown. Refresh the search with a stable connection.";
 "ride.search.action" = "Find charging parks";
@@ -169,6 +165,7 @@
 "ride.title" = "Prepare ride";
 "search.distance_range.15_50_km" = "15–50 km";
 "search.distance_range.50_100_km" = "50–100 km";
+"search.distance_range.50_150_km" = "50–150 km";
 "search.distance_range.100_150_km" = "100–150 km";
 "search.food_chain.mcdonalds" = "McDonald's";
 "search.food_chain.burger_king" = "Burger King";

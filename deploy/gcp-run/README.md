@@ -75,15 +75,13 @@ items from all iterations.
 | `nextstop-gateway` | `dist/src/gateway-server.js` | `nextstop-run-gateway` | None; invokes only API and auth |
 | `nextstop-api` | `dist/src/server.js` | `nextstop-run-api` | Read-only search DSN, restricted support DSN, snapshot and access-token keys |
 | `nextstop-auth` | `dist/src/auth-server.js` | `nextstop-run-auth` | Auth DSN and access-token key |
-| `nextstop-live` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Worker DSN, up to two concurrent provider tasks on staging |
-| `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` by default, `nextstop-run-sites` for the [OpenAI pilot](#optional-openai-pilot-on-staging) | Worker DSN, up to two concurrent targeted site tasks on staging. Only the pilot identity receives the OpenAI key |
+| `nextstop-live` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | No secrets or database. Acknowledges authenticated legacy deliveries |
+| `nextstop-sites` | `dist/src/live-refresh-server.js` | `nextstop-run-live` | Same behavior for the Staging site queue |
 | `nextstop-broker` | `dist/src/simulator-token-server.js` | `nextstop-run-broker` | Access-token key only; no database |
 
 All identities are service accounts in the isolated staging project. Each service
 uses one vCPU, port 8080, request-based CPU and zero to one instance.
-The live worker has 1 GiB of memory for the German catalogue and database publication.
-The other services have 512 MiB each. The live worker shares a two-connection
-publication pool and a single control connection between provider tasks.
+The live worker retains its 1 GiB limit and other services retain 512 MiB.
 Readiness is tested explicitly; platform probes use `/health` and do not poll the
 database. Cloud Run supplies `PORT`; the image binds `0.0.0.0`.
 
@@ -147,42 +145,12 @@ public provider downloads, with generation-pinned reads and bounded object
 validation. Use a dedicated cache bucket with uniform access, public access
 prevention, no versioning/soft delete, and a finite lifecycle such as90days. This
 can cause an occasional safe redownload for objects unchanged beyond90days.
-If the OpenAI pilot is active, scope expiry to the download prefixes so it
-cannot remove budget reservations.
+Keep historical OpenAI budget reservations outside the download expiry rules.
 
-The private `nextstop-live` queue permits two concurrent dispatches on staging
-and one on production. Both retain a rate of 0.1 dispatches per second. The
-Eco-Movement task can run for nine minutes to read its German catalogue.
-Other providers retain their five-minute task deadlines. On staging one worker
-handles both tasks. It serializes MobiData page transfers in arrival order
-through body completion or cancellation and shares HTTP 429 backoff and
-`Retry-After` across providers. Mobilithek fallback downloads have their own
-single slot. Each provider still needs its database lease. The slots and
-cooldowns are process-local. Switch live revisions with the queue idle.
-Before promotion the preflight checks the live queue, both instance caps and
-the candidate worker limits. Only the pre-apply inspection accepts the older
-single-dispatch staging queue.
-After migration 0032 the staging API routes German, ViaFrei and Swiss status requests to the independent `nextstop-sites`
-queue using `SITE_REFRESH_TASK_QUEUE` and `SITE_REFRESH_TASK_TARGET`. Its worker
-accepts only site tasks (`LIVE_REFRESH_SCOPE=sites`). It uses its own stable
-service origin as the OIDC audience and its own queue in `LIVE_REFRESH_TASK_QUEUE`.
-The queue and worker each admit at most two concurrent tasks, with a dispatch
-rate of 0.2 per second. Both queues permit three attempts with 660 seconds
-between retries and disabled task logging. Existing live jobs, including older
-ViaFrei tasks, drain through the original handler. Idle searches start no imports.
-Production retains its single queue and five services.
-
-Apply migrations through 0033 and grants before enabling the new API. Only the
-worker may read and write verified public site bindings at runtime. The backup
-role can read them for transfer. The site worker
-must accept the new task schema before switching API traffic. Check two
-polls with the same signed context, then a different context for the same
-site within one minute. Require one successful provider read per search
-and no new national publication. Check that polling does not trigger an
-extra read. On a transfer timeout, allow a single retry of the affected
-step under the same task key. Restore the verified bindings with their data and
-confirm that the site reply table is empty during full pre-merge acceptance.
-Roll back API traffic before draining and rolling back site tasks.
+Both private queues retain their existing budgets, authentication and
+logging configuration. The API has no task destinations. The workers
+validate task identity and schema, then acknowledge old deliveries with
+HTTP 204 without using the database, provider APIs or OpenAI.
 
 Expired availability retention runs in the existing hourly cleanup job, outside
 the live task's publication/acknowledgement path. It visits at most 64 expired
@@ -239,8 +207,8 @@ accepted. Verify the registry manifest/config hashes, `linux/amd64` platform and
 OCI source revision against the complete source commit before applying. A receipt
 is a record of performed checks, not an image-verification mechanism by itself.
 
-The default config schema is exact. Staging also accepts the optional
-[`openaiResearch` object](#optional-openai-pilot-on-staging).
+The config schema is exact. Remove the former Staging `openaiResearch`
+field before rendering. The renderer rejects pilot settings in both environments.
 
 ```json
 {
@@ -280,84 +248,22 @@ secret values are rejected. DSNs use the role's password and
 `/cloudsql/<connection>` path. See the database bootstrap/roles/transfer files for
 restricted ownership, required PostGIS/btree_gist extensions and restore order.
 
-### Optional OpenAI pilot on Staging
+### Static search on Staging
 
-The pilot is off by default. Production rejects this option.
-Enabling it selects [hosted-only research](../../docs/adr/0022-german-live-and-park-availability.md#hosted-only-staging-searches)
-for the seven approved brands and disables every other live search source. For a manual
-test add one top-level field to the private Staging release config. Leave the
-tracked environment config and its `secretVersions` map unchanged.
+The owner disabled all live availability searches on 2026-12-23.
+Drain both queues before switching the private workers. Check readiness
+and an authenticated static search on the candidate gateway. Switch the
+workers, API and auth, then the gateway. Confirm that the gateway targets
+the intended private revisions and remove old public tags. Inspect the
+active revisions for pilot flags or keys, check that no new refresh jobs
+appear, disable the dedicated pilot key version and retain its reservations.
+Preserve the previous revisions for rollback. Reverting to a pilot build
+would require separate approval to resume paid requests.
 
-```json
-{
-  "openaiResearch": {"secretVersion": "1", "callLimit": 5, "budgetId": "test-2026-12"}
-}
-```
-
-Pin a positive numeric secret version as a string of up to nine digits.
-`callLimit` is a cumulative automation limit from 1 to 500. The budget ID starts with a lowercase
-letter or digit and contains up to 48 lowercase letters, digits or hyphens.
-These settings are bound to the release. A new budget ID starts a separate
-allowance. Preserve the ID across deployments and key rotations.
-When 160 reservations are spent, raising the limit to 500 with the same ID
-permits at most 340 more calls, including any failed attempts.
-Each reservation consumes a slot even if the request fails. Multiple web
-searches may be billed within one request. The limit counts requests and
-cannot guarantee a dollar ceiling. Check the project's usage during the test.
-
-The optional boolean `openaiResearch.deviceReviews` defaults to false. Enable
-it only for the owner's internal Staging tests. Manual reviews then use the
-same key without consuming automation slots, including at the ceiling.
-Verify `NEXTSTOP_STAGING_DEVICE_REVIEWS=true` on auth, API and sites only.
-Deploy the compatible site worker first, then route the gateway to the
-matching API and auth revisions together. Retain the old pair for rollback.
-Existing device tokens remain metered until refreshed (within 15 minutes
-or after relaunch). An older API rejects the new token type during rollback,
-so clients must be able to refresh after a 401. Keep automation metered as
-described in the [replay guide](../../docs/operations/historical-availability.md).
-
-Provision prerequisites separately in `nextstop-tech-testing` before activation.
-
-1. Create a dedicated `nextstop-run-sites` service account. Give the Staging
-   deploy identity `roles/iam.serviceAccountUser` on this account. Grant the
-   account `roles/cloudsql.client` for the Staging connection and
-   `roles/secretmanager.secretAccessor` on the two secrets
-   `nextstop-staging-worker-database-url` and `nextstop-staging-openai-api-key`.
-   Keep the existing worker database role and socket. Store a dedicated project
-   key in Secret Manager through a secure input channel. Keep it out of release
-   files, command lines, logs, app bundles and support records. Deny access
-   to the key for the general live worker, API and gateway.
-2. Verify uniform access and public access prevention on the fixed private
-   `cacheBucket` named `nextstop-tech-testing-download-cache`.
-   Grant the sites identity `roles/storage.objectCreator` on
-   this bucket with the IAM condition
-   `resource.name.startsWith("projects/_/buckets/nextstop-tech-testing-download-cache/objects/openai-research-budget/")`.
-   The worker creates `openai-research-budget/<budgetId>/<slot>.json` with
-   `ifGenerationMatch=0` for slots numbered 1 through `callLimit`.
-   Keep the prefix outside download cleanup and
-   expiry rules and verify that runtime identities cannot delete or replace
-   reservations. Keep budget objects free of search inputs and responses.
-   At deployment, use the existing operator account to verify the contiguous
-   sequence of reservations starting at 1 for the same bucket and budget ID.
-   Set the optional `openaiResearch.reservedThrough` to the last verified
-   number to avoid replaying those writes during cold starts. Omit it for a
-   new budget. Stop on gaps or unexpected objects. Only the sites worker
-   receives `NEXTSTOP_OPENAI_RESERVED_THROUGH`. Every new automated call needs
-   a successful conditional write within the original limit. The worker
-   needs no additional read or list permissions.
-3. Keep the existing private service and queue bindings. The API enqueues
-   tasks and `nextstop-run-tasks` invokes the sites worker. Inspect the plan
-   for `NEXTSTOP_OPENAI_RESEARCH=true` on API and sites alone. Only sites
-   receives `NEXTSTOP_OPENAI_CALL_LIMIT`, `NEXTSTOP_OPENAI_BUDGET_ID`,
-   `NEXTSTOP_OPENAI_BUDGET_BUCKET` and the pinned `OPENAI_API_KEY` reference.
-   Verify the worker identity, key version and bucket permissions before
-   switching traffic. Keep request and response data out of diagnostics.
-4. Follow the [manual feature procedure](#manual-feature-testing-on-staging).
-   Drain affected queues before changing workers. Verify a representative
-   search and its budget decision. To stop the pilot, restore the previous
-   API, auth, gateway and worker revisions with compatible queues, or release with
-   `openaiResearch` omitted. Verify that pilot revisions can no longer receive
-   tasks, disable the pilot key and preserve the reservations for that budget.
+Use the [static simulator replay](../../docs/operations/historical-availability.md)
+to check candidate and displayed totals. The historical live-task probes
+below require an active publisher. They cannot provide release evidence for
+this mode. Keep the pre-merge and automated release gates in force.
 
 ### Rendering and applying the plan
 

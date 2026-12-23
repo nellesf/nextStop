@@ -82,6 +82,7 @@ final class ProfileRepositoryTests: XCTestCase {
     defer { withExtendedLifetime(container) {} }
     var profile = try makeProfile(id: UUID(), name: "A8", timestamp: Date())
     profile.criteria.nearPreferredOperators = true
+    profile.criteria.distanceRange = .kilometers50To150
     profile.criteria.minimumAvailableChargingPoints = .four
     try repository.save(profile)
     XCTAssertEqual(try repository.fetchProfiles(), [profile])

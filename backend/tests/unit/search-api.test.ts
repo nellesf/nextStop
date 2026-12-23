@@ -67,6 +67,29 @@ void test("valid request reaches the candidate-search application port", async (
   assert.deepEqual(response.json(), emptyResponse);
 });
 
+void test("search accepts the four driving ranges and rejects other bound combinations", async (context) => {
+  const candidateSearch = new CandidateSearchStub(emptyResponse);
+  const app = createApp({ candidateSearch, searchBearerToken });
+  context.after(async () => app.close());
+
+  const send = (distanceRangeMeters: { minimum: number; maximum: number }) => app.inject({
+    method: "POST",
+    url: "/v1/charging-parks/search",
+    headers: authorizedHeaders,
+    payload: { ...validRequest, criteria: { ...validRequest.criteria, distanceRangeMeters } },
+  });
+  const ranges = [
+    { minimum: 15_000, maximum: 50_000 },
+    { minimum: 50_000, maximum: 100_000 },
+    { minimum: 50_000, maximum: 150_000 },
+    { minimum: 100_000, maximum: 150_000 },
+  ];
+  for (const range of ranges) assert.equal((await send(range)).statusCode, 200);
+  assert.equal((await send({ minimum: 15_000, maximum: 150_000 })).statusCode, 400);
+  assert.equal((await send({ minimum: 50_000, maximum: 150_001 })).statusCode, 400);
+  assert.deepEqual(candidateSearch.requests.map(r => r.criteria.distanceRangeMeters), ranges);
+});
+
 void test("preferred operator searches use a fixed group and exclude restaurant selection", async (context) => {
   const candidateSearch = new CandidateSearchStub(emptyResponse);
   const app = createApp({ candidateSearch, searchBearerToken });

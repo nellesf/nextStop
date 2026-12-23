@@ -10,7 +10,8 @@ enum PreferredChargingOperators {
     switch String(decoding: key, as: UTF8.self).lowercased() {
     case "enbw", "enbwag", "enbwmobility", "enbwmobilityagundcokg",
       "jet", "jetstrom", "jettankstellendeutschlandgmbh",
-      "ewego", "ewegogmbh":
+      "ewego", "ewegogmbh",
+      "aralpulse", "bpeuropase":
       return true
     default:
       return false

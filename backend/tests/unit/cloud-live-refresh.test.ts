@@ -3,7 +3,7 @@ import test from "node:test";
 import { AvailabilityContextCodec, CandidateAvailability } from "../../src/application/candidate-availability.js";
 import { CloudTasksRefreshSignal, cloudLiveRefreshConfiguration, cloudLiveRefreshLimits,
   type LiveTaskCreating } from "../../src/application/cloud-tasks-refresh-signal.js";
-import { CloudLiveRefresh, createCloudLiveRefreshApp, GoogleTaskAuthenticator } from "../../src/jobs/cloud-live-refresh.js";
+import { CloudLiveRefresh, createCloudLiveRefreshApp, createDisabledRefreshApp, GoogleTaskAuthenticator } from "../../src/jobs/cloud-live-refresh.js";
 import type { LiveRefreshLease, LiveRefreshLeasing } from "../../src/persistence/live-refresh-control.js";
 
 const environment = {
@@ -224,5 +224,25 @@ void test("publication/fencing failure and failed lease cleanup never acknowledg
     const response = await app.inject({ method: "POST", url: "/refresh", payload });
     assert.equal(response.statusCode, 503); assert.equal(finishes, 1); assert.equal(failures, 1);
     assert.doesNotMatch(response.body, /private|SQL|LeaseLost/u);
+  }
+});
+
+void test("disabled workers authenticate and discard old provider and pilot deliveries", async () => {
+  const projectionId = "10000000-0000-4000-8000-000000000003";
+  const receiptKey = "a".repeat(64);
+  for (const sitesOnly of [false, true]) {
+    const app = createDisabledRefreshApp({ isAuthorized: header => Promise.resolve(header === "Bearer test") }, sitesOnly);
+    try {
+      const delivery = sitesOnly ? {
+        providerId: "preferred_sources", projectionId, deviceReview: true, deadline: 1, receiptKey,
+        sites: [{ anchor: projectionId, key: "b".repeat(64) }],
+      } : { providerId: "ich_tanke_strom", evseKeys: ["CHTEST01"] };
+      const request = { method: "POST" as const, url: "/refresh", payload: delivery };
+      const headers = { authorization: "Bearer test" };
+      assert.equal((await app.inject({ method: "GET", url: "/health" })).statusCode, 200);
+      assert.equal((await app.inject(request)).statusCode, 401);
+      assert.equal((await app.inject({ ...request, headers })).statusCode, 204);
+      assert.equal((await app.inject({ ...request, headers, payload: { ...delivery, route: [] } })).statusCode, 400);
+    } finally { await app.close(); }
   }
 });

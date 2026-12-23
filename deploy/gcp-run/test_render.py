@@ -1,5 +1,4 @@
 """Release isolation and resource budgets; all inputs are synthetic."""
-import copy
 import json
 import os
 from pathlib import Path
@@ -26,8 +25,12 @@ def env(manifest):
     return {row["name"]: row for row in manifest["spec"]["template"]["spec"]["containers"][0]["env"]}
 
 
-def research_options():
-    return {"secretVersion": "1", "callLimit": 5, "budgetId": "test-2026-12"}
+def production_configuration():
+    target = render.PRODUCTION
+    return {**configuration(), "environment": target.environment, "project": target.project,
+            "cloudSqlConnectionName": target.connection, "cloudSqlDiskGb": 100,
+            "cacheBucket": target.project + "-download-cache", "backupBucket": target.project + "-database-backups",
+            "appAttestAppId": "MR3P73S995.de.nextstop.app"}
 
 
 class RenderTests(unittest.TestCase):
@@ -43,104 +46,47 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(env(output["api"])["DATABASE_URL"]["valueFrom"]["secretKeyRef"], {"name": "nextstop-staging-api-database-url", "key": "2"})
         self.assertEqual(env(output["api"])["ALLOW_LEGACY_STAGING_BEARER"]["value"], "false")
 
-    def test_openai_is_opt_in_and_only_the_isolated_sites_worker_can_spend(self):
-        config = configuration()
-        default = render.render(config)
-        self.assertNotIn("openai", render.canonical(default).lower())
-        config["openaiResearch"] = research_options()
-        manifests = render.render(config)
-        for name, manifest in manifests.items():
-            if name not in {"api", "sites"}:
-                self.assertNotIn("openai", render.canonical(manifest).lower())
-        api, sites = env(manifests["api"]), env(manifests["sites"])
-        self.assertEqual(set(api) - set(env(default["api"])), {"NEXTSTOP_OPENAI_RESEARCH"})
-        for values in (api, sites):
-            self.assertEqual(values["NEXTSTOP_OPENAI_RESEARCH"]["value"], "true")
-        for name in render.service_names(render.STAGING):
-            spec = manifests[name]["spec"]["template"]["spec"]
-            self.assertEqual(spec["serviceAccountName"], render.account(name))
-        self.assertEqual(sites["DATABASE_URL"], env(default["sites"])["DATABASE_URL"])
-        self.assertEqual(sites["OPENAI_API_KEY"], {"name": "OPENAI_API_KEY", "valueFrom": {"secretKeyRef": {
-            "name": "nextstop-staging-openai-api-key", "key": "1"}}})
-        self.assertEqual(sites["NEXTSTOP_OPENAI_CALL_LIMIT"]["value"], "5")
-        self.assertEqual(sites["NEXTSTOP_OPENAI_BUDGET_ID"]["value"], "test-2026-12")
-        self.assertEqual(sites["NEXTSTOP_OPENAI_BUDGET_BUCKET"]["value"], config["cacheBucket"])
-        self.assertEqual(sites["NEXTSTOP_RUNTIME"]["value"], "cloud-run")
-        self.assertEqual(sites["NEXTSTOP_ENVIRONMENT"]["value"], "staging")
-        self.assertEqual(sites["LIVE_REFRESH_SCOPE"]["value"], "sites")
-
-    def test_device_reviews_are_opt_in_and_isolated_from_the_automation_ledger(self):
-        config = {**configuration(), "openaiResearch": {**research_options(), "callLimit": 500, "reservedThrough": 160}}
-        flag = "NEXTSTOP_STAGING_DEVICE_REVIEWS"
-        self.assertNotIn(flag, render.canonical(render.render(config)))
-        enabled = {**config, "openaiResearch": {**config["openaiResearch"], "deviceReviews": True}}
-        self.assertNotEqual(render.release_id(enabled), render.release_id(config))
-        services = render.render(enabled)
-        for name, manifest in services.items():
-            if name in {"api", "auth", "sites"}:
-                self.assertEqual(env(manifest)[flag]["value"], "true")
-            else:
-                self.assertNotIn(flag, render.canonical(manifest))
-        self.assertEqual(env(services["sites"])["NEXTSTOP_OPENAI_CALL_LIMIT"]["value"], "500")
-        self.assertEqual(env(services["sites"])["NEXTSTOP_OPENAI_RESERVED_THROUGH"]["value"], "160")
-        for invalid in [None, "true", 1, []]:
+    def test_openai_settings_are_rejected_even_for_offline_rendering(self):
+        pilot = {"secretVersion": "1", "callLimit": 500, "reservedThrough": 160,
+                 "budgetId": "test-2026-12", "deviceReviews": True}
+        for config in (configuration(), production_configuration()):
+            for value in (pilot, None, False, {}):
+                with self.subTest(target=config["environment"], options=value), self.assertRaises(render.ConfigurationError):
+                    render.render({**config, "openaiResearch": value})
             with self.assertRaises(render.ConfigurationError):
-                render.render({**config, "openaiResearch": {**config["openaiResearch"], "deviceReviews": invalid}})
+                render.render({**config, "secretVersions": {**config["secretVersions"], "openai-api-key": "1"}})
 
-    def test_openai_pilot_options_are_pinned_to_the_release_and_validated(self):
-        options = research_options()
-        config = configuration()
-        release = render.release_id({**config, "openaiResearch": options})
-        self.assertNotEqual(release, render.release_id(config))
-        with self.assertRaises(render.ConfigurationError):
-            render.render({**config, "openaiResearch": options, "cacheBucket": "nextstop-tech-testing-another-bucket"})
-        for key, value in (("secretVersion", "123456789"), ("budgetId", "b" * 48), ("callLimit", 200), ("callLimit", 1)):
-            changed = {**config, "openaiResearch": {**options, key: value}}
-            render.validate(changed)
-            self.assertNotEqual(release, render.release_id(changed))
-        invalid = [None, False, [], {}, {"secretVersion": "1"}, {**options, "apiKey": "forbidden"}]
-        for key, values in {"secretVersion": ["latest", "1\n", "0001", "0", "1234567890", 1, None],
-                            "callLimit": [0, -1, 501, 1.0, "1", True, None],
-                            "reservedThrough": [-1, 6, 1.0, "1", True, None],
-                            "budgetId": ["", "-abc", "A", "two words", "a/b", "a" * 49, 1, None]}.items():
-            invalid.extend({**options, key: value} for value in values)
-        for value in invalid:
-            with self.subTest(options=value), self.assertRaises(render.ConfigurationError):
-                render.render({**config, "openaiResearch": value})
+    def test_static_search_and_import_have_no_live_dispatch_or_research_settings(self):
+        for config in (configuration(), production_configuration()):
+            with self.subTest(target=config["environment"]):
+                output = render.render(config)
+                manifests = render.canonical(output)
+                self.assertNotIn("openai", manifests.lower())
+                self.assertNotIn("NEXTSTOP_STAGING_DEVICE_REVIEWS", manifests)
+                self.assertNotIn("DEMAND_LIVE_AVAILABILITY_ENABLED", manifests)
+                for name in ("api", "monthly"):
+                    self.assertNotIn("LIVE_REFRESH_", render.canonical(output[name]))
+                    self.assertNotIn("SITE_REFRESH_", render.canonical(output[name]))
 
-    def test_verified_reservations_only_advance_the_sites_worker_in_the_same_budget(self):
-        config = {**configuration(), "openaiResearch": research_options()}
-        key = "NEXTSTOP_OPENAI_RESERVED_THROUGH"
-        original = env(render.render(config)["sites"])
-        self.assertNotIn(key, original)
-        for used in (0, 3, 5):
-            candidate = {**config, "openaiResearch": {**research_options(), "reservedThrough": used}}
-            self.assertNotEqual(render.release_id(config), render.release_id(candidate))
-            manifests = render.render(candidate)
-            self.assertNotIn(key, env(manifests["api"]))
-            sites = env(manifests["sites"])
-            self.assertEqual(sites[key]["value"], str(used))
-            for name in ("NEXTSTOP_OPENAI_CALL_LIMIT", "NEXTSTOP_OPENAI_BUDGET_ID", "NEXTSTOP_OPENAI_BUDGET_BUCKET"):
-                self.assertEqual(sites[name], original[name])
-
-    def test_openai_staging_limit_keeps_the_same_reservation_namespace(self):
-        config, options = configuration(), research_options()
-        for limit in range(1, 501):
-            with self.subTest(limit=limit):
-                manifests = render.render({**config, "openaiResearch": {**options, "callLimit": limit}})
-                sites = env(manifests["sites"])
-                self.assertEqual(sites["NEXTSTOP_OPENAI_CALL_LIMIT"]["value"], str(limit))
-                self.assertEqual(sites["NEXTSTOP_OPENAI_BUDGET_ID"]["value"], options["budgetId"])
-
-    def test_openai_is_rejected_on_production_even_for_offline_rendering(self):
-        target = render.PRODUCTION
-        config = {**configuration(), "environment": target.environment, "project": target.project,
-                  "cloudSqlConnectionName": target.connection, "cloudSqlDiskGb": 100,
-                  "cacheBucket": target.project + "-download-cache", "backupBucket": target.project + "-database-backups",
-                  "appAttestAppId": "MR3P73S995.de.nextstop.app"}
-        self.assertNotIn("openai", render.canonical(render.render(config)).lower())
-        with self.assertRaises(render.ConfigurationError):
-            render.render({**config, "openaiResearch": research_options()})
+    def test_only_api_and_auth_services_mount_cloud_sql(self):
+        for config in (configuration(), production_configuration()):
+            target = render.TARGETS[config["environment"]]
+            output = render.render(config)
+            for name in render.service_names(target):
+                with self.subTest(target=target.environment, service=name):
+                    values = env(output[name])
+                    annotations = output[name]["spec"]["template"]["metadata"]["annotations"]
+                    if name in {"api", "auth"}:
+                        self.assertEqual(annotations["run.googleapis.com/cloudsql-instances"], target.connection)
+                        self.assertEqual(values["CLOUD_SQL_CONNECTION_NAME"]["value"], target.connection)
+                        self.assertEqual(values["DATABASE_TRANSPORT"]["value"], "cloud-sql-socket")
+                    else:
+                        self.assertNotIn("run.googleapis.com/cloudsql-instances", annotations)
+                        self.assertNotIn("CLOUD_SQL_CONNECTION_NAME", values)
+                        self.assertNotIn("DATABASE_TRANSPORT", values)
+                    if name in {"live", "sites"}:
+                        self.assertNotIn("DATABASE_URL", values)
+                        self.assertFalse(any("valueFrom" in row for row in values.values()))
 
     def test_old_gateway_targets_remain_tagged_until_explicit_promotion(self):
         config = configuration()
@@ -284,8 +230,6 @@ else:
         environment = {**os.environ, "PYTHONPATH": str(sdk) + os.pathsep + str(sdk / "third_party")}
         manifests = [[output[name] for name in names] for names in
                      (render.JOBS, render.service_names(render.STAGING), ("queue", "site-queue"))]
-        research = render.render({**configuration(), "openaiResearch": research_options()})
-        manifests[1].extend(research[name] for name in ("api", "sites"))
         result = subprocess.run([sys.executable, "-c", script],
                                 input=json.dumps(manifests), env=environment,
                                 capture_output=True, text=True, timeout=30)
@@ -310,23 +254,21 @@ else:
         live = output["live"]["spec"]["template"]["spec"]
         self.assertEqual(live["containerConcurrency"], 2)
         self.assertEqual(live["containers"][0]["resources"]["limits"], {"cpu": "1", "memory": "1Gi"})
-        site_env, live_env, api_env = (env(output[n]) for n in ("sites", "live", "api"))
-        self.assertEqual(site_env["DATABASE_URL"], live_env["DATABASE_URL"])
-        self.assertEqual([k for k, v in site_env.items() if "valueFrom" in v], ["DATABASE_URL"])
-        self.assertEqual(site_env["LIVE_REFRESH_SCOPE"]["value"], "sites")
         for name in render.service_names(render.STAGING):
             values = env(output[name])
             self.assertEqual("LIVE_REFRESH_SCOPE" in values, name == "sites")
-            for key in ("SITE_REFRESH_TASK_QUEUE", "SITE_REFRESH_TASK_TARGET"):
-                self.assertEqual(key in values, name == "api")
-        for worker, values, queue, prefix in (("live", live_env, "queue", "LIVE"),
-                                              ("sites", site_env, "site-queue", "SITE")):
+            self.assertFalse(any(key.startswith("SITE_REFRESH_") for key in values))
+        self.assertEqual(env(output["sites"])["LIVE_REFRESH_SCOPE"]["value"], "sites")
+        for worker, queue in (("live", "queue"), ("sites", "site-queue")):
+            values = env(output[worker])
             path = f"projects/{render.PROJECT}/locations/{render.REGION}/queues/nextstop-{worker}"
             self.assertEqual(output[queue]["name"], path)
+            self.assertEqual(values["NEXTSTOP_RUNTIME"]["value"], "cloud-run")
+            self.assertEqual(values["NEXTSTOP_ENVIRONMENT"]["value"], "staging")
+            self.assertEqual(values["LIVE_REFRESH_TRANSPORT"]["value"], "cloud-tasks")
             self.assertEqual(values["LIVE_REFRESH_TASK_SERVICE_ACCOUNT"]["value"], render.account("tasks"))
-            for suffix, expected in (("QUEUE", path), ("TARGET", render.origin(worker) + "/refresh")):
-                self.assertEqual(values["LIVE_REFRESH_TASK_" + suffix]["value"], expected)
-                self.assertEqual(api_env[prefix + "_REFRESH_TASK_" + suffix]["value"], expected)
+            self.assertEqual(values["LIVE_REFRESH_TASK_QUEUE"]["value"], path)
+            self.assertEqual(values["LIVE_REFRESH_TASK_TARGET"]["value"], render.origin(worker) + "/refresh")
         self.assertEqual(output["site-queue"]["rateLimits"], {"maxConcurrentDispatches": 2, "maxDispatchesPerSecond": 0.2})
         self.assertEqual(output["queue"]["rateLimits"], {"maxConcurrentDispatches": 2, "maxDispatchesPerSecond": 0.1})
         for key in ("stackdriverLoggingConfig", "retryConfig"):

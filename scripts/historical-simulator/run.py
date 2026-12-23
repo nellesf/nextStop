@@ -99,15 +99,17 @@ def record(work, destination, path, env):
                 pending = evidence.with_suffix(".partial")
                 pending.write_text(json.dumps(journey, ensure_ascii=False, indent=2) + "\n")
                 pending.replace(evidence)
-                unknown = sum(op["unknown"] for row in parks for op in row["ops"])
-                print(name, len(parks), "stops,", unknown, "unknown EVSEs,", summary["searchMs"], "ms", flush=True)
+                shown = sum(row["shown"] for row in parks)
+                registered = sum(op["registered"] for row in parks for op in row["ops"])
+                print(name, len(parks), "stops,", shown, "shown,", registered, "in candidate replies,",
+                      summary["searchRequests"], "search requests,", summary["searchMs"], "ms", flush=True)
         return process.wait(), journey
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulator", required=True, type=uuid.UUID, help="Local iOS Simulator UDID")
-    parser.add_argument("--live", action="store_true", help="Allow real Staging and MapKit requests")
+    parser.add_argument("--live", action="store_true", help="Use real Staging and MapKit without occupancy reads")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--also", nargs="+", choices=list(CASES), default=[])
     options.add_argument("--all", action="store_true", help="Run the full historical set serially")
@@ -123,7 +125,7 @@ def main():
     code, journey = record(work, destination, path, env)
     if args.live and journey:
         audit = subprocess.run([
-            "node", "--import", "tsx", "tests/historical-run.ts", str(work / "journey.json"),
+            "node", "--import", "tsx", "tests/historical-run.ts", "--static", str(work / "journey.json"),
             *([] if args.all else ["--only", *selected]),
         ], cwd=ROOT / "backend", env=env)
         code = code or audit.returncode

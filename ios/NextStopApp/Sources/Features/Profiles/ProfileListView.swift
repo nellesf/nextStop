@@ -280,13 +280,6 @@ struct ProfileListView: View {
             }
             criterionDivider
 
-            if let minimum = profile.criteria.minimumAvailableChargingPoints {
-              profileCriterion("profile.available_charging_points", systemImage: "ev.charger.fill") {
-                Text(verbatim: LocalizedFormat.minimumCount(minimum.rawValue))
-              }
-              criterionDivider
-            }
-
             profileCriterion(
               "profile.stop.title",
               systemImage: profile.criteria.foodChain == nil ? "bolt.car" : "fork.knife"

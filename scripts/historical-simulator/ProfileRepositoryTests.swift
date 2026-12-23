@@ -1,7 +1,6 @@
 // Hosted-test overlay only. The runner copies this file into an isolated simulator build.
 #if DEBUG && targetEnvironment(simulator)
   import Combine
-  import CryptoKit
   import Foundation
   import MapKit
   import NextStopCore
@@ -64,47 +63,39 @@
     }
   }
 
-  // Decode a small, independent copy of the wire counts. Do not retain headers, tokens or route data.
+  // Decode operator counts independently of the app. Keep only the
+  // public per-operator counts and discard all route and snapshot information.
   private struct WireReply: Decodable {
-    struct Value: Decodable {
-      let knownAvailable, knownUnavailable, unknown, total: Int
-      let researchURL: String?
-      let researchURLs: [String]?
-      let verifiedTotal: Int?
-
-      var sources: [String] { researchURLs ?? researchURL.map { [$0] } ?? [] }
-    }
     struct Operator: Decodable {
-      let operatorName: String
-      let availability: Value
-      let refreshPending: Bool?
+      let name: String
+      let chargingPoints: Int
+    }
+    struct Source: Decodable {
+      let liveObservedAt: String?
     }
     struct Candidate: Decodable {
       let id: UUID
-      let operatorNames: [String]
-      let availability: Value
-      let refreshPending: Bool?
-      let operators: [Operator]?
+      let chargingPoints: Int
+      let operatorChargingPoints: [Operator]
+      let availability: CandidateSearchResponseDTO.AvailabilityDTO
+      let sources: [Source]
     }
     let candidates: [Candidate]
-    let context: String
-    let refreshPending: Bool
-    let generatedAt: String
+    let availabilityContext: String?
+    let reportedAvailabilityContext: String?
+    let coverage: CandidateSearchResponseDTO.CoverageDTO
   }
 
   @MainActor private final class Ride: CurrentLocationProviding {
     let scenario: Scenario
     let origin: Coordinate
     let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-    var replies: [UUID: [String: (WireReply.Value, String)]] = [:]
-    private var context: String?
+    var counts: [UUID: [String: Int]] = [:]
     let started = Date()
-    var liveStart: Date?
     var displayed: Date?
     var states: [String] = []
     var httpOK = true
     var readCount = 0
-    var requested: [UUID: Set<String>] = [:]
 
     init(_ scenario: Scenario, origin: Coordinate) {
       self.scenario = scenario
@@ -112,13 +103,6 @@
     }
 
     func currentLocation() async throws -> Coordinate { origin }
-
-    // Wait between searches only. Each individual ride retains the application's real timing.
-    var spacing: TimeInterval {
-      let count = requested.values.reduce(0) { $0 + $1.count }
-      let elapsed = Date().timeIntervalSince(liveStart ?? started)
-      return min(60, max(5, Double(count) * 5.2 + 3 - elapsed))
-    }
 
     func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
       if displayed != nil {
@@ -131,10 +115,29 @@
         request.httpMethod == "POST", readCount < 100,
         Date().timeIntervalSince(started) < 360
       else { throw CancellationError() }
-      let live = url.path == "/v1/charging-parks/availability"
-      guard live || url.path == "/v1/charging-parks/search" else { throw CancellationError() }
-      XCTAssertEqual(request.value(forHTTPHeaderField: "X-NextStop-Availability-Review"), live ? "2" : nil)
-      if live && liveStart == nil { liveStart = Date() }
+      guard url.path == "/v1/charging-parks/search",
+        request.value(forHTTPHeaderField: "X-NextStop-Availability-Review") == nil
+      else {
+        httpOK = false
+        XCTFail("Unexpected availability request or review header")
+        throw CancellationError()
+      }
+      let body = try XCTUnwrap(request.httpBody)
+      let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+      let criteria = try XCTUnwrap(payload["criteria"] as? [String: Any])
+      XCTAssertEqual(criteria["distanceRangeMeters"] as? [String: Int], [
+        "minimum": scenario.range.range.lowerBound.value,
+        "maximum": scenario.range.range.upperBound.value,
+      ])
+      XCTAssertEqual(criteria["minimumPowerKW"] as? Int, scenario.power.rawValue)
+      XCTAssertEqual(criteria["minimumChargingPoints"] as? Int, scenario.points.rawValue)
+      XCTAssertEqual(criteria["nearPreferredOperators"] as? Bool ?? false, scenario.preferred)
+      XCTAssertEqual(criteria["foodChain"] as? String, scenario.food?.rawValue)
+      XCTAssertTrue(Set(criteria.keys).isSubset(of: [
+        "distanceRangeMeters", "minimumPowerKW", "minimumChargingPoints",
+        "nearPreferredOperators", "foodChain",
+      ]))
+      if payload["page"] == nil { counts.removeAll() }
       readCount += 1
       let response: (Data, URLResponse)
       do {
@@ -147,85 +150,47 @@
         httpOK = false
         return response
       }
-      if live, response.0.count <= 256 * 1024,
-        let reply = try? JSONDecoder().decode(WireReply.self, from: response.0)
-      {
-        if context != reply.context {
-          replies.removeAll()
-          context = reply.context
+      guard response.0.count <= 2 * 1_024 * 1_024 else { throw CancellationError() }
+      let reply = try JSONDecoder().decode(WireReply.self, from: response.0)
+      guard reply.availabilityContext == nil, reply.reportedAvailabilityContext == nil,
+        reply.coverage.status != .stale,
+        !reply.coverage.unavailableSources.contains(where: { $0.hasSuffix(":live") })
+      else {
+        httpOK = false
+        XCTFail("Unexpected availability context, live coverage or stale projection")
+        throw CancellationError()
+      }
+      for park in reply.candidates {
+        let value = park.availability
+        guard value.knownAvailable == 0, value.knownUnavailable == 0, !value.complete,
+          value.unknown == park.chargingPoints, value.total == park.chargingPoints,
+          value.observedAt == nil, value.validUntil == nil, value.staleReportAt == nil,
+          value.researchURL == nil, value.researchURLs == nil, value.verifiedTotal == nil,
+          value.voltage800 == nil, park.sources.allSatisfy({ $0.liveObservedAt == nil })
+        else {
+          httpOK = false
+          XCTFail("Unexpected occupancy evidence in a static candidate")
+          throw CancellationError()
         }
-        for park in reply.candidates {
-          requested[park.id, default: []].formUnion(park.operatorNames)
-          let pending = park.refreshPending ?? reply.refreshPending
-          if let name = park.operatorNames.first, park.operatorNames.count == 1 {
-            if !pending {
-              replies[park.id, default: [:]][name] = (park.availability, reply.generatedAt)
-            }
-          } else {
-            XCTAssertTrue(
-              park.availability.sources.isEmpty && park.availability.verifiedTotal == nil,
-              "A shared total must not cite a single operator")
-            for row in park.operators ?? [] where !(row.refreshPending ?? pending) {
-              replies[park.id, default: [:]][row.operatorName] = (
-                row.availability, reply.generatedAt
-              )
-            }
-          }
+        var operators: [String: Int] = [:]
+        for op in park.operatorChargingPoints {
+          XCTAssertNil(operators.updateValue(op.chargingPoints, forKey: op.name))
         }
+        XCTAssertEqual(operators.values.reduce(0, +), park.chargingPoints)
+        XCTAssertNil(counts.updateValue(operators, forKey: park.id))
       }
       return response
     }
 
     func operatorEvidence(
-      _ op: ChargingPointPresentation.OperatorRow, in row: RouteSearchResult,
-      snapshot: RideAvailabilitySnapshot
-    ) -> [String: Any] {
-      let live = snapshot.availability(for: row, operatorName: op.name)
-      let selected = ChargingAvailabilitySelection.operatorSelections(for: row).filter {
-        $0.operatorNames == [op.name]
-      }
-      let records = selected.compactMap { replies[$0.id]?[op.name] }
-      let registered = selected.reduce(0) { $0 + $1.expectedChargingPoints }
-      var required = 0
-      for key in selected {
-        guard let value = replies[key.id]?[op.name]?.0 else { continue }
-        if let verified = value.verifiedTotal {
-          XCTAssertTrue((0...256).contains(verified))
-          XCTAssertEqual(value.unknown, 0)
-          XCTAssertFalse(value.sources.isEmpty)
-        }
-        let count = value.verifiedTotal ?? key.expectedChargingPoints
-        XCTAssertEqual(value.total, count)
-        required += count
-        XCTAssertLessThanOrEqual(value.sources.count, 20)
-        if let primary = value.researchURL { XCTAssertEqual(primary, value.sources.first) }
-      }
-      let free = records.reduce(0) { $0 + $1.0.knownAvailable }
-      let blocked = records.reduce(0) { $0 + $1.0.knownUnavailable }
-      let unknown = records.reduce(0) { $0 + $1.0.unknown }
-      let total = records.reduce(0) { $0 + $1.0.total }
-      let complete = !selected.isEmpty && selected.count == records.count
-      var wire: [String: Any] = [
-        "registered": registered,
-        "free": free, "blocked": blocked, "unknown": unknown, "total": total,
-        "required": required, "complete": complete, "generatedAt": records.map { $0.1 }.max() ?? "",
-      ]
-      if selected.count == 1, let verified = records.first?.0.verifiedTotal {
-        wire["verifiedTotal"] = verified
-      }
-      XCTAssertTrue(complete, op.name)
-      XCTAssertEqual(total, required, op.name)
-      XCTAssertEqual(total, live.totalCount, op.name)
-      XCTAssertEqual(free, live.knownAvailableCount, op.name)
-      XCTAssertEqual(blocked, live.knownUnavailableCount, op.name)
-      XCTAssertEqual(unknown, live.unknownCount, op.name)
-      XCTAssertEqual(op.chargingPointCount, free + blocked > 0 ? free + blocked : total, op.name)
-      var cited: [String] = []
-      for (value, _) in records where value.total > 0 {
-        for source in value.sources where !cited.contains(source) { cited.append(source) }
-      }
-      XCTAssertTrue(op.citations.map { $0.url.absoluteString } == cited, "Citation mismatch for \(op.name)")
-      XCTAssertTrue(op.citations.allSatisfy { $0.operatorName == op.name })
+      _ op: ChargingPointPresentation.OperatorRow, in row: RouteSearchResult, registered: Int
+    ) throws -> [String: Any] {
+      let summary = try XCTUnwrap(row.operatorChargingPoints.first { $0.name == op.name })
+      XCTAssertEqual(summary.chargingPointCount, registered)
+      XCTAssertEqual(op.chargingPointCount, registered)
+      XCTAssertNil(op.status)
+      XCTAssertNil(op.voltageHint)
+      XCTAssertTrue(op.citations.isEmpty)
       let sites = row.locationLookups.filter { $0.operatorName == op.name }
       let addresses = Set(
         sites.map { site in
@@ -235,14 +200,9 @@
         })
       var result: [String: Any] = [
         "name": op.name, "address": addresses.sorted().joined(separator: " · "),
-        "shown": op.chargingPointCount, "raw": live.totalCount,
-        "free": live.knownAvailableCount, "blocked": live.knownUnavailableCount,
-        "unknown": live.unknownCount, "text": op.status ?? "", "voltageHint": op.voltageHint ?? "",
-        "citationNumbers": op.citations.map(\.id),
-        "citationHashes": op.citations.map { citation in
-          SHA256.hash(data: Data(citation.url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-        },
-        "api": wire,
+        "shown": op.chargingPointCount, "raw": summary.chargingPointCount,
+        "registered": registered, "text": op.status ?? "", "voltageHint": op.voltageHint ?? "",
+        "citations": op.citations.count,
       ]
       if let site = sites.first {
         result["latitude"] = site.coordinate.latitude
@@ -264,13 +224,15 @@
       let resolver = MapKitApplePlaceResolver(placeIDs: LocalChargingPlaceIDs())
       let coordinator = RideCandidateSearchCoordinator(
         pageSearcher: service, enricher: MapKitCandidateEnricher(distanceProvider: planner),
-        resultChecker: AppleChargingResultChecker(placeChecker: resolver),
-        availabilityFetcher: service)
+        resultChecker: AppleChargingResultChecker(placeChecker: resolver))
       let profile = try UserProfile(
         name: "QA", destination: destination, criteria: scenario.criteria, createdAt: started,
         updatedAt: started)
+      let draft = RideSearchDraft(profile: profile)
+      XCTAssertEqual(profile.criteria.minimumAvailableChargingPoints, scenario.available)
+      XCTAssertNil(draft.criteria.minimumAvailableChargingPoints)
       let vm = RidePreparationViewModel(
-        draft: RideSearchDraft(profile: profile), locationProvider: self, routePlanner: planner,
+        draft: draft, locationProvider: self, routePlanner: planner,
         candidateSearcher: coordinator)
       let observer = vm.$candidateSearchState.sink { [weak self] value in
         guard let self else { return }
@@ -320,21 +282,35 @@
       }
       let reads = readCount
       let finish = try XCTUnwrap(displayed)
-      let snapshot = RideAvailabilitySnapshot(outcome)
+      XCTAssertGreaterThan(reads, 0)
+      let staticOnly = outcome.availabilityContext == nil
+        && outcome.initialAvailability.isEmpty && outcome.initialOperatorAvailability.isEmpty
+      XCTAssertTrue(staticOnly)
       let presentations = ChargingPointPresentation.results(outcome)
-      let footnotes = presentations.flatMap(\.citations)
-      XCTAssertEqual(footnotes.map(\.id), footnotes.indices.map { $0 + 1 })
+      XCTAssertEqual(presentations.count, outcome.results.count)
       let distances = outcome.results.map { $0.candidate.actualDrivingDistance.value }
       XCTAssertEqual(distances, distances.sorted())
       XCTAssertLessThanOrEqual(distances.count, SearchConfiguration.maximumResultCount)
       XCTAssertFalse(outcome.liveCheckTimedOut)
       for (i, row) in outcome.results.enumerated() {
         let points = presentations[i]
-        for citation in points.citations {
-          XCTAssertEqual(citation.rank, i + 1)
-          XCTAssertEqual(citation.marker, "[\(citation.id)]")
+        XCTAssertTrue(points.citations.isEmpty)
+        XCTAssertNil(points.voltageHint)
+        XCTAssertEqual(points.chargingPointCount, row.chargingPointCount)
+        XCTAssertEqual(points.operators.map(\.name), row.operatorChargingPoints.map(\.name))
+        var registered: [String: Int] = [:]
+        for candidate in row.candidates {
+          let entries = try XCTUnwrap(counts[candidate.id])
+          let matched = entries.filter { row.eligibleOperatorNames?.contains($0.key) ?? true }
+          if !scenario.preferred {
+            XCTAssertGreaterThanOrEqual(matched.values.reduce(0, +), scenario.points.rawValue)
+          }
+          for (name, count) in matched { registered[name, default: 0] += count }
         }
-        let operators = points.operators.map { operatorEvidence($0, in: row, snapshot: snapshot) }
+        XCTAssertEqual(Set(registered.keys), Set(points.operators.map(\.name)))
+        let operators = try points.operators.map { op in
+          try operatorEvidence(op, in: row, registered: XCTUnwrap(registered[op.name]))
+        }
         let park: [String: Any] = [
           "rank": i + 1, "m": distances[i], "raw": row.chargingPointCount,
           "shown": points.chargingPointCount, "ops": operators,
@@ -344,19 +320,7 @@
         try emit("PARK", park)
         XCTAssertEqual(row.matchingFoodPOI?.chain, scenario.food)
         XCTAssertEqual(row.isPreferredOperatorGroup, scenario.preferred)
-        let members = ChargingAvailabilitySelection.from([row])
-        let readings = members.compactMap { outcome.initialAvailability[$0]?.value }
-        XCTAssertEqual(readings.count, members.count)
-        let eligible = readings.map { $0.knownAvailableCount + $0.unknownCount }
-        let minimum = scenario.available?.rawValue ?? 0
-        XCTAssertEqual(readings.reduce(0) { $0 + $1.totalCount }, row.chargingPointCount)
-        if scenario.preferred {
-          XCTAssertGreaterThanOrEqual(row.chargingPointCount, scenario.points.rawValue)
-          XCTAssertGreaterThanOrEqual(eligible.reduce(0, +), minimum)
-        } else {
-          XCTAssertTrue(readings.allSatisfy { $0.totalCount >= scenario.points.rawValue })
-          XCTAssertTrue(eligible.allSatisfy { $0 >= minimum })
-        }
+        XCTAssertGreaterThanOrEqual(row.chargingPointCount, scenario.points.rawValue)
       }
       try await Task.sleep(for: .milliseconds(500))
       let stable =
@@ -369,7 +333,8 @@
           "startedAt": ISO8601DateFormatter().string(from: started),
           "displayedAt": ISO8601DateFormatter().string(from: finish),
           "searchMs": Int(finish.timeIntervalSince(started) * 1000),
-          "liveMs": Int(finish.timeIntervalSince(liveStart ?? finish) * 1000),
+          "staticOnly": staticOnly, "searchRequests": reads,
+          "effectiveFree": draft.criteria.minimumAvailableChargingPoints?.rawValue ?? 0,
           "timeout": outcome.liveCheckTimedOut, "stable": stable, "httpOK": httpOK,
           "rows": distances.count,
           "minKW": scenario.power.rawValue, "points": scenario.points.rawValue,
@@ -399,6 +364,8 @@
         XCTAssertEqual(scenario.from.count, 2)
         XCTAssertEqual(scenario.to.count, 2)
         XCTAssertEqual(scenario.criteria.minimumPower, scenario.power)
+        XCTAssertEqual(scenario.criteria.minimumAvailableChargingPoints, scenario.available)
+        XCTAssertEqual(scenario.criteria.distanceRange, scenario.range)
         XCTAssertEqual(scenario.criteria.nearPreferredOperators, scenario.preferred)
         XCTAssertEqual(scenario.criteria.foodChain, scenario.food)
         guard env["NEXTSTOP_LIVE_TEST"] == "staging" else { continue }
@@ -412,7 +379,7 @@
           XCTFail("Staging HTTP failure. Stop further searches.")
           break
         }
-        if index + 1 < cases.count { try await Task.sleep(for: .seconds(ride.spacing)) }
+        if index + 1 < cases.count { try await Task.sleep(for: .seconds(5)) }
       }
       if env["NEXTSTOP_LIVE_TEST"] == "offline" {
         print("Validated \(cases.count) scenarios offline")

@@ -25,8 +25,8 @@ final class ProfileDraftTests: XCTestCase {
     )
 
     var draft = RideSearchDraft(profile: profile)
-    XCTAssertEqual(draft.criteria.minimumAvailableChargingPoints, .two)
-    draft.criteria.minimumAvailableChargingPoints = nil
+    XCTAssertNil(draft.criteria.minimumAvailableChargingPoints)
+    XCTAssertEqual(draft.criteria.minimumChargingPoints, .eight)
     draft.criteria.minimumPower = .fifty
     draft.criteria.foodChain = nil
 

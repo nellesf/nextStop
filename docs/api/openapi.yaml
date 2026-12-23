@@ -7,6 +7,9 @@ info:
     bounded charging campus per stable campus ID. A selected foodChain or
     nearPreferredOperators set to true selects complete-link fine parks near
     the requested restaurant chain or a preferred operator respectively.
+    Static search omits both availability contexts. The availability object
+    preserves the total with all points unknown, zero known counts and no
+    observation time. Previous live cursors require a fresh search.
     The backend performs exact route
     corridor filtering. MapKit on iOS calculates actual driving distance, applies
     the exact selected distance range, and performs final distance-only ranking.
@@ -47,7 +50,8 @@ paths:
           schema: { type: string, enum: ['2', '2-automated'] }
       summary: Read park availability for a selected set of confirmed operators
       description: |
-        Enabled by the demand-driven runtime. Prefer reportedAvailabilityContext from search when available.
+        Disabled in the current runtime (404). The remaining contract describes
+        previous demand-driven builds. Prefer reportedAvailabilityContext from search when available.
         The app requests status during search, before showing results. Without
         a free-EVSE minimum it requests status only for the final results.
         Send only selected campus/fine-park IDs and their exact confirmed operator
@@ -716,8 +720,9 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Range15To50'
             - $ref: '#/components/schemas/Range50To100'
+            - $ref: '#/components/schemas/Range50To150'
             - $ref: '#/components/schemas/Range100To150'
-          description: Used for safe batching; exact filtering occurs on iOS.
+          description: Used for safe batching. iOS checks both inclusive bounds against the actual driving distance.
         minimumChargingPoints:
           type: integer
           enum: [2, 4, 6, 8, 10, 12, 16, 20]
@@ -731,7 +736,7 @@ components:
           enum: [11, 22, 50, 100, 150, 200, 250, 300, 350, 400]
           description: >
             Applied to each EVSE before candidate-wide deduplication, operator
-            counts, and minimumChargingPoints. The app may apply an optional availability minimum after static search.
+            counts, and minimumChargingPoints.
         foodChain:
           type: [string, 'null']
           enum: [null, mcdonalds, burger_king, kfc, subway]
@@ -745,11 +750,12 @@ components:
           description: >
             With true, foodChain must be absent or null. Returns each qualifying
             fine park once if its power-filtered navigation coordinate lies within
-            500 m geodesic distance of a power-qualified EnBW, JET or EWE Go
-            location in an eligible fine park. Both the preferred operator and
+            500 m geodesic distance of a power-qualified EnBW, JET, EWE Go or
+            Aral pulse (including BP Europa SE) location in an eligible fine park.
+            Both the preferred operator and
             nearby alternatives must pass the route and direction checks. A park
             may contribute even one EVSE. The app combines overlapping groups
-            before applying the total and optional available EVSE minimums.
+            before applying the total EVSE minimum.
     Range15To50:
       type: object
       additionalProperties: false
@@ -764,6 +770,13 @@ components:
       properties:
         minimum: { const: 50000 }
         maximum: { const: 100000 }
+    Range50To150:
+      type: object
+      additionalProperties: false
+      required: [minimum, maximum]
+      properties:
+        minimum: { const: 50000 }
+        maximum: { const: 150000 }
     Range100To150:
       type: object
       additionalProperties: false

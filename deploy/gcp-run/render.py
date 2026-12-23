@@ -34,7 +34,6 @@ SERVICES = ("gateway", "api", "auth", "live", "broker")
 STAGING_LIVE_CONCURRENCY = 2
 SITE_CONCURRENCY = 2
 SITE_QUEUE = "nextstop-sites"
-OPENAI_PILOT_MAX_CALLS = 500
 SECRETS = (
     "api-database-url", "auth-database-url", "support-database-url",
     "worker-database-url", "migrator-database-url", "snapshot-signing-key",
@@ -83,30 +82,11 @@ def pinned_version(value):
     return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,8}", value) is not None
 
 
-def validate_openai_research(options):
-    if not isinstance(options, dict) or set(options) - {"reservedThrough", "deviceReviews"} != {"secretVersion", "callLimit", "budgetId"}:
-        raise ConfigurationError("Staging OpenAI research requires a secret version, call limit and budget ID.")
-    if not pinned_version(options["secretVersion"]):
-        raise ConfigurationError("OpenAI research requires a pinned numeric secret version.")
-    if type(options["callLimit"]) is not int or not 1 <= options["callLimit"] <= OPENAI_PILOT_MAX_CALLS:
-        raise ConfigurationError(f"OpenAI research requires an integer call limit from 1 to {OPENAI_PILOT_MAX_CALLS}.")
-    if type(options.get("deviceReviews", False)) is not bool:
-        raise ConfigurationError("Device reviews must be an explicit boolean.")
-    reserved = options.get("reservedThrough", 0)
-    if type(reserved) is not int or not 0 <= reserved <= options["callLimit"]:
-        raise ConfigurationError("Invalid number of previously verified OpenAI reservations.")
-    if not isinstance(options["budgetId"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", options["budgetId"]):
-        raise ConfigurationError("Invalid OpenAI research budget ID.")
-
-
 def validate(config, expected_environment="staging", *, offline=False):
     required = {"environment", "project", "region", "backendImage", "commit", "cloudSqlConnectionName",
                 "cacheBucket", "backupBucket", "appAttestAppId", "secretVersions", "retainedTraffic", "acceptanceEvidence"}
     if isinstance(config, dict) and config.get("environment") == "production":
         required.add("cloudSqlDiskGb")
-    if isinstance(config, dict) and config.get("environment") == "staging" and "openaiResearch" in config:
-        required.add("openaiResearch")
-        validate_openai_research(config["openaiResearch"])
     if not isinstance(config, dict) or set(config) != required:
         raise ConfigurationError("Configuration keys do not match the Cloud Run schema.")
     target = TARGETS.get(config["environment"]) if isinstance(config["environment"], str) else None
@@ -114,8 +94,6 @@ def validate(config, expected_environment="staging", *, offline=False):
         target.project, REGION, target.connection,
     ):
         raise ConfigurationError("Cloud Run environment, project, region and database must match the approved target.")
-    if "openaiResearch" in config and config["cacheBucket"] != STAGING.project + "-download-cache":
-        raise ConfigurationError("The OpenAI pilot must use the existing Staging download cache bucket.")
     if not isinstance(config["backendImage"], str) or not re.fullmatch(re.escape(REGISTRY) + r"@sha256:[0-9a-f]{64}", config["backendImage"]):
         raise ConfigurationError("A backend digest from the existing approved registry is required.")
     if not isinstance(config["commit"], str) or not re.fullmatch(r"[0-9a-f]{40}", config["commit"]):
@@ -178,10 +156,10 @@ def release_id(config):
     return hashlib.sha256(canonical({k: v for k, v in config.items() if k not in {"retainedTraffic", "acceptanceEvidence"}}).encode()).hexdigest()[:12]
 
 
-def secret(config, variable, name, *, version=None):
+def secret(config, variable, name):
     return {"name": variable, "valueFrom": {"secretKeyRef": {
         "name": "nextstop-" + config["environment"] + "-" + name,
-        "key": config["secretVersions"][name] if version is None else version,
+        "key": config["secretVersions"][name],
     }}}
 
 
@@ -197,16 +175,13 @@ def runtime_environment(config, database=True):
     return environment(values)
 
 
-def task_destination(target, name, prefix):
-    queue = SITE_QUEUE if name == "sites" else QUEUE
-    return {prefix + "_REFRESH_TASK_QUEUE": f"projects/{target.project}/locations/{REGION}/queues/{queue}",
-            prefix + "_REFRESH_TASK_TARGET": origin(name, target=target) + "/refresh"}
-
-
 def live_environment(target, name="live"):
+    # Only the private workers need these values to authenticate outstanding tasks.
+    queue = SITE_QUEUE if name == "sites" else QUEUE
     return environment({
         "LIVE_REFRESH_TRANSPORT": "cloud-tasks",
-        **task_destination(target, name, "LIVE"),
+        "LIVE_REFRESH_TASK_QUEUE": f"projects/{target.project}/locations/{REGION}/queues/{queue}",
+        "LIVE_REFRESH_TASK_TARGET": origin(name, target=target) + "/refresh",
         "LIVE_REFRESH_TASK_SERVICE_ACCOUNT": account("tasks", target),
     })
 
@@ -219,7 +194,7 @@ def service(config, name, extra_env, command, role=None):
     target = TARGETS[config["environment"]]
     tag = "r-" + release_id(config)
     revision = "nextstop-" + name + "-" + release_id(config)
-    database = name not in {"gateway", "broker"}
+    database = name in {"api", "auth"}
     annotations = {"run.googleapis.com/execution-environment": "gen2",
                    "autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "1",
                    "run.googleapis.com/cpu-throttling": "true", "run.googleapis.com/startup-cpu-boost": "false"}
@@ -273,7 +248,7 @@ def job(config, name):
     if name == "monthly":
         env += environment({"DOWNLOAD_CACHE_BACKEND": "gcs", "DOWNLOAD_CACHE_BUCKET": config["cacheBucket"],
                             "INGESTION_SCHEDULE": "monthly", "OSM_INGESTION_ENABLED": "true",
-                            "DEMAND_LIVE_AVAILABILITY_ENABLED": "true", "NODE_OPTIONS": "--max-old-space-size=4608",
+                            "NODE_OPTIONS": "--max-old-space-size=4608",
                             "OSM_GEOFABRIK_PBF_URLS": "https://download.geofabrik.de/europe/germany-latest.osm.pbf,https://download.geofabrik.de/europe/switzerland-latest.osm.pbf"})
     if name == "backup":
         args = ["dist/src/jobs/database-backup.js"]
@@ -312,9 +287,6 @@ def render(config):
     validate(config, config.get("environment"), offline=True)
     target = TARGETS[config["environment"]]
     tag = "r-" + release_id(config)
-    research = config.get("openaiResearch")
-    device_flag = {"NEXTSTOP_STAGING_DEVICE_REVIEWS": "true"} if research and research.get("deviceReviews") else {}
-    research_flag = {"NEXTSTOP_OPENAI_RESEARCH": "true", **device_flag} if research else {}
     result = {
         "gateway": service(config, "gateway", environment({"BACKEND_API_ORIGIN": origin("api", tag, target),
                                                            "BACKEND_AUTH_ORIGIN": origin("auth", tag, target),
@@ -324,15 +296,12 @@ def render(config):
                                        secret(config, "SUPPORT_DATABASE_URL", "support-database-url"),
                                        secret(config, "SNAPSHOT_SIGNING_KEY", "snapshot-signing-key"),
                                        secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")]
-                       + environment({"ALLOW_LEGACY_STAGING_BEARER": "false", "DEMAND_LIVE_AVAILABILITY_ENABLED": "true",
-                                      **research_flag})
-                       + live_environment(target)
-                       + (environment(task_destination(target, "sites", "SITE")) if target == STAGING else []), "server"),
+                       + environment({"ALLOW_LEGACY_STAGING_BEARER": "false"}), "server"),
         "auth": service(config, "auth", [secret(config, "AUTH_DATABASE_URL", "auth-database-url"),
                                          secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")]
-                        + environment({"APP_ATTEST_APP_ID": config["appAttestAppId"], "APP_ATTEST_ALLOW_DEVELOPMENT": "true" if target == STAGING else "false",
-                                       **device_flag}), "auth-server"),
-        "live": service(config, "live", [secret(config, "DATABASE_URL", "worker-database-url")] + live_environment(target), "live-refresh-server"),
+                        + environment({"APP_ATTEST_APP_ID": config["appAttestAppId"],
+                                       "APP_ATTEST_ALLOW_DEVELOPMENT": "true" if target == STAGING else "false"}), "auth-server"),
+        "live": service(config, "live", live_environment(target), "live-refresh-server"),
         "broker": service(config, "broker", [secret(config, "SEARCH_ACCESS_TOKEN_SIGNING_KEY", "access-token-signing-key")], "simulator-token-server"),
     }
     result.update({name: job(config, name) for name in JOBS})
@@ -342,16 +311,8 @@ def render(config):
                                        "maxBackoff": "660s", "maxDoublings": 0},
                        "stackdriverLoggingConfig": {"samplingRatio": 0}}
     if target == STAGING:
-        site_env = ([secret(config, "DATABASE_URL", "worker-database-url")] + live_environment(target, "sites")
-                    + environment({"LIVE_REFRESH_SCOPE": "sites", **research_flag}))
-        if research:
-            site_env += environment({"NEXTSTOP_OPENAI_CALL_LIMIT": research["callLimit"],
-                                     "NEXTSTOP_OPENAI_BUDGET_ID": research["budgetId"],
-                                     "NEXTSTOP_OPENAI_BUDGET_BUCKET": config["cacheBucket"]})
-            if "reservedThrough" in research:
-                site_env += environment({"NEXTSTOP_OPENAI_RESERVED_THROUGH": research["reservedThrough"]})
-            site_env.append(secret(config, "OPENAI_API_KEY", "openai-api-key", version=research["secretVersion"]))
-        result["sites"] = service(config, "sites", site_env, "live-refresh-server", role="sites" if research else "live")
+        site_env = live_environment(target, "sites") + environment({"LIVE_REFRESH_SCOPE": "sites"})
+        result["sites"] = service(config, "sites", site_env, "live-refresh-server", role="live")
         result["site-queue"] = {**result["queue"],
                                 "name": f"projects/{target.project}/locations/{REGION}/queues/{SITE_QUEUE}",
                                 "rateLimits": {"maxDispatchesPerSecond": 0.2, "maxConcurrentDispatches": SITE_CONCURRENCY}}

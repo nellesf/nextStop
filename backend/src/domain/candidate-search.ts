@@ -1,7 +1,10 @@
-export type DistanceRangeMeters =
-  | Readonly<{ minimum: 15_000; maximum: 50_000 }>
-  | Readonly<{ minimum: 50_000; maximum: 100_000 }>
-  | Readonly<{ minimum: 100_000; maximum: 150_000 }>;
+export const distanceRangeOptions = [
+  { minimum: 15_000, maximum: 50_000 },
+  { minimum: 50_000, maximum: 100_000 },
+  { minimum: 50_000, maximum: 150_000 },
+  { minimum: 100_000, maximum: 150_000 },
+] as const;
+export type DistanceRangeMeters = (typeof distanceRangeOptions)[number];
 
 export type MinimumChargingPoints = 2 | 4 | 6 | 8 | 10 | 12 | 16 | 20;
 export const minimumPowerOptions = [
@@ -15,6 +18,7 @@ export const preferredOperatorKeys = [
   "enbw", "enbwag", "enbwmobility", "enbwmobilityagundcokg",
   "jet", "jetstrom", "jettankstellendeutschlandgmbh",
   "ewego", "ewegogmbh",
+  "aralpulse", "bpeuropase",
 ] as const;
 export const preferredOperatorRadiusMeters = 500;
 export type QualityTier = "operator" | "authority" | "open_data" | "community";

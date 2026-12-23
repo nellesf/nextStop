@@ -42,7 +42,7 @@ export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedL
     expiresAt: +now + 3_600_000 }, [{ id: kind === "campus" ? campus.id : park.id, operatorNames: ["Example"] }], at);
   const request = { requestId: randomUUID(), route: { type: "LineString" as const, coordinates: [[10, 52], [10.2, 52]] as const },
     criteria: { distanceRangeMeters: { minimum: 15_000, maximum: 50_000 } as const, minimumChargingPoints: 2 as const, minimumPowerKW: 150 as const } };
-  const search = new PostGISCandidateSearch(pool, new SignedPaginationCodec("integration-key-for-german-live-status-only"), () => now);
+  const search = new PostGISCandidateSearch(pool, new SignedPaginationCodec("integration-key-for-german-live-status-only"), () => now, undefined, "inline");
   const control = new PostgresLiveRefreshControl(pool);
   const refresh = (id: GermanLiveProviderId, seconds: number,
     entries: readonly (readonly [number, NormalizedAvailabilityObservation["state"], number])[]) => {
@@ -85,6 +85,14 @@ export async function verifyGermanLiveAvailability(pool: Pool, base: NormalizedL
     const oldClient = await read("park", now, false);
     assert.deepEqual(oldClient.candidates[0]?.availability, { knownAvailable: 2, knownUnavailable: 1, total: 6, unknown: 3,
       complete: false, observedAt: time(-15) });
+    // Previously published reports must never escape through the default search.
+    const staticSearch = new PostGISCandidateSearch(pool, new SignedPaginationCodec("integration-key-for-german-live-status-only"), () => now);
+    const staticPage = await staticSearch.search(request);
+    assert.equal(staticPage.availabilityContext, undefined);
+    assert.equal(staticPage.reportedAvailabilityContext, undefined);
+    assert.deepEqual(staticPage.candidates[0]?.availability, {
+      knownAvailable: 0, knownUnavailable: 0, unknown: 6, total: 6, complete: false, observedAt: null,
+    });
     const inline = await search.search(request);
     assert.equal(inline.candidates.length, 1);
     assert.equal(inline.candidates[0]?.availability.knownAvailable, 3);

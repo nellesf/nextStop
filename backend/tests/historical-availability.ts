@@ -1,7 +1,9 @@
 import { preferredOperatorKeys } from "../src/domain/candidate-search.js";
 import scenarios from "../../scripts/historical-simulator/scenarios.json" with { type: "json" };
 import { operatorName } from "./historical-operators.js";
-import { alwaysRun, expectations, type Scenario } from "./historical-sites.js";
+import { alwaysRun, expectations, staticExpectations, type Scenario } from "./historical-sites.js";
+
+type Mode = "live" | "static";
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && !!value && !Array.isArray(value);
@@ -42,8 +44,8 @@ interface Seen extends SiteObservation {
   latitude: unknown;
 }
 
-function checkStops(route: Scenario, seen: Seen[], issues: string[]) {
-  const { parks, exclude, horgau } = expectations[route];
+function checkStops(route: Scenario, seen: Seen[], issues: string[], mode: Mode) {
+  const { parks, exclude, horgau } = (mode === "static" ? staticExpectations : expectations)[route];
   for (const address of exclude ?? []) {
     const excluded = seen.filter(r => r.addresses.includes(addressKey(address)));
     for (const site of excluded) site.invalid = true;
@@ -85,17 +87,28 @@ function checkStops(route: Scenario, seen: Seen[], issues: string[]) {
   for (const site of seen) if (invalidRanks.has(site.rank)) site.invalid = true;
 }
 
-function preferred(name: string) {
-  return preferredOperatorKeys.some(k => k === name.toLowerCase().replace(/[^a-z0-9]/gu, ""));
+function preferred(name: string, mode: Mode) {
+  const key = name.toLowerCase().replace(/[^a-z0-9]/gu, "");
+  // Archived occupancy runs predate the addition of Aral pulse.
+  if (mode === "live" && (key === "aralpulse" || key === "bpeuropase")) return false;
+  return preferredOperatorKeys.some(k => k === key);
 }
 
-/** Check the app snapshot against the final operator responses from the same
- * search. Separate later reference reads cannot establish the exact free count. */
-export function auditRoute(route: Scenario, report: unknown, observe?: Observe): string[] {
+/** Only explicit static mode checks candidate counts instead of terminal
+ * occupancy responses. Never select a weaker check based on the input. */
+export function auditRoute(route: Scenario, report: unknown, observe?: Observe, mode: Mode = "live"): string[] {
   const issues: string[] = [];
   if (!record(report) || !Array.isArray(report.parks)) return ["missing or malformed simulator evidence"];
   const spec = scenarios[route];
   const food = spec.food ?? "off";
+  if (mode === "static") {
+    if (report.staticOnly !== true || report.effectiveFree !== 0 ||
+        !count(report.searchRequests) || !report.searchRequests || report.liveMs !== undefined) {
+      issues.push("expected static candidate searches without a free minimum or live requests");
+    }
+  } else if (report.staticOnly === true || route === "A8PreferredWide") {
+    issues.push("static results cannot establish live coverage");
+  }
   if (report.minKW !== spec.power || report.points !== spec.points || report.free !== (spec.available ?? 0) ||
       report.range !== spec.range || report.preferred !== spec.preferred || report.food !== food) {
     issues.push("actual search filters differ from the scenario");
@@ -140,8 +153,7 @@ export function auditRoute(route: Scenario, report: unknown, observe?: Observe):
         issues.push(label + " invalid operator or counts");
         continue;
       }
-      if (!count(row.raw) || !row.raw || !count(row.free) || !count(row.blocked) ||
-          !count(row.unknown) || !count(row.shown)) {
+      if (!count(row.raw) || !row.raw || !count(row.shown)) {
         issues.push(label + " invalid operator or counts");
         observe?.({ route, name: row.name, address: row.address, invalid: true,
           unknown: count(row.unknown) ? row.unknown : 0, hidden: false });
@@ -149,10 +161,31 @@ export function auditRoute(route: Scenario, report: unknown, observe?: Observe):
       }
       const beforeOperator = issues.length;
       const where = label + " " + row.name + " at " + row.address;
+      const location = { route, name: row.name, rank, raw: row.raw, latitude: row.latitude,
+        address: row.address, addresses: row.address.split(/[·|]/u).map(addressKey) };
       if (names.has(row.name)) failPark(where + " duplicate operator");
       names.add(row.name);
-      if (!preferred(row.name)) sawAlternative = true;
+      if (!preferred(row.name, mode)) sawAlternative = true;
       else if (spec.preferred && sawAlternative) failPark(where + " preferred anchor placed after an alternative");
+      raw += row.raw;
+      shown += row.shown;
+      if (mode === "static") {
+        if (row.registered !== row.raw || row.shown !== row.raw) {
+          issues.push(where + " displayed count differs from the static candidate evidence");
+        }
+        if (row.text !== "" || row.voltageHint !== "" || row.citations !== 0 ||
+            ["free", "blocked", "unknown", "api"].some(key => Object.hasOwn(row, key))) {
+          issues.push(where + " unexpected live data or status text");
+        }
+        members.push({ ...location, unknown: 0, hidden: false, invalid: issues.length !== beforeOperator });
+        continue;
+      }
+      if (!count(row.free) || !count(row.blocked) || !count(row.unknown)) {
+        issues.push(label + " invalid operator or counts");
+        observe?.({ route, name: row.name, address: row.address, invalid: true,
+          unknown: count(row.unknown) ? row.unknown : 0, hidden: false });
+        continue;
+      }
       const { api, free, blocked, unknown } = row;
       if (!record(api) || api.complete !== true || api.required !== row.raw || api.total !== row.raw ||
           api.free !== free || api.blocked !== blocked || api.unknown !== unknown) {
@@ -165,33 +198,34 @@ export function auditRoute(route: Scenario, report: unknown, observe?: Observe):
       const german = free + " frei gemeldet" + (unknownOnly ? ", " + unknown + " unbekannt" : "");
       const english = free + " reported available" + (unknownOnly ? ", " + unknown + " unknown" : "");
       if (row.text !== german && row.text !== english) issues.push(where + " incorrect or pending display text");
-      members.push({ route, name: row.name, rank, raw: row.raw, latitude: row.latitude,
-        address: row.address, addresses: row.address.split(/[·|]/u).map(addressKey),
-        unknown, hidden: unknown > 0 && !unknownOnly, invalid: issues.length !== beforeOperator });
+      members.push({ ...location, unknown, hidden: unknown > 0 && !unknownOnly, invalid: issues.length !== beforeOperator });
       // Count hidden unknowns too. They affect the minimum even if the UI omits them.
       if (unknown) issues.push(where + " " + unknown + "/" + row.raw + " unknown" +
         (unknownOnly ? "" : " (hidden in the app)"));
-      raw += row.raw;
-      shown += row.shown;
       eligible += row.free + row.unknown;
     }
     if (park.raw !== raw || park.shown !== shown) failPark(label + " park totals differ from operator sums");
-    if (raw < spec.points || eligible < (spec.available ?? 0)) failPark(label + " fails the park-wide minimum");
-    if (spec.preferred && ![...names].some(preferred)) failPark(label + " missing a preferred anchor");
+    if (raw < spec.points || (mode === "live" && eligible < (spec.available ?? 0))) {
+      failPark(label + " fails the park-wide minimum");
+    }
+    if (spec.preferred && ![...names].some(name => preferred(name, mode))) failPark(label + " missing a preferred anchor");
     if (!parkValid) for (const site of members) site.invalid = true;
     seen.push(...members);
   }
-  checkStops(route, seen, issues);
-  for (const site of seen) observe?.(site);
+  checkStops(route, seen, issues, mode);
+  if (mode === "live") for (const site of seen) observe?.(site);
   return issues;
 }
 
 // Even a focused run must cover both owner profiles and report any unknowns
 // in the rest of the supplied evidence. No implicit success on missing rows.
-export function auditJourney(journey: unknown, selected: readonly string[] = [], observe?: Observe): Map<string, string[]> {
+export function auditJourney(
+  journey: unknown, selected: readonly string[] = [], observe?: Observe, mode: Mode = "live",
+): Map<string, string[]> {
   const rows = record(journey) ? journey : {};
-  const required = selected.length ? [...alwaysRun, ...selected] : Object.keys(expectations);
+  const required = selected.length ? [...alwaysRun, ...selected] :
+    Object.keys(expectations).filter(route => mode === "static" || route !== "A8PreferredWide");
   return new Map([...new Set([...required, ...Object.keys(rows)])].map(route => [
-    route, Object.hasOwn(expectations, route) ? auditRoute(route as Scenario, rows[route], observe) : ["unknown scenario"],
+    route, Object.hasOwn(expectations, route) ? auditRoute(route as Scenario, rows[route], observe, mode) : ["unknown scenario"],
   ]));
 }

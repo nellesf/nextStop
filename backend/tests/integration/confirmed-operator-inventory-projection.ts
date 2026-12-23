@@ -48,7 +48,7 @@ export async function verifyConfirmedOperatorInventoryProjection(pool: Pool): Pr
   const key = "test-capacity-versioning-signature-key";
   const codec = new AvailabilityContextCodec(key), pagination = new SignedPaginationCodec(key);
   const demand = new PostGISCandidateSearch(pool, pagination, now, codec);
-  const inline = new PostGISCandidateSearch(pool, pagination, now);
+  const inline = new PostGISCandidateSearch(pool, pagination, now, undefined, "inline");
   const reader = new PostgresCandidateAvailability(pool);
   const others = Array.from({ length: 51 }, (_, i) => station("paging-" + i, 10.64 + i * .006, 48.406, "Paging " + i,
     [0, 1].map(n => ({ evseKey: "DEAAAE" + String(i * 2 + n + 1), powerKW: 350, connector: ccs }))));

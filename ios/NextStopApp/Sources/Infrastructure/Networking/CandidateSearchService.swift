@@ -159,6 +159,16 @@ struct CandidateSearchCoverage: Hashable, Sendable {
   let activeSourceIDs: [String]
   let unavailableSourceIDs: [String]
   let projectionUpdatedAt: Date
+
+  /// Older servers can mark the whole search degraded for a missing status feed.
+  var staticStatus: CandidateCoverageStatus {
+    if status == .degraded, !unavailableSourceIDs.isEmpty,
+      unavailableSourceIDs.allSatisfy({ $0.hasSuffix(":live") })
+    {
+      return .complete
+    }
+    return status
+  }
 }
 
 enum CandidateSearchServiceError: Error, Equatable {
@@ -178,7 +188,7 @@ protocol CandidatePageSearching: AnyObject {
 }
 
 @MainActor
-final class HTTPCandidateSearchService: CandidatePageSearching, ChargingAvailabilityFetching {
+final class HTTPCandidateSearchService: CandidatePageSearching {
   typealias Load = @MainActor (URLRequest) async throws -> (Data, URLResponse)
   typealias Now = @MainActor () -> Date
   typealias Sleep = @MainActor (TimeInterval) async throws -> Void
@@ -194,7 +204,6 @@ final class HTTPCandidateSearchService: CandidatePageSearching, ChargingAvailabi
   private let diagnostics: any AppDiagnosticRecording
   private let encoder: JSONEncoder
   private let decoder: JSONDecoder
-  private let availabilityService: HTTPChargingAvailabilityService
 
   init(
     baseURL: URL?,
@@ -210,21 +219,11 @@ final class HTTPCandidateSearchService: CandidatePageSearching, ChargingAvailabi
     self.baseURL = baseURL
     self.accessTokenProvider = accessTokenProvider
     self.load = load ?? { request in try await session.data(for: request) }
-    availabilityService = HTTPChargingAvailabilityService(
-      baseURL: baseURL, accessTokenProvider: accessTokenProvider, now: now,
-      load: load ?? { request in try await session.data(for: request) }
-    )
     self.now = now
     self.sleep = sleep
     self.diagnostics = diagnostics
     encoder = JSONEncoder()
     decoder = JSONDecoder()
-  }
-
-  func fetchAvailability(
-    context: String, candidates: [ChargingAvailabilitySelection]
-  ) async throws -> ChargingAvailabilityBatch {
-    try await availabilityService.fetchAvailability(context: context, candidates: candidates)
   }
 
   func search(request: RouteSearchRequest) async throws -> CandidateSearchPage {

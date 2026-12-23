@@ -16,7 +16,6 @@
 "carplay.filters.action" = "Filter ändern";
 "carplay.filters.action.detail" = "Nur für diese Fahrt";
 "carplay.filters.title" = "Filter für diese Fahrt";
-"carplay.criteria.available.value.format" = "mind. %lld frei oder unbekannt";
 "carplay.criteria.summary.title.format" = "%@ · mind. %lld Ladepunkte";
 "carplay.criteria.summary.detail.format" = "ab %lld kW · %@";
 "carplay.result.metrics.format" = "%lld km Fahrstrecke · %@";
@@ -34,7 +33,7 @@
 "carplay.operators.next_page" = "Weitere";
 "carplay.operator.detail.format" = "%@ · %@";
 "carplay.place.opening" = "Wird geöffnet …";
-"carplay.coverage.degraded" = "Live-Daten teilweise verfügbar";
+"carplay.coverage.degraded" = "Ladedaten unvollständig";
 "carplay.coverage.stale" = "Ladedaten nicht aktuell";
 "carplay.attribution.detail" = "Lizenzdetails in der iPhone-App";
 "carplay.alert.ok" = "OK";
@@ -45,7 +44,7 @@
 "carplay.search.error.configuration" = "CarPlay konnte nicht mit nextStop verbunden werden. Trenne CarPlay und verbinde es erneut.";
 "carplay.search.error.phone_setup" = "Öffne nextStop auf dem iPhone und erlaube dort den genauen Standort, bevor du die Suche in CarPlay startest.";
 "carplay.search.error.presentation" = "CarPlay konnte die Suchansicht nicht aktualisieren. Versuche es erneut.";
-"carplay.search.loading.description" = "Route, aktueller Ladestatus und echte Fahrstrecken werden geprüft.";
+"carplay.search.loading.description" = "Route und Fahrstrecken zu den Ladeparks werden geprüft.";
 "carplay.search.loading.title" = "Ladeparks werden gesucht …";
 "carplay.saved_rides.empty.description" = "Lege auf dem iPhone ein Profil an oder suche dort einmal nach einem Fahrziel.";
 "carplay.saved_rides.empty.title" = "Keine Fahrten vorbereitet";
@@ -72,9 +71,6 @@
 "profile.distance_range" = "Fahrstrecke";
 "profile.distance_to_stop" = "Entfernung bis zum Ladestopp";
 "profile.food_distance.info.format" = "Max. %lld m vom Ladepark entfernt";
-"profile.available_charging_points" = "Freie Ladepunkte";
-"profile.available_charging_points.description" = "Für die Mindestzahl zählen passende Ladepunkte aller bestätigten Betreiber im Park, die frei sind oder deren Belegung unbekannt ist.";
-"profile.available_charging_points.off" = "Aus";
 "profile.minimum_charging_points" = "Mindestens Ladepunkte";
 "profile.minimum_power" = "Mindestleistung";
 "profile.minimum_power.option_count.format" = "%lld Leistungsstufen";
@@ -87,8 +83,8 @@
 "profile.stop.all" = "Alle Ladeparks";
 "profile.stop.all.description" = "Für die Mindestanzahl zählen alle passenden Ladepunkte im Park, auch bei verschiedenen Anbietern.";
 "profile.stop.preferred" = "Meine Ladeanbieter";
-"profile.stop.preferred.names" = "EnBW, JET und EWE Go";
-"profile.stop.preferred.description.format" = "Bei EnBW, JET oder EWE Go zählen auch passende Ladepunkte anderer Anbieter im Umkreis von %lld m.";
+"profile.stop.preferred.names" = "EnBW, JET, EWE Go und Aral pulse";
+"profile.stop.preferred.description.format" = "Bei EnBW, JET, EWE Go oder Aral pulse zählen auch passende Ladepunkte anderer Anbieter im Umkreis von %lld m.";
 "profile.stop.restaurant" = "Restaurant in der Nähe";
 "profile.route_corridor.info.format" = "Entlang der Route · max. %lld km";
 "profile.save.action" = "Profil sichern";
@@ -110,7 +106,7 @@
 "licenses.geofabrik" = "Geofabrik-Downloadseite";
 "licenses.charging.title" = "Ladestationen";
 "licenses.charging.description" = "Deutsche Ladedaten stammen aus dem Ladesäulenregister der Bundesnetzagentur (CC BY 4.0), Schweizer Daten vom Bundesamt für Energie BFE über ich-tanke-strom.ch.";
-"licenses.charging.live.description" = "Die Belegung einzelner deutscher Ladepunkte melden chargecloud und Tesla (CC0). nextStop gleicht die Meldungen aus der Mobilithek und von MobiData BW mit dem Ladesäulenregister ab und fasst sie pro Ladepark zusammen.";
+"licenses.charging.live.description" = "Ergänzende Angaben zur Ausstattung deutscher Ladeparks stammen aus der Mobilithek und von MobiData BW, unter anderem von chargecloud und Tesla (CC0). nextStop zeigt die Anzahl der passenden Ladepunkte ohne aktuelle Belegung.";
 "licenses.charging.live.relayLicense" = "MobiData BW · Datenlizenz Deutschland – Namensnennung 2.0";
 "licenses.charging.live.relaySource" = "MobiData BW · E-Ladesäulen";
 "licenses.maps.title" = "Route & Navigation";
@@ -148,8 +144,8 @@
 "ride.results.title" = "Passende Ladeparks";
 "ride.apple_maps.error.title" = "Apple Karten konnte nicht geöffnet werden";
 "ride.apple_maps.error.description" = "Apple Karten ist gerade nicht verfügbar. Versuche es erneut.";
-"ride.coverage.degraded.title" = "Live-Daten teilweise verfügbar";
-"ride.coverage.degraded.description" = "In Deutschland gilt der zuletzt vom Anbieter gemeldete Status. Ladepunkte ohne gültige Meldung erscheinen als „unbekannt“ und zählen beim Filter für freie Ladepunkte zur Mindestzahl.";
+"ride.coverage.degraded.title" = "Ladedaten unvollständig";
+"ride.coverage.degraded.description" = "Einige Datenquellen fehlen. Deshalb werden möglicherweise nicht alle passenden Ladeparks angezeigt.";
 "ride.coverage.stale.title" = "Ladedaten nicht aktuell";
 "ride.coverage.stale.description" = "Die letzte vollständige Datenbasis wird angezeigt. Aktualisiere die Suche bei stabiler Verbindung.";
 "ride.search.action" = "Ladeparks suchen";
@@ -169,6 +165,7 @@
 "ride.title" = "Fahrt vorbereiten";
 "search.distance_range.15_50_km" = "15–50 km";
 "search.distance_range.50_100_km" = "50–100 km";
+"search.distance_range.50_150_km" = "50–150 km";
 "search.distance_range.100_150_km" = "100–150 km";
 "search.food_chain.mcdonalds" = "McDonald's";
 "search.food_chain.burger_king" = "Burger King";

@@ -174,11 +174,51 @@ void test("combined installations count once without matching a different set of
 });
 
 void test("additional profiles preserve the separate preferred selection and route checkpoints", () => {
-  assert.equal(Object.keys(scenarios).length, 49);
+  assert.equal(Object.keys(scenarios).length, 50);
+  assert.deepEqual(scenarios.A8PreferredWide, { ...scenarios.A8Preferred, range: "50_150_km" });
   assert.deepEqual(scenarios.FaustPreferred50x4, { ...scenarios.FaustWest50x4, preferred: true });
   for (const [name, km] of [["TripBurgau", 95], ["TripKM240", 240], ["TripKM400", 400], ["TripKM528", 528]] as const) {
     assert.deepEqual(scenarios[name], { ...scenarios.TripAugsburg, progressKM: km, available: 2 });
   }
+});
+
+function staticRide(id: Scenario, ...groups: ReturnType<typeof operator>[][]) {
+  const saved = ride(id, ...groups);
+  const parks = saved.parks.map(park => ({
+    ...park, ops: park.ops.map(({ name, address, raw, shown }) =>
+      ({ name, address, raw, shown, registered: raw, text: "", voltageHint: "", citations: 0 })),
+  }));
+  return { ...saved, parks, effectiveFree: 0, staticOnly: true, searchRequests: 1 };
+}
+
+void test("static snapshots require both profiles, retained legacy input and static evidence for every count", () => {
+  const original = examples().A8Preferred.parks;
+  const preferred = staticRide("A8Preferred", original[0]!.ops, [original[1]!.ops[0]!,
+    operator("Tesla Germany GmbH", "89081 Ulm Seligweiler 1", 20, 0)]);
+  const food = staticRide("A8McDonalds", [operator("EnBW", "86316 Friedberg Winterbruckenweg 51", 2, 0)]);
+  const wide = staticRide("A8PreferredWide",
+    [operator("Aral Pulse", "Test site A", 4, 0)],
+    [operator("BP Europa SE", "Test site B", 4, 0)]);
+  wide.parks[0]!.m = 50_000;
+  wide.parks[1]!.m = 150_000;
+  const evidence = { A8Preferred: preferred, A8McDonalds: food, A8PreferredWide: wide };
+  const audit = () => auditJourney(evidence, ["A8PreferredWide"], undefined, "static");
+  assert.deepEqual([...audit().values()], [[], [], []]);
+  assert.equal(food.free, 4);
+  assert.equal(auditJourney({}).size, 49);
+  assert.equal(auditJourney({}, [], undefined, "static").size, 50);
+  assert.match(auditRoute("A8McDonalds", food).join(), /cannot establish live coverage/u);
+  assert.match(auditRoute("A8McDonalds", examples().A8McDonalds, undefined, "static").join(), /static candidate/u);
+
+  preferred.parks[0]!.ops[0]!.registered--;
+  food.effectiveFree = 4;
+  wide.parks[0]!.ops[0]!.text = "0 frei gemeldet";
+  wide.parks[1]!.m++;
+  const failed = audit();
+  assert.match(failed.get("A8Preferred")!.join(), /static candidate evidence/u);
+  assert.match(failed.get("A8McDonalds")!.join(), /free minimum/u);
+  assert.match(failed.get("A8PreferredWide")!.join(), /status text/u);
+  assert.match(failed.get("A8PreferredWide")!.join(), /driving distance/u);
 });
 
 void test("excluded stops and wrong carriageways cannot earn complete coverage", () => {

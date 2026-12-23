@@ -12,7 +12,7 @@ Run without Xcode entitlements through `ios/NextStopCore`.
 
 - Every allowed central option is present once, ordered, stable-ID based, and
   localizable.
-- Exact distance-range boundaries for 15–50, 50–100, and 100–150 km.
+- Exact distance-range boundaries for 15–50, 50–100, 50–150, and 100–150 km.
 - EVSE count thresholds and maximum-power thresholds.
 - Availability: all-known pass/fail, all-unknown pass-uncertain, partial-known pass,
   partial mathematically impossible fail.

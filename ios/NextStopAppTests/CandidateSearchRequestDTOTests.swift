@@ -9,14 +9,14 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
   #if DEBUG && NEXTSTOP_INTERNAL_DEVICE_STAGING && !targetEnvironment(simulator)
     private func automatedDeviceService() throws -> HTTPCandidateSearchService {
       let url = try XCTUnwrap(HTTPCandidateSearchService.configuredBaseURL())
-      guard url == BackendEnvironmentConfiguration.stagingURL,
-        HTTPChargingAvailabilityService.reviewHeader(for: url) == "2-automated"
-      else { throw CandidateSearchServiceError.invalidConfiguration }
+      guard url == BackendEnvironmentConfiguration.stagingURL else {
+        throw CandidateSearchServiceError.invalidConfiguration
+      }
       return HTTPCandidateSearchService(
         baseURL: url, accessTokenProvider: SearchAccessTokenProviderFactory.make(baseURL: url))
     }
 
-    func testPhysicalStagingSearchAndLiveAvailabilityWithAppAttest() async throws {
+    func testPhysicalStagingStaticSearchWithAppAttest() async throws {
       let service = try automatedDeviceService()
       // Use the fixed German release-check corridor. The device's location and profiles are private.
       let route = try RoutePolyline(coordinates: [
@@ -29,14 +29,10 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
         minimumPower: .eleven, foodChain: nil)
       let page = try await service.search(
         request: RouteSearchRequest(requestID: UUID(), route: route, criteria: criteria))
-      XCTAssertTrue(page.attributions.contains { $0.id == "mobi_data_bw" })
-      let context = try XCTUnwrap(page.availabilityContext)
+      XCTAssertNil(page.availabilityContext)
       let park = try XCTUnwrap(page.candidates.first?.park)
-      let selection = ChargingAvailabilitySelection(
-        id: park.id, operatorNames: park.operatorChargingPoints.map(\.name),
-        expectedChargingPoints: park.chargingPointCount)
-      let readings = try await service.fetchAvailability(context: context, candidates: [selection])
-      XCTAssertEqual(readings.candidates[park.id]?.totalCount, park.chargingPointCount)
+      XCTAssertGreaterThanOrEqual(park.chargingPointCount, criteria.minimumChargingPoints.rawValue)
+      XCTAssertEqual(park.availability.unknownCount, park.chargingPointCount)
     }
 
     func testPhysicalStagingIngolstadtNavigationWithSixRegisterPoints() async throws {
@@ -51,27 +47,20 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
         minimumAvailableChargingPoints: .two, minimumPower: .threeHundred, foodChain: .mcdonalds)
       let coordinator = RideCandidateSearchCoordinator(
         pageSearcher: service, enricher: MapKitCandidateEnricher(distanceProvider: planner),
-        resultChecker: AppleChargingResultChecker(placeChecker: MapKitApplePlaceResolver()),
-        availabilityFetcher: service)
+        resultChecker: AppleChargingResultChecker(placeChecker: MapKitApplePlaceResolver()))
       let outcome = try await coordinator.search(preparedRide: PreparedRideSearch(
         origin: origin, route: route,
         request: RouteSearchRequest(requestID: UUID(), route: route.polyline, criteria: criteria)))
       let parkID = try XCTUnwrap(UUID(uuidString: "CEF530DB-DF11-88A0-B234-23E1CAF4B1C6"))
       let result = try XCTUnwrap(outcome.results.first { $0.candidates.contains { $0.id == parkID } })
       XCTAssertEqual(result.eligibleOperatorNames, ["Numbat GmbH", "EnBW mobility+ AG und Co.KG"])
-      let reading = try XCTUnwrap(outcome.initialAvailability.first { $0.key.id == parkID }?.value)
-      XCTAssertEqual(reading.value.totalCount, 6)
-      let enbw = RideAvailabilitySnapshot(outcome).availability(
-        for: result, operatorName: "EnBW mobility+ AG und Co.KG")
-      XCTAssertEqual(enbw.totalCount, 2)
-      XCTAssertEqual(enbw.unknownCount, 0, "Both 300 kW EVSEs have a reported operator status.")
-      let evidence = XCTAttachment(string: "\(enbw.knownAvailableCount) available of \(enbw.totalCount), \(enbw.unknownCount) unknown at \(outcome.availabilityEvaluatedAt)")
-      evidence.name = "Ingolstadt EnBW 300 kW"
-      evidence.lifetime = .keepAlways
-      add(evidence)
+      XCTAssertEqual(result.chargingPointCount, 6)
+      XCTAssertEqual(result.operatorChargingPoints.first { $0.name == "EnBW mobility+ AG und Co.KG" }?.chargingPointCount, 2)
+      XCTAssertTrue(outcome.initialAvailability.isEmpty)
+      XCTAssertTrue(outcome.initialOperatorAvailability.isEmpty)
     }
 
-    func testPhysicalStagingOperatorAvailabilityAtReichertshofen() async throws {
+    func testPhysicalStagingOperatorCountsAtReichertshofen() async throws {
       let service = try automatedDeviceService()
       let planner = MapKitRoutePlanner()
       let origin = try Coordinate(latitude: 48.13715, longitude: 11.57549)
@@ -82,24 +71,17 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
         minimumPower: .threeHundred, foodChain: .mcdonalds)
       let coordinator = RideCandidateSearchCoordinator(
         pageSearcher: service, enricher: MapKitCandidateEnricher(distanceProvider: planner),
-        resultChecker: AppleChargingResultChecker(placeChecker: MapKitApplePlaceResolver()),
-        availabilityFetcher: service)
+        resultChecker: AppleChargingResultChecker(placeChecker: MapKitApplePlaceResolver()))
       let outcome = try await coordinator.search(preparedRide: PreparedRideSearch(
         origin: origin, route: route,
         request: RouteSearchRequest(requestID: UUID(), route: route.polyline, criteria: criteria)))
       let operators = ["EWE Go GmbH": 4, "EnBW mobility+ AG und Co.KG": 6]
       let result = try XCTUnwrap(outcome.results.first { $0.eligibleOperatorNames == Set(operators.keys) })
-      let display = RideAvailabilitySnapshot(outcome)
       for (name, count) in operators {
-        let value = display.availability(for: result, operatorName: name)
-        XCTAssertEqual(value.totalCount, count, name)
-        XCTAssertGreaterThan(value.knownAvailableCount + value.knownUnavailableCount, 0, name)
-        let reading = XCTAttachment(string:
-          "\(name): \(value.knownAvailableCount) available, \(value.knownUnavailableCount) unavailable, \(value.unknownCount) unknown")
-        reading.name = name
-        reading.lifetime = .keepAlways
-        add(reading)
+        XCTAssertEqual(result.operatorChargingPoints.first { $0.name == name }?.chargingPointCount, count, name)
       }
+      XCTAssertNil(outcome.availabilityContext)
+      XCTAssertTrue(ChargingPointPresentation.results(outcome).flatMap(\.operators).allSatisfy { $0.status == nil })
     }
   #endif
 
@@ -208,7 +190,7 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
     let request = RouteSearchRequest(
       requestID: UUID(), route: try makeSearchRequest().route,
       criteria: RideCriteria(
-        distanceRange: .kilometers50To100, minimumChargingPoints: .six,
+        distanceRange: .kilometers50To150, minimumChargingPoints: .six,
         minimumAvailableChargingPoints: .two, minimumPower: .threeHundred,
         foodChain: nil, nearPreferredOperators: true))
     let data = try JSONEncoder().encode(CandidateSearchRequestDTO(request: request))
@@ -219,6 +201,9 @@ final class CandidateSearchRequestDTOTests: XCTestCase {
       "distanceRangeMeters", "minimumChargingPoints", "minimumPowerKW", "nearPreferredOperators",
     ])
     XCTAssertEqual(criteria["nearPreferredOperators"] as? Bool, true)
+    XCTAssertEqual(criteria["distanceRangeMeters"] as? [String: Int], [
+      "minimum": 50_000, "maximum": 150_000,
+    ])
     XCTAssertEqual(criteria["minimumChargingPoints"] as? Int, 6)
     XCTAssertEqual(criteria["minimumPowerKW"] as? Int, 300)
   }

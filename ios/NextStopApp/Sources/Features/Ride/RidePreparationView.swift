@@ -57,8 +57,7 @@ struct RidePreparationView: View {
     let candidateSearcher = RideCandidateSearchCoordinator(
       pageSearcher: candidatePageSearcher,
       enricher: MapKitCandidateEnricher(distanceProvider: routePlanner),
-      resultChecker: AppleChargingResultChecker(placeChecker: resolver),
-      availabilityFetcher: candidatePageSearcher as? any ChargingAvailabilityFetching
+      resultChecker: AppleChargingResultChecker(placeChecker: resolver)
     )
     _viewModel = StateObject(
       wrappedValue: RidePreparationViewModel(
@@ -144,11 +143,6 @@ struct RidePreparationView: View {
       }
       LabeledContent("profile.minimum_charging_points") {
         Text(LocalizedFormat.minimumCount(viewModel.draft.criteria.minimumChargingPoints.rawValue))
-      }
-      if let minimum = viewModel.draft.criteria.minimumAvailableChargingPoints {
-        LabeledContent("profile.available_charging_points") {
-          Text(verbatim: LocalizedFormat.minimumCount(minimum.rawValue))
-        }
       }
       LabeledContent("profile.minimum_power") {
         Text(LocalizedFormat.kilowatts(viewModel.draft.criteria.minimumPower.rawValue))
@@ -357,7 +351,7 @@ struct RidePreparationView: View {
 
   @ViewBuilder
   private func coverageNotice(_ coverage: CandidateSearchCoverage) -> some View {
-    switch coverage.status {
+    switch coverage.staticStatus {
     case .complete:
       EmptyView()
     case .degraded:
