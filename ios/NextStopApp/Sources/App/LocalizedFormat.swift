@@ -1,21 +1,33 @@
+import DeveloperToolsSupport
 import Foundation
 import NextStopCore
 
 /// Personal display note only. Never infer a price from a park, neighbour or roaming match.
-struct AudiChargingNote: Equatable, Sendable {
-  private static let euroCentsPerKilowattHour = 69
+struct ChargingTariffNote: Equatable, Sendable {
+  let logo: ImageResource
   let price: String
   let label: String
 
   init?(operatorName: String, locale: Locale, localize: (String) -> String) {
     let key = operatorName.lowercased().filter { !$0.isWhitespace && $0 != "." }
-    guard ["plenitude", "plenitudeontheroad", "plenitudeontheroadsrl"].contains(key) else {
+    let euroCentsPerKilowattHour: Int
+    let labelFormat: String
+    switch key {
+    case "ionity", "ionitygmbh", "fastned", "fastneddeutschland", "fastneddeutschlandgmbh&cokg":
+      logo = .eweGoLogo
+      euroCentsPerKilowattHour = 62
+      labelFormat = localize("ride.result.ewe_go.format")
+    case "plenitude", "plenitudeontheroad", "plenitudeontheroadsrl":
+      logo = .audiRings
+      euroCentsPerKilowattHour = 69
+      labelFormat = localize("ride.result.audi_charging.format")
+    default:
       return nil
     }
-    let euros = Decimal(Self.euroCentsPerKilowattHour) / 100
+    let euros = Decimal(euroCentsPerKilowattHour) / 100
     let amount = euros.formatted(.currency(code: "EUR").locale(locale))
     price = String(format: localize("ride.result.price_per_kwh.format"), locale: locale, amount)
-    label = String(format: localize("ride.result.audi_charging.format"), locale: locale, price)
+    label = String(format: labelFormat, locale: locale, price)
   }
 }
 
@@ -44,7 +56,7 @@ struct ChargingPointPresentation {
     let voltageHint: String?
     let status: String?
     let citations: [Citation]
-    let audiCharging: AudiChargingNote?
+    let tariffNote: ChargingTariffNote?
 
     var chargingPointLabel: String {
       LocalizedFormat.withVoltageHint(
@@ -64,7 +76,7 @@ struct ChargingPointPresentation {
       OperatorRow(
         name: $0.name, chargingPointCount: $0.chargingPointCount,
         voltageHint: nil, status: nil, citations: [],
-        audiCharging: AudiChargingNote(operatorName: $0.name, locale: locale, localize: localize))
+        tariffNote: ChargingTariffNote(operatorName: $0.name, locale: locale, localize: localize))
     }
     chargingPointCount = result.chargingPointCount
     voltageHint = nil
@@ -124,7 +136,7 @@ struct ChargingPointPresentation {
         status: LocalizedFormat.availability(
           reading, showAllUnknown: true, locale: locale, localize: localize),
         citations: citations,
-        audiCharging: AudiChargingNote(operatorName: summary.name, locale: locale, localize: localize)
+        tariffNote: ChargingTariffNote(operatorName: summary.name, locale: locale, localize: localize)
       )
     }
     chargingPointCount = operators.reduce(0) { $0 + $1.chargingPointCount }

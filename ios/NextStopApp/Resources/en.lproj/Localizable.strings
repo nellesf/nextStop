@@ -136,6 +136,7 @@
 "ride.result.operators" = "Charging providers";
 "ride.result.price_per_kwh.format" = "%@/kWh";
 "ride.result.audi_charging.format" = "Audi charging · %@";
+"ride.result.ewe_go.format" = "EWE Go · %@";
 "ride.result.rank.accessibility.format" = "Result %lld";
 "ride.results.attribution" = "Charging data: bundesnetzagentur.de · CC BY 4.0 and Swiss Federal Office of Energy SFOE · ich-tanke-strom.ch";
 "ride.results.count.one" = "%lld result";

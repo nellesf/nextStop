@@ -114,13 +114,15 @@ a custom vehicle UI.
 Show the number of qualifying charging points without an occupancy label.
 Opening status is added only from reliable explicit data.
 
-The iPhone and CarPlay operator rows show the Audi rings and a fixed personal
-Audi charging reminder of €0.69/kWh for Plenitude On The Road. The app matches
-the confirmed operator name, including the register's S.r.l. suffix. In a
-mixed stop, other operators keep their own rows without the reminder. Text
-summaries and VoiceOver name Audi charging. The reminder uses no network
-requests, makes no claim about current prices or contract eligibility and has
-no effect on filtering, order, counts or navigation.
+The iPhone and CarPlay operator rows show fixed personal tariff reminders.
+IONITY and Fastned display the [EWE Go](https://www.ewe-go.de/ladetarif/)
+logo and €0.62/kWh. Plenitude On The Road displays the Audi rings and
+€0.69/kWh. Each reminder belongs to one confirmed operator, including at a
+mixed stop. EWE Go's own row has no partner rate. Text summaries and
+VoiceOver name the tariff provider. The app bundles the black and yellow
+EWE Go logos from its tariff page for light and dark appearances. These
+reminders have no effect on filtering, order, counts or navigation. The
+app makes no network requests to check prices or contract eligibility.
 
 ## Apple Maps actions
 

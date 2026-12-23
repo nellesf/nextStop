@@ -9,6 +9,40 @@ import XCTest
 final class CarPlayPresentationTests: XCTestCase {
   private let searchTime = Date(timeIntervalSince1970: 0)
 
+  func testFriedbergShowsEweGoLogoAndPriceOnlyOnFastnedAndIonityRows() throws {
+    let fastned = "Fastned Deutschland GmbH & Co. KG"
+    let counts = ["EnBW mobility+ AG und Co.KG": 2, fastned: 4, "IONITY GmbH": 16, "LEW Natur GmbH": 2]
+    let result = try makeResult(
+      id: "10000000-0000-4000-8000-000000000001", name: "Friedberg",
+      drivingMeters: 52_534, knownAvailable: 0, unknown: 24,
+      operators: try counts.map { try OperatorChargingPointSummary(name: $0.key, chargingPointCount: $0.value) })
+    let outcome = RideCandidateSearchOutcome(
+      results: [result],
+      coverage: CandidateSearchCoverage(
+        status: .complete, activeSourceIDs: [], unavailableSourceIDs: [], projectionUpdatedAt: searchTime))
+    let localizer = germanLocalizer()
+    let point = try XCTUnwrap(CarPlayPresenter(localizer: localizer).results(
+      outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
+    XCTAssertEqual(point.title, "24 Ladepunkte")
+    XCTAssertNil(point.summary)
+    XCTAssertEqual(point.operators.map(\.name), result.operatorChargingPoints.map(\.name))
+    XCTAssertEqual(point.operators.filter { $0.tariffNote != nil }.map(\.name), [fastned, "IONITY GmbH"])
+    for row in point.operators {
+      let item = row.listItem(localizer: localizer)
+      let count = try XCTUnwrap(counts[row.name])
+      XCTAssertEqual(item.text, row.name)
+      if row.name == fastned || row.name == "IONITY GmbH" {
+        XCTAssertEqual(row.tariffNote?.logo, .eweGoLogo)
+        XCTAssertNotNil(item.image)
+        XCTAssertEqual(item.detailText, "0,62 €/kWh · \(count) Ladepunkte")
+        XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+          "\(row.name) · \(count) Ladepunkte · EWE Go · 0,62 €/kWh"))
+      } else {
+        XCTAssertEqual(item.detailText, "\(count) Ladepunkte")
+      }
+    }
+  }
+
   func testOnlyPlenitudeShowsAudiChargingInMixedStopAndKeepsNavigationIdentity() throws {
     let name = "Plenitude On The Road  S.r.l."
     let result = try makeResult(
@@ -32,7 +66,7 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(point.result, result)
     XCTAssertEqual(point.operators.map(\.name), ["EWE Go GmbH", name])
     let neighbour = point.operators[0]
-    XCTAssertNil(neighbour.audiCharging)
+    XCTAssertNil(neighbour.tariffNote)
     XCTAssertEqual(neighbour.listItem(localizer: localizer).detailText, "4 Ladepunkte")
     let item = point.operators[1].listItem(localizer: localizer)
     XCTAssertEqual(item.text, name)
@@ -524,7 +558,7 @@ final class CarPlayPresentationTests: XCTestCase {
     )
     XCTAssertEqual(
       presentation.points[0].detailSummary,
-      "80 km Fahrstrecke\n7 passende Ladepunkte\nAral pulse · 0 frei gemeldet, 3 unbekannt · 3 Ladepunkte\nEnBW mobility+ · 2 frei gemeldet · 2 Ladepunkte\nIONITY · 0 frei gemeldet · 2 Ladepunkte\n150 kW oder höher"
+      "80 km Fahrstrecke\n7 passende Ladepunkte\nAral pulse · 0 frei gemeldet, 3 unbekannt · 3 Ladepunkte\nEnBW mobility+ · 2 frei gemeldet · 2 Ladepunkte\nIONITY · 0 frei gemeldet · 2 Ladepunkte · EWE Go · 0,62 €/kWh\n150 kW oder höher"
     )
     XCTAssertEqual(presentation.points[0].restaurantActionTitle, "Zum Restaurant")
     XCTAssertEqual(
@@ -537,7 +571,9 @@ final class CarPlayPresentationTests: XCTestCase {
           name: "EnBW mobility+", detail: "2 frei gemeldet · 2 Ladepunkte"
         ),
         CarPlayOperatorPresentation(
-          name: "IONITY", detail: "0 frei gemeldet · 2 Ladepunkte"
+          name: "IONITY", detail: "0 frei gemeldet · 2 Ladepunkte",
+          tariffNote: ChargingTariffNote(operatorName: "IONITY", locale: Locale(identifier: "de_DE"),
+            localize: germanLocalizer().text)
         ),
       ]
     )
@@ -581,7 +617,7 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(point.detailSubtitle, "Wohin möchtest du fahren?")
     XCTAssertEqual(
       point.detailSummary,
-      "109 km Fahrstrecke\n4 passende Ladepunkte\nAral pulse · 1 Ladepunkt\nEnBW mobility+ · 1 Ladepunkt\nIONITY · 1 Ladepunkt\nTesla · 1 Ladepunkt\n150 kW oder höher"
+      "109 km Fahrstrecke\n4 passende Ladepunkte\nAral pulse · 1 Ladepunkt\nEnBW mobility+ · 1 Ladepunkt\nIONITY · 1 Ladepunkt · EWE Go · 0,62 €/kWh\nTesla · 1 Ladepunkt\n150 kW oder höher"
     )
     XCTAssertEqual(
       point.operators.map(\.name),
@@ -727,6 +763,7 @@ final class CarPlayPresentationTests: XCTestCase {
       "carplay.operator.detail.format": "%@ · %@",
       "ride.result.price_per_kwh.format": "%@/kWh",
       "ride.result.audi_charging.format": "Audi charging · %@",
+      "ride.result.ewe_go.format": "EWE Go · %@",
       "ride.result.matching_charging_points.one": "%lld passender Ladepunkt",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",

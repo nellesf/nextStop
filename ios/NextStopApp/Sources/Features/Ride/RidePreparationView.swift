@@ -653,18 +653,18 @@ struct RidePreparationView: View {
 
 struct ChargingOperatorMetrics: View {
   let row: ChargingPointPresentation.OperatorRow
-  @ScaledMetric(relativeTo: .caption) private var ringsHeight: CGFloat = 12
+  @ScaledMetric(relativeTo: .caption) private var logoWidth: CGFloat = 36
 
   var body: some View {
     let count = Text(verbatim: row.chargingPointLabel)
       .font(.caption.monospacedDigit())
       .foregroundStyle(.secondary)
-    if let note = row.audiCharging {
+    if let note = row.tariffNote {
       let tariff = HStack(spacing: 5) {
-        Image(.audiRings)
+        Image(note.logo)
           .resizable()
           .scaledToFit()
-          .frame(height: ringsHeight)
+          .frame(width: logoWidth)
         Text(verbatim: note.price)
           .font(.caption.weight(.semibold).monospacedDigit())
       }

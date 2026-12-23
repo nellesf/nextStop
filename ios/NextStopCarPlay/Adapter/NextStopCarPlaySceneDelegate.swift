@@ -11,10 +11,10 @@ extension CarPlayOperatorPresentation {
   func listItem(localizer: CarPlayLocalizer) -> CPListItem {
     let item = CPListItem(
       text: title,
-      detailText: audiCharging.map {
+      detailText: tariffNote.map {
         localizer.format("carplay.operator.detail.format", $0.price, detail)
       } ?? detail,
-      image: audiCharging == nil ? UIImage(systemName: "ev.charger") : UIImage(resource: .audiRings)
+      image: tariffNote.map { UIImage(resource: $0.logo) } ?? UIImage(systemName: "ev.charger")
     )
     item.accessoryType = .disclosureIndicator
     return item

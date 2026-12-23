@@ -7,33 +7,46 @@ import XCTest
 
 @MainActor
 final class ChargingAvailabilityTests: XCTestCase {
-  func testPhoneStacksAudiPriceUnderTheCountAtLargerTextSizes() throws {
-    let name = "Plenitude On The Road  S.r.l."
-    let note = try XCTUnwrap(AudiChargingNote(operatorName: name, locale: Locale(identifier: "de_DE")) {
+  private func note(_ name: String, locale: String = "de_DE") -> ChargingTariffNote? {
+    ChargingTariffNote(operatorName: name, locale: Locale(identifier: locale)) {
       NSLocalizedString($0, comment: "Charging tariff")
-    })
-    let metrics = ChargingOperatorMetrics(row: .init(
-      name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [], audiCharging: note))
-    func size(_ type: DynamicTypeSize, width: CGFloat) -> CGSize {
-      let host = UIHostingController(rootView: metrics.dynamicTypeSize(type))
-      return host.sizeThatFits(in: CGSize(width: width, height: 500))
     }
+  }
 
-    XCTAssertEqual(size(.large, width: 260).height, size(.large, width: 600).height)
-    let narrow = size(.accessibility1, width: 210)
-    XCTAssertLessThanOrEqual(narrow.width, 210)
-    XCTAssertGreaterThan(narrow.height, size(.accessibility1, width: 600).height)
+  func testPhoneStacksTariffUnderTheCountAtLargerTextSizes() throws {
+    for name in ["Plenitude On The Road  S.r.l.", "IONITY GmbH", "Fastned Deutschland GmbH & Co. KG"] {
+      let metrics = ChargingOperatorMetrics(row: .init(
+        name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [],
+        tariffNote: try XCTUnwrap(note(name))))
+      func size(_ type: DynamicTypeSize, width: CGFloat) -> CGSize {
+        let host = UIHostingController(rootView: metrics.dynamicTypeSize(type))
+        return host.sizeThatFits(in: CGSize(width: width, height: 500))
+      }
+
+      XCTAssertEqual(size(.large, width: 260).height, size(.large, width: 600).height)
+      let narrow = size(.accessibility1, width: 210)
+      XCTAssertLessThanOrEqual(narrow.width, 210)
+      XCTAssertGreaterThan(narrow.height, size(.accessibility1, width: 600).height)
+    }
+  }
+
+  func testEweGoPartnerPriceMatchesOnlyIonityAndFastned() throws {
+    for name in ["IONITY", "Ionity GmbH", "Fastned", "FASTNED Deutschland", "Fastned Deutschland GmbH & Co. KG"] {
+      let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.logo, .eweGoLogo)
+      XCTAssertEqual(display.price, "0,62 €/kWh")
+      XCTAssertEqual(display.label, "EWE Go · 0,62 €/kWh")
+    }
+    XCTAssertEqual(note("Fastned", locale: "en_US")?.label, "EWE Go · €0.62/kWh")
+    for other in ["EWE Go GmbH", "JET / IONITY", "ionity_ecomovement", "Fastned Partner", "Not Fastned"] {
+      XCTAssertNil(note(other), other)
+    }
   }
 
   func testAudiChargingNoteMatchesOnlyPlenitudeAndUsesLocalCurrencyFormatting() throws {
-    func note(_ name: String, locale: String = "de_DE") -> AudiChargingNote? {
-      AudiChargingNote(operatorName: name, locale: Locale(identifier: locale)) {
-        NSLocalizedString($0, comment: "Charging tariff")
-      }
-    }
-
     for name in ["Plenitude On The Road  S.r.l.", "PLENITUDE on the road SRL", "Plenitude On The Road", "Plenitude"] {
       let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.logo, .audiRings)
       XCTAssertEqual(display.price, "0,69 €/kWh")
       XCTAssertEqual(display.label, "Audi charging · 0,69 €/kWh")
     }
