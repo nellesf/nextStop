@@ -115,14 +115,20 @@ Show the number of qualifying charging points without an occupancy label.
 Opening status is added only from reliable explicit data.
 
 The iPhone and CarPlay operator rows show fixed personal tariff reminders.
-IONITY and Fastned display the [EWE Go](https://www.ewe-go.de/ladetarif/)
-logo and €0.62/kWh. Plenitude On The Road displays the Audi rings and
-€0.69/kWh. Each reminder belongs to one confirmed operator, including at a
-mixed stop. EWE Go's own row has no partner rate. Text summaries and
-VoiceOver name the tariff provider. The app bundles the black and yellow
-EWE Go logos from its tariff page for light and dark appearances. These
-reminders have no effect on filtering, order, counts or navigation. The
-app makes no network requests to check prices or contract eligibility.
+The app bundles the logos locally and matches each confirmed operator
+independently, even at mixed stops.
+
+| Operator | Tariff logo | Personal price |
+| --- | --- | --- |
+| Aral pulse, BP or BP Europa SE | [Aral pulse](https://www.aral.de/content/dam/aral/business-sites/de/global/retail/pdfs/aral-pulse/digital-aral-pulse-charging-guide-digital-de-2026.pdf.pdf) | €0.55/kWh |
+| EnBW or EnBW mobility+ | [EnBW](https://www.enbw.com/) | €0.54/kWh |
+| IONITY or Fastned | [EWE Go](https://www.ewe-go.de/ladetarif/) | €0.62/kWh |
+| Plenitude On The Road | Audi charging | €0.69/kWh |
+
+EWE Go's own row has no partner rate. Text summaries and VoiceOver name the
+tariff provider. These reminders have no effect on filtering, order, counts
+or navigation. The app makes no network requests to check prices or contract
+eligibility.
 
 ## Apple Maps actions
 

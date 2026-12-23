@@ -660,11 +660,13 @@ struct ChargingOperatorMetrics: View {
       .font(.caption.monospacedDigit())
       .foregroundStyle(.secondary)
     if let note = row.tariffNote {
+      let logo = UIImage(resource: note.logo)
+      // Scale from the 40 pt reference artwork and leave room for the price at large text sizes.
+      let scale = min(logoWidth / 40, 72 / logo.size.width)
       let tariff = HStack(spacing: 5) {
-        Image(note.logo)
+        Image(uiImage: logo)
           .resizable()
-          .scaledToFit()
-          .frame(width: logoWidth)
+          .frame(width: logo.size.width * scale, height: logo.size.height * scale)
         Text(verbatim: note.price)
           .font(.caption.weight(.semibold).monospacedDigit())
       }
@@ -676,6 +678,7 @@ struct ChargingOperatorMetrics: View {
           count
           tariff
         }
+        .fixedSize(horizontal: true, vertical: false)
         VStack(alignment: .leading, spacing: 4) {
           count
           tariff

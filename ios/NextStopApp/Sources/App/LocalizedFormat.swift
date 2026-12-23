@@ -13,6 +13,15 @@ struct ChargingTariffNote: Equatable, Sendable {
     let euroCentsPerKilowattHour: Int
     let labelFormat: String
     switch key {
+    case "aralpulse", "bp", "bpeuropase":
+      logo = .aralPulseLogo
+      euroCentsPerKilowattHour = 55
+      labelFormat = localize("ride.result.aral_pulse.format")
+    case "enbw", "enbwag", "enbwmobility", "enbwmobility+",
+      "enbwmobilityagundcokg", "enbwmobility+agundcokg", "enbwmobility+ag&cokg":
+      logo = .enbwLogo
+      euroCentsPerKilowattHour = 54
+      labelFormat = localize("ride.result.enbw.format")
     case "ionity", "ionitygmbh", "fastned", "fastneddeutschland", "fastneddeutschlandgmbh&cokg":
       logo = .eweGoLogo
       euroCentsPerKilowattHour = 62

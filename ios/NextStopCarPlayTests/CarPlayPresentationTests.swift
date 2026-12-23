@@ -11,7 +11,8 @@ final class CarPlayPresentationTests: XCTestCase {
 
   func testFriedbergShowsEweGoLogoAndPriceOnlyOnFastnedAndIonityRows() throws {
     let fastned = "Fastned Deutschland GmbH & Co. KG"
-    let counts = ["EnBW mobility+ AG und Co.KG": 2, fastned: 4, "IONITY GmbH": 16, "LEW Natur GmbH": 2]
+    let enbw = "EnBW mobility+ AG und Co.KG"
+    let counts = [enbw: 2, fastned: 4, "IONITY GmbH": 16, "LEW Natur GmbH": 2]
     let result = try makeResult(
       id: "10000000-0000-4000-8000-000000000001", name: "Friedberg",
       drivingMeters: 52_534, knownAvailable: 0, unknown: 24,
@@ -26,7 +27,7 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(point.title, "24 Ladepunkte")
     XCTAssertNil(point.summary)
     XCTAssertEqual(point.operators.map(\.name), result.operatorChargingPoints.map(\.name))
-    XCTAssertEqual(point.operators.filter { $0.tariffNote != nil }.map(\.name), [fastned, "IONITY GmbH"])
+    XCTAssertEqual(point.operators.filter { $0.tariffNote?.logo == .eweGoLogo }.map(\.name), [fastned, "IONITY GmbH"])
     for row in point.operators {
       let item = row.listItem(localizer: localizer)
       let count = try XCTUnwrap(counts[row.name])
@@ -37,9 +38,55 @@ final class CarPlayPresentationTests: XCTestCase {
         XCTAssertEqual(item.detailText, "0,62 €/kWh · \(count) Ladepunkte")
         XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
           "\(row.name) · \(count) Ladepunkte · EWE Go · 0,62 €/kWh"))
+      } else if row.name == enbw {
+        XCTAssertEqual(row.tariffNote?.logo, .enbwLogo)
+        XCTAssertNotNil(item.image)
+        XCTAssertEqual(item.detailText, "0,54 €/kWh · 2 Ladepunkte")
+        XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+          "\(enbw) · 2 Ladepunkte · EnBW · 0,54 €/kWh"))
       } else {
+        XCTAssertNil(row.tariffNote)
         XCTAssertEqual(item.detailText, "\(count) Ladepunkte")
       }
+    }
+  }
+
+  func testAralPulseAndBPRowsKeepTheirNavigationNamesAndSeparateEnBWPrice() throws {
+    let localizer = germanLocalizer()
+    let presenter = CarPlayPresenter(localizer: localizer)
+    for aral in ["Aral pulse", "BP", "BP Europa SE"] {
+      let result = try makeResult(
+        id: "10000000-0000-4000-8000-000000000001", name: "Mixed stop",
+        drivingMeters: 62_000, knownAvailable: 0, unknown: 12,
+        operators: [
+          try OperatorChargingPointSummary(name: aral, chargingPointCount: 6),
+          try OperatorChargingPointSummary(name: "EnBW", chargingPointCount: 4),
+          try OperatorChargingPointSummary(name: "BP Partner", chargingPointCount: 2),
+        ])
+      let outcome = RideCandidateSearchOutcome(
+        results: [result],
+        coverage: CandidateSearchCoverage(
+          status: .complete, activeSourceIDs: [], unavailableSourceIDs: [], projectionUpdatedAt: searchTime))
+      let point = try XCTUnwrap(presenter.results(outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
+      XCTAssertEqual(point.result, result)
+      XCTAssertEqual(point.operators.map(\.name), result.operatorChargingPoints.map(\.name))
+      XCTAssertEqual(point.title, "12 Ladepunkte")
+      XCTAssertNil(point.summary)
+      let row = try XCTUnwrap(point.operators.first { $0.name == aral })
+      XCTAssertEqual(row.tariffNote?.logo, .aralPulseLogo)
+      let item = row.listItem(localizer: localizer)
+      XCTAssertNotNil(item.image)
+      XCTAssertEqual(item.text, aral)
+      XCTAssertEqual(item.detailText, "0,55 €/kWh · 6 Ladepunkte")
+      XCTAssertEqual(item.accessoryType, .disclosureIndicator)
+      XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+        "\(aral) · 6 Ladepunkte · Aral pulse · 0,55 €/kWh"))
+      let enbw = try XCTUnwrap(point.operators.first { $0.name == "EnBW" })
+      XCTAssertEqual(enbw.tariffNote?.logo, .enbwLogo)
+      XCTAssertEqual(enbw.listItem(localizer: localizer).detailText, "0,54 €/kWh · 4 Ladepunkte")
+      let neighbour = try XCTUnwrap(point.operators.first { $0.name == "BP Partner" })
+      XCTAssertNil(neighbour.tariffNote)
+      XCTAssertEqual(neighbour.listItem(localizer: localizer).detailText, "2 Ladepunkte")
     }
   }
 
@@ -558,17 +605,28 @@ final class CarPlayPresentationTests: XCTestCase {
     )
     XCTAssertEqual(
       presentation.points[0].detailSummary,
-      "80 km Fahrstrecke\n7 passende Ladepunkte\nAral pulse · 0 frei gemeldet, 3 unbekannt · 3 Ladepunkte\nEnBW mobility+ · 2 frei gemeldet · 2 Ladepunkte\nIONITY · 0 frei gemeldet · 2 Ladepunkte · EWE Go · 0,62 €/kWh\n150 kW oder höher"
+      """
+      80 km Fahrstrecke
+      7 passende Ladepunkte
+      Aral pulse · 0 frei gemeldet, 3 unbekannt · 3 Ladepunkte · Aral pulse · 0,55 €/kWh
+      EnBW mobility+ · 2 frei gemeldet · 2 Ladepunkte · EnBW · 0,54 €/kWh
+      IONITY · 0 frei gemeldet · 2 Ladepunkte · EWE Go · 0,62 €/kWh
+      150 kW oder höher
+      """
     )
     XCTAssertEqual(presentation.points[0].restaurantActionTitle, "Zum Restaurant")
     XCTAssertEqual(
       presentation.points[0].operators,
       [
         CarPlayOperatorPresentation(
-          name: "Aral pulse", detail: "0 frei gemeldet, 3 unbekannt · 3 Ladepunkte"
+          name: "Aral pulse", detail: "0 frei gemeldet, 3 unbekannt · 3 Ladepunkte",
+          tariffNote: ChargingTariffNote(operatorName: "Aral pulse", locale: Locale(identifier: "de_DE"),
+            localize: germanLocalizer().text)
         ),
         CarPlayOperatorPresentation(
-          name: "EnBW mobility+", detail: "2 frei gemeldet · 2 Ladepunkte"
+          name: "EnBW mobility+", detail: "2 frei gemeldet · 2 Ladepunkte",
+          tariffNote: ChargingTariffNote(operatorName: "EnBW mobility+", locale: Locale(identifier: "de_DE"),
+            localize: germanLocalizer().text)
         ),
         CarPlayOperatorPresentation(
           name: "IONITY", detail: "0 frei gemeldet · 2 Ladepunkte",
@@ -617,7 +675,15 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(point.detailSubtitle, "Wohin möchtest du fahren?")
     XCTAssertEqual(
       point.detailSummary,
-      "109 km Fahrstrecke\n4 passende Ladepunkte\nAral pulse · 1 Ladepunkt\nEnBW mobility+ · 1 Ladepunkt\nIONITY · 1 Ladepunkt · EWE Go · 0,62 €/kWh\nTesla · 1 Ladepunkt\n150 kW oder höher"
+      """
+      109 km Fahrstrecke
+      4 passende Ladepunkte
+      Aral pulse · 1 Ladepunkt · Aral pulse · 0,55 €/kWh
+      EnBW mobility+ · 1 Ladepunkt · EnBW · 0,54 €/kWh
+      IONITY · 1 Ladepunkt · EWE Go · 0,62 €/kWh
+      Tesla · 1 Ladepunkt
+      150 kW oder höher
+      """
     )
     XCTAssertEqual(
       point.operators.map(\.name),
@@ -627,6 +693,7 @@ final class CarPlayPresentationTests: XCTestCase {
       point.operators.map(\.detail),
       Array(repeating: "1 Ladepunkt", count: 4)
     )
+    XCTAssertEqual(point.operators.map { $0.tariffNote?.logo }, [.aralPulseLogo, .enbwLogo, .eweGoLogo, nil])
     XCTAssertEqual(presentation.coverageMessage, "Ladedaten nicht aktuell")
   }
 
@@ -764,6 +831,8 @@ final class CarPlayPresentationTests: XCTestCase {
       "ride.result.price_per_kwh.format": "%@/kWh",
       "ride.result.audi_charging.format": "Audi charging · %@",
       "ride.result.ewe_go.format": "EWE Go · %@",
+      "ride.result.aral_pulse.format": "Aral pulse · %@",
+      "ride.result.enbw.format": "EnBW · %@",
       "ride.result.matching_charging_points.one": "%lld passender Ladepunkt",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",

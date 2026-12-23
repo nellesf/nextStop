@@ -14,7 +14,8 @@ final class ChargingAvailabilityTests: XCTestCase {
   }
 
   func testPhoneStacksTariffUnderTheCountAtLargerTextSizes() throws {
-    for name in ["Plenitude On The Road  S.r.l.", "IONITY GmbH", "Fastned Deutschland GmbH & Co. KG"] {
+    for name in ["Plenitude On The Road  S.r.l.", "IONITY GmbH", "Fastned Deutschland GmbH & Co. KG",
+      "Aral pulse", "BP Europa SE", "EnBW mobility+ AG und Co.KG"] {
       let metrics = ChargingOperatorMetrics(row: .init(
         name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [],
         tariffNote: try XCTUnwrap(note(name))))
@@ -23,10 +24,37 @@ final class ChargingAvailabilityTests: XCTestCase {
         return host.sizeThatFits(in: CGSize(width: width, height: 500))
       }
 
-      XCTAssertEqual(size(.large, width: 260).height, size(.large, width: 600).height)
+      XCTAssertEqual(size(.large, width: 260).height, size(.large, width: 600).height, name)
       let narrow = size(.accessibility1, width: 210)
       XCTAssertLessThanOrEqual(narrow.width, 210)
       XCTAssertGreaterThan(narrow.height, size(.accessibility1, width: 600).height)
+    }
+  }
+
+  func testAralPulsePriceCoversBPAndItsRegisteredName() throws {
+    for name in ["Aral pulse", "ARAL Pulse", "BP", "bp europa SE"] {
+      let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.logo, .aralPulseLogo)
+      XCTAssertEqual(display.price, "0,55 €/kWh")
+      XCTAssertEqual(display.label, "Aral pulse · 0,55 €/kWh")
+    }
+    XCTAssertEqual(note("BP", locale: "en_US")?.label, "Aral pulse · €0.55/kWh")
+    for other in ["BP Partner", "Aral pulse Partner", "Other BP Europa SE", "JET / BP"] {
+      XCTAssertNil(note(other), other)
+    }
+  }
+
+  func testEnBWPriceCoversExactMobilityNames() throws {
+    for name in ["ENBW", "EnBW AG", "EnBW mobility+", "EnBW mobility+ AG und Co.KG",
+      "EnBW mobility+ AG & Co. KG", "EnBW mobility AG und Co. KG"] {
+      let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.logo, .enbwLogo)
+      XCTAssertEqual(display.price, "0,54 €/kWh")
+      XCTAssertEqual(display.label, "EnBW · 0,54 €/kWh")
+    }
+    XCTAssertEqual(note("EnBW", locale: "en_US")?.label, "EnBW · €0.54/kWh")
+    for other in ["EnBW Partner GmbH", "JET / EnBW", "EnBW mobility+ Partner", "EWE Go"] {
+      XCTAssertNil(note(other), other)
     }
   }
 
