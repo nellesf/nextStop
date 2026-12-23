@@ -564,8 +564,9 @@ target, refresh signing assets, and run one integrated acceptance pass:
    current screen. Repeat one successful target to verify ride-local cache reuse.
    Relaunch and repeat with identical park evidence. Confirm zero charger
    searches for stored IDs, current driving distances and zero occupancy
-   requests, including on refresh. Open a charger to verify native ID resolution. Change a site or
-   carriageway to confirm a new bounded match. Keep restaurant lookup tap-only.
+   requests, including on refresh. Open a charger to verify native ID resolution.
+   Change a site or carriageway to confirm a new bounded match. Keep restaurant
+   lookup tap-only.
 7. Test a Swiss route with `ich-tanke-strom` and a German route with register
    data. The A9 towards Rostock also exercises complete EWE Go/EnBW inventories
    in Reichertshofen and IONITY at Köschinger Forst. At 300 kW verify six

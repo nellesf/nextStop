@@ -9,9 +9,11 @@ refresh timing is not an availability safeguard.
 This version disables occupancy lookup for every operator. Run only the
 scheduled static charging and restaurant imports. For charging inventory,
 verify the [German register](bundesnetzagentur-import.md), Swiss Locations
-pages and [atomic publication](#build-phases). Leave the live queues, provider
+pages and [atomic publication](#build-phases). Leave the live queues, status
 feeds and OpenAI pilot out of manual tests. Existing status observations and
-receipts can remain in storage. They must have no effect on a search.
+receipts must have no effect on a search. Follow the
+[Staging deployment guide](../../deploy/gcp-run/README.md#static-search-on-staging)
+to verify the configuration.
 
 1. Check that the search returns static EVSE totals with no availability
    context, live timestamps, voltage hints or power corrections. The
@@ -24,7 +26,7 @@ receipts can remain in storage. They must have no effect on a search.
 3. Once the static-only backend is on Staging, use the
    [historical simulator guide](historical-availability.md). Run both
    Munich West to Mönchengladbach profiles and compare the app with the
-   underlying static operator counts. The saved four-free minimum on the
+   underlying static operator counts. The saved minimum of four free points on the
    McDonald's profile must stay out of the ride. The runner's `--live` flag
    connects to Staging and MapKit only.
 
@@ -158,8 +160,8 @@ all retries and replacement candidates.
 **Historical only.** OpenAI research is disabled for all environments and
 test classes in this version. The following pilot instructions are inactive.
 
-Use the [Staging-only configuration and isolation procedure](../../deploy/gcp-run/README.md#optional-openai-pilot-on-staging).
-The default release sends zero model requests. Run local tests with
+The pilot used a separate Staging configuration.
+The default release sent zero model requests. Run local tests with
 `cd backend && node --import tsx --test tests/unit/preferred-*.test.ts tests/unit/site-status-task.test.ts`
 and the PostGIS integration suite. No secret is needed for either suite.
 Verify the iOS coordinator tests with simulated responses.

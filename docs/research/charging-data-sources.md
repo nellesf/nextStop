@@ -183,6 +183,9 @@ the adapter. The inventory is a discovery mechanism, not a single harmonized fee
 
 ## Prioritization strategy
 
+This historical roadmap predates the suspension of live occupancy searches.
+Only the German and Swiss static charging imports are active.
+
 1. Implement Bundesnetzagentur static ingestion to prove official bulk import,
    normalization, EVSE counting, unknown availability, PostGIS search, and source
    metadata on routes relevant to the initial German UI.
