@@ -73,7 +73,8 @@ source = {
     'runURL': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
     'device': 'iPhone 17 Pro with native external CarPlay display',
     'locale': 'de_DE',
-    'data': 'Example Leipzig profile seeded through the unchanged app persistence model by an opt-in hosted test in a fresh simulator store',
+    'data': 'Example profile seeded through the unchanged app persistence model by an opt-in hosted test in a fresh simulator store',
+    'profileFixture': os.environ.get('CARPLAY_FIXTURE', 'leipzig'),
     'profileFixtureSHA256': hashlib.sha256(pathlib.Path('scripts/carplay-capture/LayoutProfileRepositoryTests.swift').read_bytes()).hexdigest(),
     'signing': 'Xcode simulator ad-hoc signing with the app source entitlement file unchanged',
     'entitlementsStorage': 'Verified directly in the built executable __TEXT,__entitlements Mach-O section; the simulator ad-hoc code-signature entitlement dictionary is recorded separately and may be empty',
@@ -103,6 +104,7 @@ found = False
 for target in targets:
     if target.get('BlueprintName') == 'NextStopAppTests' or 'NextStopAppTests' in target.get('TestBundlePath', ''):
         target.setdefault('EnvironmentVariables', {})['NEXTSTOP_CARPLAY_CAPTURE'] = '1'
+        target['EnvironmentVariables']['NEXTSTOP_CARPLAY_FIXTURE'] = source['profileFixture']
         target['CommandLineArguments'] = ['-AppleLanguages', '(de)', '-AppleLocale', 'de_DE']
         target['TestLanguage'] = 'de'
         target['TestRegion'] = 'DE'

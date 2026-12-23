@@ -186,7 +186,8 @@ def capture_phase(state):
 app = Path("CarPlayDerivedData/Build/Products/Debug-iphonesimulator/NextStopApp.app")
 execute(["xcrun", "simctl", "install", DEVICE, str(app)], timeout=180)
 execute(["xcrun", "simctl", "privacy", DEVICE, "grant", "location-always", "de.nextstop.app"], timeout=180)
-execute(["xcrun", "simctl", "location", DEVICE, "set", "49.4521,11.0767"], timeout=180)
+origin = {"leipzig": "49.4521,11.0767", "jettingen": "48.147,11.48"}[os.environ.get("CARPLAY_FIXTURE", "leipzig")]
+execute(["xcrun", "simctl", "location", DEVICE, "set", origin], timeout=180)
 container = Path(execute(["xcrun", "simctl", "get_app_container", DEVICE, "de.nextstop.app", "data"], timeout=180))
 documents = container / "Documents"
 documents.mkdir(exist_ok=True)
@@ -301,7 +302,7 @@ with (OUTPUT / "profile-setup.log").open("w") as log:
         fixture = json.loads(fixture_path.read_text())
         (OUTPUT / "result-fixture.json").write_text(json.dumps(fixture, indent=2, ensure_ascii=False) + "\n")
         source.update({
-            "data": "Example EVSE counts and power supplied through the unchanged app dependency interfaces; real MapKit places, route calculation, driving distances, filtering and template presentation",
+            "data": fixture["fixtureType"] + "; production MapKit routing, place checks, filtering and template presentation",
             "fixture": fixture,
             "configuration": {
                 "id": os.environ["CARPLAY_CONFIGURATION"],

@@ -42,6 +42,14 @@ These are separate choices, not commands to dispatch together. Use
 `-f mode=discover` only when controls or the runner image changed; preserve its
 `carplay-layout-discovery` artifact before adapting the configurator.
 
+For the mixed tariff list, dispatch the layout workflow on a branch containing
+the Jettingen fixture with `-f mode=matrix -f configuration=wide-1280-2x
+-f fixture=jettingen -f app_ref=FULL_APP_SHA`. The default remains Leipzig.
+The Jettingen example uses the public Munich West origin, a Stuttgart profile and
+five operator sites from the A8 regression. The counts are test inputs. MapKit
+resolves the restaurant and checks the operators. Verify the three EWE Go logos
+and prices visually in `carplay-charging-places.png` alongside the hosted row checks.
+
 For a Python/workflow-only correction, layout now accepts optional verified reuse:
 `app_ref` (the full original app commit), `reuse_artifact_id` (an exact artifact ID
 from this repository), and `reuse_sha256` (the build archive digest). Both reuse

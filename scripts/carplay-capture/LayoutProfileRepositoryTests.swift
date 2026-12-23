@@ -95,6 +95,9 @@ final class ProfileRepositoryTests: XCTestCase {
 }
 
 #if targetEnvironment(simulator)
+  private let captureJettingen =
+    ProcessInfo.processInfo.environment["NEXTSTOP_CARPLAY_FIXTURE"] == "jettingen"
+
   private struct CarPlayLayoutCaptureFailure: Error, CustomStringConvertible {
     let description: String
   }
@@ -197,9 +200,19 @@ final class ProfileRepositoryTests: XCTestCase {
       try await wait("CarPlay charging-provider selection") {
         (controller.topTemplate as? CPListTemplate)?.title == "Ladeanbieter"
       }
+      if captureJettingen {
+        let list = try XCTUnwrap(controller.topTemplate as? CPListTemplate)
+        for (name, price) in [
+          ("Allego GmbH", "0,62"), ("EWE Go GmbH", "0,52"), ("Shell Deutschland GmbH", "0,62"),
+        ] {
+          let row = try item(named: name, in: list)
+          XCTAssertNotNil(row.image)
+          XCTAssertTrue(row.detailText?.hasPrefix(price) == true, name)
+        }
+      }
       try await phase(
         "carplay-charging-places", display: "external", file: "carplay-charging-places.png",
-        expected: ["Ladeanbieter", "Ladepunkte"])
+        expected: captureJettingen ? ["Ladeanbieter", "Allego", "EWE Go"] : ["Ladeanbieter", "Ladepunkte"])
 
       try writeState(["phase": "complete", "screenshots": screenshotCount])
       withExtendedLifetime(container) {}
@@ -213,6 +226,17 @@ final class ProfileRepositoryTests: XCTestCase {
 
     private func exampleProfile() throws -> UserProfile {
       let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+      if captureJettingen {
+        return try UserProfile(
+          id: UUID(uuidString: "38F4BAFD-782B-4766-86BD-1B4F5ED6A6F5")!, name: "Stuttgart",
+          destination: SavedDestination(
+            displayName: "Stuttgart", coordinate: Coordinate(latitude: 48.7758, longitude: 9.1829),
+            displayAddress: "Stuttgart, Deutschland"),
+          criteria: RideCriteria(
+            distanceRange: .kilometers50To100, minimumChargingPoints: .two,
+            minimumPower: .threeHundred, foodChain: .mcdonalds),
+          createdAt: timestamp, updatedAt: timestamp)
+      }
       return try UserProfile(
         id: UUID(uuidString: "B7303CD0-6EC3-4D25-8FD2-61F8CEDDCA00")!, name: "Leipzig",
         destination: SavedDestination(
@@ -389,7 +413,12 @@ final class ProfileRepositoryTests: XCTestCase {
   private final class CarPlayLayoutCandidatePageFixture: CandidatePageSearching {
     private struct DiscoveredPlace {
       let restaurant: MKMapItem
-      let charger: MKMapItem
+      let name: String
+      let coordinate: Coordinate
+      let address: ChargingLocationAddress
+      let count: Int
+      let recordID: String
+      let metadata: [String: Any]
       let id: UUID
     }
 
@@ -406,23 +435,25 @@ final class ProfileRepositoryTests: XCTestCase {
 
     func search(request: RouteSearchRequest) async throws -> CandidateSearchPage {
       if discovered.isEmpty { try await discoverPlaces() }
-      let origin = try Coordinate(latitude: 49.4521, longitude: 11.0767)
+      let origin = try captureJettingen
+        ? Coordinate(latitude: 48.147, longitude: 11.48)
+        : Coordinate(latitude: 49.4521, longitude: 11.0767)
       let routeStart = try XCTUnwrap(request.route.coordinates.first)
       guard distance(origin, routeStart) < 1_000 else {
         throw CarPlayLayoutCaptureFailure(
-          description: "The real route does not start at the Nürnberg example location.")
+          description: "The real route does not start at the selected example location.")
       }
       var candidates: [BackendCandidate] = []
       var pageMetadata: [[String: Any]] = []
       for place in discovered {
-        let chargerCoordinate = try coordinate(place.charger)
+        let chargerCoordinate = place.coordinate
         let restaurantCoordinate = try coordinate(place.restaurant)
         let corridorDistance = distanceToRoute(chargerCoordinate, route: request.route)
         let foodDistance = distance(chargerCoordinate, restaurantCoordinate)
         // Leave a margin for integer rounding and the spherical corridor metric;
         // no borderline point is admitted to the production 5 km / 500 m filters.
         guard corridorDistance < 4_500, foodDistance < 490 else { continue }
-        let name = place.charger.name ?? "EV charging"
+        let name = place.name
         let restaurantID = stablePlaceID(place.restaurant)
         let food = try FoodPOI(
           id: restaurantID, applePlaceIdentifier: applePlaceID(place.restaurant), chain: .mcdonalds,
@@ -430,22 +461,18 @@ final class ProfileRepositoryTests: XCTestCase {
           distanceFromPark: Meters(Int(foodDistance.rounded(.up))), openingStatus: .unknown)
         let lookup = try ChargingLocationLookup(
           id: place.id, operatorName: name, coordinate: chargerCoordinate,
-          address: ChargingLocationAddress(
-            street: place.charger.placemark.thoroughfare,
-            houseNumber: place.charger.placemark.subThoroughfare,
-            postalCode: place.charger.placemark.postalCode,
-            city: place.charger.placemark.locality))
+          address: place.address)
         let park = try ChargingPark(
           id: place.id, name: name, coordinate: chargerCoordinate,
           navigationCoordinate: chargerCoordinate,
-          operatorChargingPoints: [OperatorChargingPointSummary(name: name, chargingPointCount: 8)],
-          chargingPointCount: 8,
+          operatorChargingPoints: [OperatorChargingPointSummary(name: name, chargingPointCount: place.count)],
+          chargingPointCount: place.count,
           availability: ParkAvailability(
-            knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: 8, totalCount: 8),
-          maximumPower: Kilowatts(150),
+            knownAvailableCount: 0, knownUnavailableCount: 0, unknownCount: place.count, totalCount: place.count),
+          maximumPower: Kilowatts(captureJettingen ? 300 : 150),
           sourceReferences: [
             DataSourceReference(
-              sourceID: "website_example_fixture", sourceRecordID: stablePlaceID(place.charger),
+              sourceID: "website_example_fixture", sourceRecordID: place.recordID,
               qualityTier: .community, observedAt: nil, fetchedAt: fetchedAt)
           ], locationLookups: [lookup])
         // The fixed public origin is within 1 km of the MapKit route's snapped
@@ -456,10 +483,10 @@ final class ProfileRepositoryTests: XCTestCase {
             park: park, distanceFromRoute: Meters(Int(corridorDistance.rounded(.up))),
             straightLineLowerBound: Meters(lowerBound), foodPOIs: [food]))
         pageMetadata.append([
-          "parkID": place.id.uuidString, "charger": describe(place.charger),
+          "parkID": place.id.uuidString, "charger": place.metadata,
           "restaurant": describe(place.restaurant), "distanceFromRouteMeters": corridorDistance,
           "restaurantDistanceMeters": foodDistance,
-          "exampleChargingPoints": 8, "exampleMinimumPowerKilowatts": 150,
+          "exampleChargingPoints": place.count, "exampleMinimumPowerKilowatts": park.maximumPower.value,
           "availability": "unknown",
         ])
       }
@@ -501,12 +528,17 @@ final class ProfileRepositoryTests: XCTestCase {
 
     func writeMetadata() throws {
       let value: [String: Any] = [
-        "fixtureType": "Provider-only example EVSE counts and power at live MapKit places",
+        "fixtureType": captureJettingen
+          ? "Jettingen-Scheppach operator examples from the public A8McDonalds regression, 2026-12-23"
+          : "Provider-only example EVSE counts and power at live MapKit places",
         "sourceCode":
           "Unchanged app UI, CarPlay templates, search coordinator, filters and MapKit routing",
-        "exampleValues": ["chargingPointsPerAppleChargingPlace": 8, "powerKilowatts": 150],
+        "exampleValues": captureJettingen
+          ? ["powerKilowatts": 300] : ["chargingPointsPerAppleChargingPlace": 8, "powerKilowatts": 150],
         "availability": "Unknown; no live availability claim",
-        "locationNamesAndCoordinates": "Queried from Apple MapKit during this run",
+        "locationNamesAndCoordinates": captureJettingen
+          ? "Fixed public operator sites, restaurant queried from MapKit during capture"
+          : "Queried from Apple MapKit during this run",
         "drivingDistances": "Calculated by unchanged MapKit routing; never fixture values",
         "sourceID": "website_example_fixture",
         "fetchedAt": ISO8601DateFormatter().string(from: fetchedAt),
@@ -524,6 +556,10 @@ final class ProfileRepositoryTests: XCTestCase {
     }
 
     private func discoverPlaces() async throws {
+      if captureJettingen {
+        try await discoverJettingen()
+        return
+      }
       let towns: [(String, CLLocationCoordinate2D)] = [
         ("Pegnitz", CLLocationCoordinate2D(latitude: 49.7548, longitude: 11.5374)),
         ("Bayreuth", CLLocationCoordinate2D(latitude: 49.9456, longitude: 11.5713)),
@@ -563,13 +599,54 @@ final class ProfileRepositoryTests: XCTestCase {
           }
           for charger in chargers.prefix(2) {
             guard seenChargers.insert(stablePlaceID(charger)).inserted else { continue }
-            discovered.append(DiscoveredPlace(restaurant: restaurant, charger: charger, id: UUID()))
+            discovered.append(DiscoveredPlace(
+              restaurant: restaurant, name: charger.name ?? "EV charging",
+              coordinate: try coordinate(charger),
+              address: ChargingLocationAddress(
+                street: charger.placemark.thoroughfare, houseNumber: charger.placemark.subThoroughfare,
+                postalCode: charger.placemark.postalCode, city: charger.placemark.locality),
+              count: 8, recordID: stablePlaceID(charger), metadata: describe(charger), id: UUID()))
           }
         }
       }
       guard !discovered.isEmpty else {
         throw CarPlayLayoutCaptureFailure(
           description: "MapKit returned no McDonald's/EV-charger pair within 500 m.")
+      }
+    }
+
+    // Keep tariff labels and logo selection entirely in the app. Supply only the public
+    // charging sites; the production search still checks the operators against Apple Maps.
+    private func discoverJettingen() async throws {
+      let sites = [
+        ("Allego GmbH", 4, "10", 48.410995, 10.439825),
+        ("EWE Go GmbH", 2, "12", 48.411886, 10.440582),
+        ("EnBW mobility+ AG und Co.KG", 8, "5", 48.412052, 10.440793),
+        ("IONITY GmbH", 18, "10", 48.412310, 10.440169),
+        ("Shell Deutschland GmbH", 6, "10", 48.411840, 10.441098),
+      ]
+      let center = CLLocation(latitude: 48.411886, longitude: 10.440582)
+      let query = "McDonald's Jettingen-Scheppach"
+      let request = MKLocalSearch.Request()
+      request.naturalLanguageQuery = query
+      request.region = MKCoordinateRegion(
+        center: center.coordinate, latitudinalMeters: 1_000, longitudinalMeters: 1_000)
+      request.resultTypes = .pointOfInterest
+      let places = try await searchPlaces(
+        MKLocalSearch(request: request), query: query, kind: "restaurant")
+      let restaurant = try XCTUnwrap(places.first {
+        ($0.name ?? "").lowercased().filter(\.isLetter).contains("mcdonald")
+          && location($0).distance(from: center) < 300
+      })
+      for (name, count, number, latitude, longitude) in sites {
+        discovered.append(DiscoveredPlace(
+          restaurant: restaurant, name: name,
+          coordinate: try Coordinate(latitude: latitude, longitude: longitude),
+          address: ChargingLocationAddress(
+            street: "Robert-Bosch-Straße", houseNumber: number, postalCode: "89343",
+            city: "Jettingen-Scheppach"),
+          count: count, recordID: "jettingen-\(name)",
+          metadata: ["name": name, "latitude": latitude, "longitude": longitude], id: UUID()))
       }
     }
 

@@ -12,6 +12,11 @@ on:
         description: Configuration id from display-configurations.json, or all
         type: string
         default: all
+      fixture:
+        description: Example route and charging data for the layout capture
+        type: choice
+        options: [leipzig, jettingen]
+        default: leipzig
       app_ref:
         description: Optional full app commit SHA; required for build reuse
         type: string
@@ -109,6 +114,7 @@ jobs:
       CARPLAY_HEIGHT: ${{ matrix.height }}
       CARPLAY_SCALE: ${{ matrix.scale }}
       CARPLAY_APP_COMMIT: ${{ needs.configurations.outputs.app_ref }}
+      CARPLAY_FIXTURE: ${{ inputs.fixture }}
     steps:
       - uses: actions/checkout@v7
       - name: Connect the disposable native display
