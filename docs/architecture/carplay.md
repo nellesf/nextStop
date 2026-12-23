@@ -124,6 +124,7 @@ independently, even at mixed stops.
 | EnBW or EnBW mobility+ | [EnBW](https://www.enbw.com/) | €0.54/kWh |
 | EWE Go | [EWE Go](https://www.ewe-go.de/ladetarif/) | €0.52/kWh |
 | IONITY, Fastned, Shell Recharge or Allego | [EWE Go](https://www.ewe-go.de/ladetarif/) | €0.62/kWh |
+| JET, JET Strom or JET Tankstellen Deutschland GmbH | [JET](https://www.jet.de/assets/images/2022_2/jet-logo-alone-header.svg) on [JET yellow](https://www.jet.de/assets/favicon/apple-icon-180x180.png) | €0.49/kWh |
 | Plenitude On The Road | Audi charging | €0.69/kWh |
 
 Each row uses the rate for that operator, even if several rows show the same

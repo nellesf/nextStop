@@ -90,6 +90,40 @@ final class CarPlayPresentationTests: XCTestCase {
     }
   }
 
+  func testJETLogoAndPriceStayWithJETRowsAndPreserveNavigationNames() throws {
+    let localizer = germanLocalizer()
+    let presenter = CarPlayPresenter(localizer: localizer)
+    for name in ["JET", "JET Strom", "JET Tankstellen Deutschland GmbH"] {
+      let result = try makeResult(
+        id: "10000000-0000-4000-8000-000000000001", name: "Mixed stop",
+        drivingMeters: 62_000, knownAvailable: 0, unknown: 10,
+        operators: [
+          try OperatorChargingPointSummary(name: name, chargingPointCount: 8),
+          try OperatorChargingPointSummary(name: "JET Partner", chargingPointCount: 2),
+        ])
+      let outcome = RideCandidateSearchOutcome(
+        results: [result],
+        coverage: CandidateSearchCoverage(
+          status: .complete, activeSourceIDs: [], unavailableSourceIDs: [], projectionUpdatedAt: searchTime))
+      let point = try XCTUnwrap(presenter.results(outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
+      XCTAssertEqual(point.result, result)
+      XCTAssertEqual(point.title, "10 Ladepunkte")
+      XCTAssertEqual(point.operators.map(\.name), result.operatorChargingPoints.map(\.name))
+      let jet = try XCTUnwrap(point.operators.first { $0.name == name })
+      XCTAssertEqual(jet.tariffNote?.logo, .jetLogo)
+      let item = jet.listItem(localizer: localizer)
+      XCTAssertNotNil(item.image)
+      XCTAssertEqual(item.text, name)
+      XCTAssertEqual(item.detailText, "0,49 €/kWh · 8 Ladepunkte")
+      XCTAssertEqual(item.accessoryType, .disclosureIndicator)
+      XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+        "\(name) · 8 Ladepunkte · JET · 0,49 €/kWh"))
+      let neighbour = try XCTUnwrap(point.operators.first { $0.name == "JET Partner" })
+      XCTAssertNil(neighbour.tariffNote)
+      XCTAssertEqual(neighbour.listItem(localizer: localizer).detailText, "2 Ladepunkte")
+    }
+  }
+
   func testJettingenSeparatesEweGoAndPartnerPricesWithoutRenamingOperators() throws {
     let localizer = germanLocalizer()
     let presenter = CarPlayPresenter(localizer: localizer)
@@ -870,6 +904,7 @@ final class CarPlayPresentationTests: XCTestCase {
       "ride.result.ewe_go.format": "EWE Go · %@",
       "ride.result.aral_pulse.format": "Aral pulse · %@",
       "ride.result.enbw.format": "EnBW · %@",
+      "ride.result.jet.format": "JET · %@",
       "ride.result.matching_charging_points.one": "%lld passender Ladepunkt",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",

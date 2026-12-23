@@ -139,6 +139,7 @@
 "ride.result.aral_pulse.format" = "Aral pulse · %@";
 "ride.result.enbw.format" = "EnBW · %@";
 "ride.result.ewe_go.format" = "EWE Go · %@";
+"ride.result.jet.format" = "JET · %@";
 "ride.result.rank.accessibility.format" = "Treffer %lld";
 "ride.results.attribution" = "Ladedaten: bundesnetzagentur.de · CC BY 4.0 sowie Bundesamt für Energie BFE · ich-tanke-strom.ch";
 "ride.results.count.one" = "%lld Treffer";

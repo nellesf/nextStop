@@ -16,7 +16,7 @@ final class ChargingAvailabilityTests: XCTestCase {
   func testPhoneStacksTariffUnderTheCountAtLargerTextSizes() throws {
     for name in ["Plenitude On The Road  S.r.l.", "IONITY GmbH", "Fastned Deutschland GmbH & Co. KG",
       "Aral pulse", "BP Europa SE", "EnBW mobility+ AG und Co.KG",
-      "EWE Go GmbH", "Shell Deutschland GmbH", "Allego GmbH"] {
+      "EWE Go GmbH", "Shell Deutschland GmbH", "Allego GmbH", "JET Tankstellen Deutschland GmbH"] {
       let metrics = ChargingOperatorMetrics(row: .init(
         name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [],
         tariffNote: try XCTUnwrap(note(name))))
@@ -55,6 +55,19 @@ final class ChargingAvailabilityTests: XCTestCase {
     }
     XCTAssertEqual(note("EnBW", locale: "en_US")?.label, "EnBW · €0.54/kWh")
     for other in ["EnBW Partner GmbH", "JET / EnBW", "EnBW mobility+ Partner"] {
+      XCTAssertNil(note(other), other)
+    }
+  }
+
+  func testJETPriceMatchesOnlyConfirmedOperatorNames() throws {
+    for name in ["JET", "JET Strom", "JET Tankstellen Deutschland GmbH", " jet  strom "] {
+      let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.logo, .jetLogo)
+      XCTAssertEqual(display.price, "0,49 €/kWh")
+      XCTAssertEqual(display.label, "JET · 0,49 €/kWh")
+    }
+    XCTAssertEqual(note("JET", locale: "en_US")?.label, "JET · €0.49/kWh")
+    for other in ["JET Partner", "Jettingen", "JET / EWE Go", "Other JET Strom"] {
       XCTAssertNil(note(other), other)
     }
   }
