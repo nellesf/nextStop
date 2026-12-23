@@ -1,11 +1,48 @@
 import Foundation
 import NextStopCore
+import SwiftUI
 import XCTest
 
 @testable import NextStopApp
 
 @MainActor
 final class ChargingAvailabilityTests: XCTestCase {
+  func testPhoneStacksAudiPriceUnderTheCountAtLargerTextSizes() throws {
+    let name = "Plenitude On The Road  S.r.l."
+    let note = try XCTUnwrap(AudiChargingNote(operatorName: name, locale: Locale(identifier: "de_DE")) {
+      NSLocalizedString($0, comment: "Charging tariff")
+    })
+    let metrics = ChargingOperatorMetrics(row: .init(
+      name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [], audiCharging: note))
+    func size(_ type: DynamicTypeSize, width: CGFloat) -> CGSize {
+      let host = UIHostingController(rootView: metrics.dynamicTypeSize(type))
+      return host.sizeThatFits(in: CGSize(width: width, height: 500))
+    }
+
+    XCTAssertEqual(size(.large, width: 260).height, size(.large, width: 600).height)
+    let narrow = size(.accessibility1, width: 210)
+    XCTAssertLessThanOrEqual(narrow.width, 210)
+    XCTAssertGreaterThan(narrow.height, size(.accessibility1, width: 600).height)
+  }
+
+  func testAudiChargingNoteMatchesOnlyPlenitudeAndUsesLocalCurrencyFormatting() throws {
+    func note(_ name: String, locale: String = "de_DE") -> AudiChargingNote? {
+      AudiChargingNote(operatorName: name, locale: Locale(identifier: locale)) {
+        NSLocalizedString($0, comment: "Charging tariff")
+      }
+    }
+
+    for name in ["Plenitude On The Road  S.r.l.", "PLENITUDE on the road SRL", "Plenitude On The Road", "Plenitude"] {
+      let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.price, "0,69 €/kWh")
+      XCTAssertEqual(display.label, "Audi charging · 0,69 €/kWh")
+    }
+    XCTAssertEqual(note("Plenitude", locale: "en_US")?.price, "€0.69/kWh")
+    for other in ["Plenitude On The Road Partner", "Not Plenitude", "POTR", "Be Charge", "EWE Go GmbH"] {
+      XCTAssertNil(note(other), other)
+    }
+  }
+
   func testOlderSourceReportShowsOnlyTheReportedCount() throws {
     let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
     let reading = try ParkAvailability(knownAvailableCount: 7, knownUnavailableCount: 1,

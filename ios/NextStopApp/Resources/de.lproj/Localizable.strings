@@ -134,6 +134,8 @@
 "ride.result.apple_place.no_match.title" = "Keine Apple-Details gefunden";
 "ride.result.apple_place.no_match.format" = "Für %@ wurde kein eindeutiger Apple-Karten-Eintrag gefunden.";
 "ride.result.operators" = "Ladeanbieter";
+"ride.result.price_per_kwh.format" = "%@/kWh";
+"ride.result.audi_charging.format" = "Audi charging · %@";
 "ride.result.rank.accessibility.format" = "Treffer %lld";
 "ride.results.attribution" = "Ladedaten: bundesnetzagentur.de · CC BY 4.0 sowie Bundesamt für Energie BFE · ich-tanke-strom.ch";
 "ride.results.count.one" = "%lld Treffer";

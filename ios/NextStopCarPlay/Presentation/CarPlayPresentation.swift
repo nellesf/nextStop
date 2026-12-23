@@ -76,6 +76,7 @@ struct CarPlayOperatorPresentation: Equatable, Sendable {
   let name: String
   let detail: String
   var voltageHint: String? = nil
+  var audiCharging: AudiChargingNote? = nil
 
   /// Keep the exact operator name for navigation and the status line uncluttered.
   var title: String { LocalizedFormat.withVoltageHint(name, hint: voltageHint) }
@@ -221,7 +222,8 @@ struct CarPlayPresenter {
       return CarPlayOperatorPresentation(
         name: chargingOperator.name,
         detail: chargingOperator.status.map { localizer.format("carplay.operator.detail.format", $0, total) } ?? total,
-        voltageHint: chargingOperator.voltageHint
+        voltageHint: chargingOperator.voltageHint,
+        audiCharging: chargingOperator.audiCharging
       )
     }
   }
@@ -275,8 +277,10 @@ struct CarPlayPresenter {
     let matchingChargingPoints = LocalizedFormat.matchingChargingPoints(
       total, locale: localizer.locale, localize: localizer.text)
     let rows = operators(in: points)
-    let operatorSummary = rows.map {
-      localizer.format("carplay.result.operator.format", $0.title, $0.detail)
+    let operatorSummary = rows.map { row in
+      let summary = localizer.format("carplay.result.operator.format", row.title, row.detail)
+      guard let note = row.audiCharging else { return summary }
+      return localizer.format("carplay.operator.detail.format", summary, note.label)
     }
     .joined(separator: "\n")
     let detailSummary = [

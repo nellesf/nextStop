@@ -554,9 +554,7 @@ struct RidePreparationView: View {
         Text(chargingOperator.name)
           .font(.subheadline.weight(.semibold))
 
-        Text(verbatim: chargingOperator.chargingPointLabel)
-          .font(.caption.monospacedDigit())
-          .foregroundStyle(.secondary)
+        ChargingOperatorMetrics(row: chargingOperator)
 
         if let status = chargingOperator.status {
           if chargingOperator.citations.isEmpty {
@@ -649,6 +647,42 @@ struct RidePreparationView: View {
       }
       .buttonStyle(.borderedProminent)
       .foregroundStyle(.black)
+    }
+  }
+}
+
+struct ChargingOperatorMetrics: View {
+  let row: ChargingPointPresentation.OperatorRow
+  @ScaledMetric(relativeTo: .caption) private var ringsHeight: CGFloat = 12
+
+  var body: some View {
+    let count = Text(verbatim: row.chargingPointLabel)
+      .font(.caption.monospacedDigit())
+      .foregroundStyle(.secondary)
+    if let note = row.audiCharging {
+      let tariff = HStack(spacing: 5) {
+        Image(.audiRings)
+          .resizable()
+          .scaledToFit()
+          .frame(height: ringsHeight)
+        Text(verbatim: note.price)
+          .font(.caption.weight(.semibold).monospacedDigit())
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(verbatim: note.label))
+
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          count
+          tariff
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          count
+          tariff
+        }
+      }
+    } else {
+      count
     }
   }
 }

@@ -6,6 +6,21 @@ import NextStopCore
 import SwiftData
 import UIKit
 
+extension CarPlayOperatorPresentation {
+  @MainActor
+  func listItem(localizer: CarPlayLocalizer) -> CPListItem {
+    let item = CPListItem(
+      text: title,
+      detailText: audiCharging.map {
+        localizer.format("carplay.operator.detail.format", $0.price, detail)
+      } ?? detail,
+      image: audiCharging == nil ? UIImage(systemName: "ev.charger") : UIImage(resource: .audiRings)
+    )
+    item.accessoryType = .disclosureIndicator
+    return item
+  }
+}
+
 @MainActor
 final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate,
   NextStopSceneDependencyReceiving
@@ -944,12 +959,7 @@ final class NextStopCarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDe
     let pageSize = max(1, CPListTemplate.maximumItemCount)
     let page = operators.dropFirst(offset).prefix(pageSize)
     let items = page.map { chargingOperator in
-      let item = CPListItem(
-        text: chargingOperator.title,
-        detailText: chargingOperator.detail,
-        image: UIImage(systemName: "ev.charger")
-      )
-      item.accessoryType = .disclosureIndicator
+      let item = chargingOperator.listItem(localizer: localizer)
       item.handler = { [weak self, weak template] _, completion in
         guard let self, let template else {
           completion()

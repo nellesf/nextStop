@@ -9,6 +9,40 @@ import XCTest
 final class CarPlayPresentationTests: XCTestCase {
   private let searchTime = Date(timeIntervalSince1970: 0)
 
+  func testOnlyPlenitudeShowsAudiChargingInMixedStopAndKeepsNavigationIdentity() throws {
+    let name = "Plenitude On The Road  S.r.l."
+    let result = try makeResult(
+      id: "10000000-0000-4000-8000-000000000001", name: "Gersthofen",
+      drivingMeters: 60_545, knownAvailable: 0, unknown: 12,
+      operators: [
+        try OperatorChargingPointSummary(name: "EWE Go GmbH", chargingPointCount: 4),
+        try OperatorChargingPointSummary(name: name, chargingPointCount: 8),
+      ])
+    let outcome = RideCandidateSearchOutcome(
+      results: [result],
+      coverage: CandidateSearchCoverage(
+        status: .complete, activeSourceIDs: [], unavailableSourceIDs: [],
+        projectionUpdatedAt: searchTime))
+    let localizer = germanLocalizer()
+    let point = try XCTUnwrap(CarPlayPresenter(localizer: localizer).results(
+      outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
+    XCTAssertEqual(point.title, "12 Ladepunkte")
+    XCTAssertEqual(point.subtitle, "61 km Fahrstrecke")
+    XCTAssertNil(point.summary)
+    XCTAssertEqual(point.result, result)
+    XCTAssertEqual(point.operators.map(\.name), ["EWE Go GmbH", name])
+    let neighbour = point.operators[0]
+    XCTAssertNil(neighbour.audiCharging)
+    XCTAssertEqual(neighbour.listItem(localizer: localizer).detailText, "4 Ladepunkte")
+    let item = point.operators[1].listItem(localizer: localizer)
+    XCTAssertEqual(item.text, name)
+    XCTAssertEqual(item.detailText, "0,69 €/kWh · 8 Ladepunkte")
+    XCTAssertNotNil(item.image)
+    XCTAssertEqual(item.accessoryType, .disclosureIndicator)
+    XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+      "\(name) · 8 Ladepunkte · Audi charging · 0,69 €/kWh"))
+  }
+
   func testResultsAndOperatorListStayFixedUntilAnotherSearchCompletes() throws {
     let result = try makeResult(
       id: "10000000-0000-4000-8000-000000000001", name: "Synthetic park",
@@ -691,6 +725,8 @@ final class CarPlayPresentationTests: XCTestCase {
       "carplay.result.operators.action": "Ladeanbieter",
       "carplay.result.restaurant.action": "Zum Restaurant",
       "carplay.operator.detail.format": "%@ · %@",
+      "ride.result.price_per_kwh.format": "%@/kWh",
+      "ride.result.audi_charging.format": "Audi charging · %@",
       "ride.result.matching_charging_points.one": "%lld passender Ladepunkt",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",

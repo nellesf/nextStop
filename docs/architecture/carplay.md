@@ -114,6 +114,14 @@ a custom vehicle UI.
 Show the number of qualifying charging points without an occupancy label.
 Opening status is added only from reliable explicit data.
 
+The iPhone and CarPlay operator rows show the Audi rings and a fixed personal
+Audi charging reminder of €0.69/kWh for Plenitude On The Road. The app matches
+the confirmed operator name, including the register's S.r.l. suffix. In a
+mixed stop, other operators keep their own rows without the reminder. Text
+summaries and VoiceOver name Audi charging. The reminder uses no network
+requests, makes no claim about current prices or contract eligibility and has
+no effect on filtering, order, counts or navigation.
+
 ## Apple Maps actions
 
 Without a restaurant filter, selecting a result immediately opens its operator

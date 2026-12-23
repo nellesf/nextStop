@@ -1,6 +1,24 @@
 import Foundation
 import NextStopCore
 
+/// Personal display note only. Never infer a price from a park, neighbour or roaming match.
+struct AudiChargingNote: Equatable, Sendable {
+  private static let euroCentsPerKilowattHour = 69
+  let price: String
+  let label: String
+
+  init?(operatorName: String, locale: Locale, localize: (String) -> String) {
+    let key = operatorName.lowercased().filter { !$0.isWhitespace && $0 != "." }
+    guard ["plenitude", "plenitudeontheroad", "plenitudeontheroadsrl"].contains(key) else {
+      return nil
+    }
+    let euros = Decimal(Self.euroCentsPerKilowattHour) / 100
+    let amount = euros.formatted(.currency(code: "EUR").locale(locale))
+    price = String(format: localize("ride.result.price_per_kwh.format"), locale: locale, amount)
+    label = String(format: localize("ride.result.audi_charging.format"), locale: locale, price)
+  }
+}
+
 /// One presentation snapshot for the operator rows and their park or restaurant total.
 /// Search and navigation keep the original counts.
 struct ChargingPointPresentation {
@@ -26,6 +44,7 @@ struct ChargingPointPresentation {
     let voltageHint: String?
     let status: String?
     let citations: [Citation]
+    let audiCharging: AudiChargingNote?
 
     var chargingPointLabel: String {
       LocalizedFormat.withVoltageHint(
@@ -40,11 +59,12 @@ struct ChargingPointPresentation {
 
   /// Always display all confirmed points for a static search. An older backend
   /// may still embed partial availability in the original candidate page.
-  private init(staticResult result: RouteSearchResult) {
+  private init(staticResult result: RouteSearchResult, locale: Locale, localize: (String) -> String) {
     operators = result.operatorChargingPoints.map {
       OperatorRow(
         name: $0.name, chargingPointCount: $0.chargingPointCount,
-        voltageHint: nil, status: nil, citations: [])
+        voltageHint: nil, status: nil, citations: [],
+        audiCharging: AudiChargingNote(operatorName: $0.name, locale: locale, localize: localize))
     }
     chargingPointCount = result.chargingPointCount
     voltageHint = nil
@@ -56,7 +76,7 @@ struct ChargingPointPresentation {
     localize: (String) -> String = { NSLocalizedString($0, comment: "EVSE availability") }
   ) -> [Self] {
     guard outcome.availabilityContext != nil else {
-      return outcome.results.map { Self(staticResult: $0) }
+      return outcome.results.map { Self(staticResult: $0, locale: locale, localize: localize) }
     }
     let snapshot = RideAvailabilitySnapshot(outcome)
     var number = 0
@@ -103,7 +123,8 @@ struct ChargingPointPresentation {
           capable, displayed: displayed, locale: locale, localize: localize),
         status: LocalizedFormat.availability(
           reading, showAllUnknown: true, locale: locale, localize: localize),
-        citations: citations
+        citations: citations,
+        audiCharging: AudiChargingNote(operatorName: summary.name, locale: locale, localize: localize)
       )
     }
     chargingPointCount = operators.reduce(0) { $0 + $1.chargingPointCount }
