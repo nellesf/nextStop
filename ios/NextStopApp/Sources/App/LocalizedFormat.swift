@@ -31,7 +31,8 @@ struct ChargingTariffNote: Equatable, Sendable {
       euroCentsPerKilowattHour = 49
       labelFormat = localize("ride.result.jet.format")
     case "ionity", "ionitygmbh", "fastned", "fastneddeutschland", "fastneddeutschlandgmbh&cokg",
-      "shell", "shellrecharge", "shelldeutschlandgmbh", "allego", "allegogmbh":
+      "shell", "shellrecharge", "shelldeutschlandgmbh", "allego", "allegogmbh",
+      "lew", "lewnatur", "lewnaturgmbh":
       logo = .eweGoLogo
       euroCentsPerKilowattHour = 62
       labelFormat = localize("ride.result.ewe_go.format")

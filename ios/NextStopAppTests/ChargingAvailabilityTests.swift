@@ -16,7 +16,8 @@ final class ChargingAvailabilityTests: XCTestCase {
   func testPhoneStacksTariffUnderTheCountAtLargerTextSizes() throws {
     for name in ["Plenitude On The Road  S.r.l.", "IONITY GmbH", "Fastned Deutschland GmbH & Co. KG",
       "Aral pulse", "BP Europa SE", "EnBW mobility+ AG und Co.KG",
-      "EWE Go GmbH", "Shell Deutschland GmbH", "Allego GmbH", "JET Tankstellen Deutschland GmbH"] {
+      "EWE Go GmbH", "Shell Deutschland GmbH", "Allego GmbH", "JET Tankstellen Deutschland GmbH",
+      "LEW Natur GmbH"] {
       let metrics = ChargingOperatorMetrics(row: .init(
         name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [],
         tariffNote: try XCTUnwrap(note(name))))
@@ -87,7 +88,8 @@ final class ChargingAvailabilityTests: XCTestCase {
 
   func testEweGoPartnerPriceMatchesConfirmedPartnerNames() throws {
     for name in ["IONITY", "Ionity GmbH", "Fastned", "FASTNED Deutschland", "Fastned Deutschland GmbH & Co. KG",
-      "Shell", "Shell Recharge", "Shell Deutschland GmbH", "ALLeGO", "Allego GmbH"] {
+      "Shell", "Shell Recharge", "Shell Deutschland GmbH", "ALLeGO", "Allego GmbH",
+      "LEW", "LEW Natur", "LEW Natur GmbH", " lew  natur gmbh "] {
       let display = try XCTUnwrap(note(name))
       XCTAssertEqual(display.logo, .eweGoLogo)
       XCTAssertEqual(display.price, "0,62 €/kWh")
@@ -95,7 +97,8 @@ final class ChargingAvailabilityTests: XCTestCase {
     }
     XCTAssertEqual(note("Fastned", locale: "en_US")?.label, "EWE Go · €0.62/kWh")
     for other in ["JET / IONITY", "ionity_ecomovement", "Fastned Partner", "Not Fastned",
-      "Shell Recharge Partner", "Shell / Allego", "Allego Partner GmbH"] {
+      "Shell Recharge Partner", "Shell / Allego", "Allego Partner GmbH",
+      "LEW Partner", "LEW Natur GmbH / EnBW", "LEW Netz"] {
       XCTAssertNil(note(other), other)
     }
   }

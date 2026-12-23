@@ -9,9 +9,10 @@ import XCTest
 final class CarPlayPresentationTests: XCTestCase {
   private let searchTime = Date(timeIntervalSince1970: 0)
 
-  func testFriedbergShowsEweGoLogoAndPriceOnlyOnFastnedAndIonityRows() throws {
+  func testFriedbergShowsEweGoPartnerPriceForFastnedIonityAndLEW() throws {
     let fastned = "Fastned Deutschland GmbH & Co. KG"
     let enbw = "EnBW mobility+ AG und Co.KG"
+    let partners = [fastned, "IONITY GmbH", "LEW Natur GmbH"]
     let counts = [enbw: 2, fastned: 4, "IONITY GmbH": 16, "LEW Natur GmbH": 2]
     let result = try makeResult(
       id: "10000000-0000-4000-8000-000000000001", name: "Friedberg",
@@ -24,29 +25,28 @@ final class CarPlayPresentationTests: XCTestCase {
     let localizer = germanLocalizer()
     let point = try XCTUnwrap(CarPlayPresenter(localizer: localizer).results(
       outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
+    XCTAssertEqual(point.result, result)
     XCTAssertEqual(point.title, "24 Ladepunkte")
     XCTAssertNil(point.summary)
     XCTAssertEqual(point.operators.map(\.name), result.operatorChargingPoints.map(\.name))
-    XCTAssertEqual(point.operators.filter { $0.tariffNote?.logo == .eweGoLogo }.map(\.name), [fastned, "IONITY GmbH"])
+    XCTAssertEqual(point.operators.filter { $0.tariffNote?.logo == .eweGoLogo }.map(\.name), partners)
     for row in point.operators {
       let item = row.listItem(localizer: localizer)
       let count = try XCTUnwrap(counts[row.name])
       XCTAssertEqual(item.text, row.name)
-      if row.name == fastned || row.name == "IONITY GmbH" {
+      XCTAssertEqual(item.accessoryType, .disclosureIndicator)
+      XCTAssertNotNil(item.image)
+      if partners.contains(row.name) {
         XCTAssertEqual(row.tariffNote?.logo, .eweGoLogo)
-        XCTAssertNotNil(item.image)
         XCTAssertEqual(item.detailText, "0,62 €/kWh · \(count) Ladepunkte")
         XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
           "\(row.name) · \(count) Ladepunkte · EWE Go · 0,62 €/kWh"))
-      } else if row.name == enbw {
+      } else {
+        XCTAssertEqual(row.name, enbw)
         XCTAssertEqual(row.tariffNote?.logo, .enbwLogo)
-        XCTAssertNotNil(item.image)
         XCTAssertEqual(item.detailText, "0,54 €/kWh · 2 Ladepunkte")
         XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
           "\(enbw) · 2 Ladepunkte · EnBW · 0,54 €/kWh"))
-      } else {
-        XCTAssertNil(row.tariffNote)
-        XCTAssertEqual(item.detailText, "\(count) Ladepunkte")
       }
     }
   }
