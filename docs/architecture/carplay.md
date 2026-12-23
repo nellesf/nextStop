@@ -122,13 +122,14 @@ independently, even at mixed stops.
 | --- | --- | --- |
 | Aral pulse, BP or BP Europa SE | [Aral pulse](https://www.aral.de/content/dam/aral/business-sites/de/global/retail/pdfs/aral-pulse/digital-aral-pulse-charging-guide-digital-de-2026.pdf.pdf) | €0.55/kWh |
 | EnBW or EnBW mobility+ | [EnBW](https://www.enbw.com/) | €0.54/kWh |
-| IONITY or Fastned | [EWE Go](https://www.ewe-go.de/ladetarif/) | €0.62/kWh |
+| EWE Go | [EWE Go](https://www.ewe-go.de/ladetarif/) | €0.52/kWh |
+| IONITY, Fastned, Shell Recharge or Allego | [EWE Go](https://www.ewe-go.de/ladetarif/) | €0.62/kWh |
 | Plenitude On The Road | Audi charging | €0.69/kWh |
 
-EWE Go's own row has no partner rate. Text summaries and VoiceOver name the
-tariff provider. These reminders have no effect on filtering, order, counts
-or navigation. The app makes no network requests to check prices or contract
-eligibility.
+Each row uses the rate for that operator, even if several rows show the same
+logo. Text summaries and VoiceOver name the tariff provider. These reminders
+have no effect on filtering, order, counts or navigation. The app makes no
+network requests to check prices or contract eligibility.
 
 ## Apple Maps actions
 

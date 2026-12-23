@@ -90,6 +90,40 @@ final class CarPlayPresentationTests: XCTestCase {
     }
   }
 
+  func testJettingenSeparatesEweGoAndPartnerPricesWithoutRenamingOperators() throws {
+    let localizer = germanLocalizer()
+    let presenter = CarPlayPresenter(localizer: localizer)
+    for (shell, allego) in [
+      ("Shell Deutschland GmbH", "Allego GmbH"), ("Shell Recharge", "Allego"), ("Shell", "Allego"),
+    ] {
+      let counts = ["EWE Go": 2, allego: 4, shell: 6]
+      let result = try makeResult(
+        id: "10000000-0000-4000-8000-000000000001", name: "Jettingen",
+        drivingMeters: 92_000, knownAvailable: 0, unknown: 12,
+        operators: try counts.map { try OperatorChargingPointSummary(name: $0.key, chargingPointCount: $0.value) })
+      let outcome = RideCandidateSearchOutcome(
+        results: [result],
+        coverage: CandidateSearchCoverage(
+          status: .complete, activeSourceIDs: [], unavailableSourceIDs: [], projectionUpdatedAt: searchTime))
+      let point = try XCTUnwrap(presenter.results(outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
+      XCTAssertEqual(point.result, result)
+      XCTAssertEqual(point.title, "12 Ladepunkte")
+      XCTAssertNil(point.summary)
+      XCTAssertEqual(point.operators.map(\.name), [allego, "EWE Go", shell])
+      for row in point.operators {
+        let count = try XCTUnwrap(counts[row.name])
+        let price = row.name == "EWE Go" ? "0,52 €/kWh" : "0,62 €/kWh"
+        let item = row.listItem(localizer: localizer)
+        XCTAssertEqual(item.text, row.name)
+        XCTAssertEqual(row.tariffNote?.logo, .eweGoLogo)
+        XCTAssertNotNil(item.image)
+        XCTAssertEqual(item.detailText, "\(price) · \(count) Ladepunkte")
+        XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+          "\(row.name) · \(count) Ladepunkte · EWE Go · \(price)"))
+      }
+    }
+  }
+
   func testOnlyPlenitudeShowsAudiChargingInMixedStopAndKeepsNavigationIdentity() throws {
     let name = "Plenitude On The Road  S.r.l."
     let result = try makeResult(
@@ -112,9 +146,12 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertNil(point.summary)
     XCTAssertEqual(point.result, result)
     XCTAssertEqual(point.operators.map(\.name), ["EWE Go GmbH", name])
-    let neighbour = point.operators[0]
-    XCTAssertNil(neighbour.tariffNote)
-    XCTAssertEqual(neighbour.listItem(localizer: localizer).detailText, "4 Ladepunkte")
+    let ewe = point.operators[0]
+    XCTAssertEqual(ewe.tariffNote?.logo, .eweGoLogo)
+    XCTAssertEqual(ewe.listItem(localizer: localizer).detailText, "0,52 €/kWh · 4 Ladepunkte")
+    XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+      "EWE Go GmbH · 4 Ladepunkte · EWE Go · 0,52 €/kWh"))
+    XCTAssertEqual(point.operators[1].tariffNote?.logo, .audiRings)
     let item = point.operators[1].listItem(localizer: localizer)
     XCTAssertEqual(item.text, name)
     XCTAssertEqual(item.detailText, "0,69 €/kWh · 8 Ladepunkte")

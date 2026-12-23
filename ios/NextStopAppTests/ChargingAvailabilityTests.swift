@@ -15,7 +15,8 @@ final class ChargingAvailabilityTests: XCTestCase {
 
   func testPhoneStacksTariffUnderTheCountAtLargerTextSizes() throws {
     for name in ["Plenitude On The Road  S.r.l.", "IONITY GmbH", "Fastned Deutschland GmbH & Co. KG",
-      "Aral pulse", "BP Europa SE", "EnBW mobility+ AG und Co.KG"] {
+      "Aral pulse", "BP Europa SE", "EnBW mobility+ AG und Co.KG",
+      "EWE Go GmbH", "Shell Deutschland GmbH", "Allego GmbH"] {
       let metrics = ChargingOperatorMetrics(row: .init(
         name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [],
         tariffNote: try XCTUnwrap(note(name))))
@@ -53,20 +54,35 @@ final class ChargingAvailabilityTests: XCTestCase {
       XCTAssertEqual(display.label, "EnBW · 0,54 €/kWh")
     }
     XCTAssertEqual(note("EnBW", locale: "en_US")?.label, "EnBW · €0.54/kWh")
-    for other in ["EnBW Partner GmbH", "JET / EnBW", "EnBW mobility+ Partner", "EWE Go"] {
+    for other in ["EnBW Partner GmbH", "JET / EnBW", "EnBW mobility+ Partner"] {
       XCTAssertNil(note(other), other)
     }
   }
 
-  func testEweGoPartnerPriceMatchesOnlyIonityAndFastned() throws {
-    for name in ["IONITY", "Ionity GmbH", "Fastned", "FASTNED Deutschland", "Fastned Deutschland GmbH & Co. KG"] {
+  func testEweGoOwnPriceMatchesOnlyItsOwnOperatorNames() throws {
+    for name in ["EWE Go", "EWE Go GmbH", "ewe  go", "EWEGO"] {
+      let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.logo, .eweGoLogo)
+      XCTAssertEqual(display.price, "0,52 €/kWh")
+      XCTAssertEqual(display.label, "EWE Go · 0,52 €/kWh")
+    }
+    XCTAssertEqual(note("EWE Go GmbH", locale: "en_US")?.label, "EWE Go · €0.52/kWh")
+    for other in ["EWE Go HOCHTIEF Ladepartner GmbH", "EWE Go Partner", "EWE", "EWE Go / Shell"] {
+      XCTAssertNil(note(other), other)
+    }
+  }
+
+  func testEweGoPartnerPriceMatchesConfirmedPartnerNames() throws {
+    for name in ["IONITY", "Ionity GmbH", "Fastned", "FASTNED Deutschland", "Fastned Deutschland GmbH & Co. KG",
+      "Shell", "Shell Recharge", "Shell Deutschland GmbH", "ALLeGO", "Allego GmbH"] {
       let display = try XCTUnwrap(note(name))
       XCTAssertEqual(display.logo, .eweGoLogo)
       XCTAssertEqual(display.price, "0,62 €/kWh")
       XCTAssertEqual(display.label, "EWE Go · 0,62 €/kWh")
     }
     XCTAssertEqual(note("Fastned", locale: "en_US")?.label, "EWE Go · €0.62/kWh")
-    for other in ["EWE Go GmbH", "JET / IONITY", "ionity_ecomovement", "Fastned Partner", "Not Fastned"] {
+    for other in ["JET / IONITY", "ionity_ecomovement", "Fastned Partner", "Not Fastned",
+      "Shell Recharge Partner", "Shell / Allego", "Allego Partner GmbH"] {
       XCTAssertNil(note(other), other)
     }
   }
@@ -79,7 +95,7 @@ final class ChargingAvailabilityTests: XCTestCase {
       XCTAssertEqual(display.label, "Audi charging · 0,69 €/kWh")
     }
     XCTAssertEqual(note("Plenitude", locale: "en_US")?.price, "€0.69/kWh")
-    for other in ["Plenitude On The Road Partner", "Not Plenitude", "POTR", "Be Charge", "EWE Go GmbH"] {
+    for other in ["Plenitude On The Road Partner", "Not Plenitude", "POTR", "Be Charge"] {
       XCTAssertNil(note(other), other)
     }
   }

@@ -22,7 +22,12 @@ struct ChargingTariffNote: Equatable, Sendable {
       logo = .enbwLogo
       euroCentsPerKilowattHour = 54
       labelFormat = localize("ride.result.enbw.format")
-    case "ionity", "ionitygmbh", "fastned", "fastneddeutschland", "fastneddeutschlandgmbh&cokg":
+    case "ewego", "ewegogmbh":
+      logo = .eweGoLogo
+      euroCentsPerKilowattHour = 52
+      labelFormat = localize("ride.result.ewe_go.format")
+    case "ionity", "ionitygmbh", "fastned", "fastneddeutschland", "fastneddeutschlandgmbh&cokg",
+      "shell", "shellrecharge", "shelldeutschlandgmbh", "allego", "allegogmbh":
       logo = .eweGoLogo
       euroCentsPerKilowattHour = 62
       labelFormat = localize("ride.result.ewe_go.format")
