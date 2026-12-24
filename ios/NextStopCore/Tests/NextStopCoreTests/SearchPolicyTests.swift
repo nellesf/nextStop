@@ -500,7 +500,8 @@ final class SearchPolicyTests: XCTestCase {
       try makeCandidate(name: "before", drivingKilometers: 49, operatorName: "Aral pulse"),
       try makeCandidate(name: "after", drivingKilometers: 151, operatorName: "Aral pulse"),
       try makeCandidate(
-        name: "partner", drivingKilometers: 75, operatorName: "Aral pulse Partner", offsetMeters: 4_000),
+        name: "partner", drivingKilometers: 75, operatorName: "Aral pulse Partner",
+        offsetMeters: 4_000),
     ]
 
     let results = policy.selectResults(from: candidates, criteria: criteria)
@@ -511,6 +512,28 @@ final class SearchPolicyTests: XCTestCase {
       policy.confirmedPreferredStops(
         in: second, operatorNames: ["Allego"], criteria: criteria
       ).isEmpty)
+  }
+
+  func testOnlyExactVattenfallNamesAnchorPreferredStops() throws {
+    var criteria = SearchConfiguration.defaultCriteria
+    criteria.nearPreferredOperators = true
+    let nearby = try makeCandidate(
+      name: "nearby", drivingKilometers: 60, operatorName: "Allego", offsetMeters: 400)
+    for name in ["Vattenfall", "Vattenfall InCharge", "Vattenfall Smarter Living GmbH"] {
+      let anchor = try makeCandidate(name: "anchor", drivingKilometers: 62, operatorName: name)
+      let results = policy.selectResults(from: [nearby, anchor], criteria: criteria)
+      let stop = try XCTUnwrap(results.first)
+      XCTAssertEqual(stop.candidates.map(\.id), [nearby.id, anchor.id])
+      XCTAssertEqual(stop.operatorChargingPoints.map(\.name), [name, "Allego"])
+      XCTAssertTrue(
+        policy.confirmedPreferredStops(
+          in: stop, operatorNames: ["Allego"], criteria: criteria
+        ).isEmpty)
+    }
+    for name in ["InCharge", "Vattenfall Partner", "Other Vattenfall InCharge"] {
+      let other = try makeCandidate(name: "other", drivingKilometers: 62, operatorName: name)
+      XCTAssertTrue(policy.selectResults(from: [other], criteria: criteria).isEmpty, name)
+    }
   }
 
   func testPreferredStopsEnforceDirectDistanceAndExcludeUnqualifiedAnchors() throws {

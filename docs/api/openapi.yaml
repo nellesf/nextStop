@@ -750,8 +750,9 @@ components:
           description: >
             With true, foodChain must be absent or null. Returns each qualifying
             fine park once if its power-filtered navigation coordinate lies within
-            500 m geodesic distance of a power-qualified EnBW, JET, EWE Go or
-            Aral pulse (including BP Europa SE) location in an eligible fine park.
+            500 m geodesic distance of a power-qualified EnBW, JET, EWE Go,
+            Aral pulse (including BP Europa SE) or Vattenfall (including Vattenfall
+            InCharge and Vattenfall Smarter Living GmbH) location in an eligible fine park.
             Both the preferred operator and
             nearby alternatives must pass the route and direction checks. A park
             may contribute even one EVSE. The app combines overlapping groups

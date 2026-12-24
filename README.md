@@ -111,8 +111,8 @@ it can receive reports.
   distance determines result order and displayed driving distance. Collect the
   complete original restaurant group before matching; preserve that group's
   power-qualified lookup evidence for matching, ride-local caching and handoff.
-- **My charging operators** looks for a qualifying EnBW, JET, EWE Go or Aral pulse
-  location and includes other qualifying fine parks within 500 m. The
+- **My charging operators** looks for a qualifying EnBW, JET, EWE Go, Aral pulse
+  or Vattenfall location and includes other qualifying fine parks within 500 m. The
   combined stop can meet the size minimum through its alternatives. Preferred operators appear
   first in the stop. This option does not compare tariffs. See
   [ADR 0023](docs/adr/0023-preferred-operator-stops.md).

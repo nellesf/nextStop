@@ -11,7 +11,8 @@ enum PreferredChargingOperators {
     case "enbw", "enbwag", "enbwmobility", "enbwmobilityagundcokg",
       "jet", "jetstrom", "jettankstellendeutschlandgmbh",
       "ewego", "ewegogmbh",
-      "aralpulse", "bpeuropase":
+      "aralpulse", "bpeuropase",
+      "vattenfall", "vattenfallincharge", "vattenfallsmarterlivinggmbh":
       return true
     default:
       return false

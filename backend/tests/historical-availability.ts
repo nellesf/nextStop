@@ -87,11 +87,17 @@ function checkStops(route: Scenario, seen: Seen[], issues: string[], mode: Mode)
   for (const site of seen) if (invalidRanks.has(site.rank)) site.invalid = true;
 }
 
+// Keep the original three operators fixed for archived occupancy runs.
+const archivedPreferredOperatorKeys = [
+  "enbw", "enbwag", "enbwmobility", "enbwmobilityagundcokg",
+  "jet", "jetstrom", "jettankstellendeutschlandgmbh",
+  "ewego", "ewegogmbh",
+];
+
 function preferred(name: string, mode: Mode) {
   const key = name.toLowerCase().replace(/[^a-z0-9]/gu, "");
-  // Archived occupancy runs predate the addition of Aral pulse.
-  if (mode === "live" && (key === "aralpulse" || key === "bpeuropase")) return false;
-  return preferredOperatorKeys.some(k => k === key);
+  const keys: readonly string[] = mode === "live" ? archivedPreferredOperatorKeys : preferredOperatorKeys;
+  return keys.includes(key);
 }
 
 /** Only explicit static mode checks candidate counts instead of terminal

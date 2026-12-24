@@ -19,6 +19,7 @@ export const preferredOperatorKeys = [
   "jet", "jetstrom", "jettankstellendeutschlandgmbh",
   "ewego", "ewegogmbh",
   "aralpulse", "bpeuropase",
+  "vattenfall", "vattenfallincharge", "vattenfallsmarterlivinggmbh",
 ] as const;
 export const preferredOperatorRadiusMeters = 500;
 export type QualityTier = "operator" | "authority" | "open_data" | "community";

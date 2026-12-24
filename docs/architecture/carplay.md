@@ -126,6 +126,7 @@ independently, even at mixed stops.
 | IONITY, Fastned, Shell Recharge, Allego or LEW Natur | [EWE Go](https://www.ewe-go.de/ladetarif/) | €0.62/kWh |
 | JET, JET Strom or JET Tankstellen Deutschland GmbH | [JET](https://www.jet.de/assets/images/2022_2/jet-logo-alone-header.svg) on [JET yellow](https://www.jet.de/assets/favicon/apple-icon-180x180.png) | €0.49/kWh |
 | Plenitude On The Road | Audi charging | €0.69/kWh |
+| Vattenfall, Vattenfall InCharge or Vattenfall Smarter Living GmbH | [Vattenfall](https://static.vattenfall.de/4-47-0/images/logo/VF_logo_linear_grey_RGB.svg) | €0.49/kWh |
 
 Each row uses the rate for that operator, even if several rows show the same
 logo. Text summaries and VoiceOver name the tariff provider. These reminders

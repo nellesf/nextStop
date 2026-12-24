@@ -6,11 +6,11 @@ German operator availability checked on 2026-12-07.
 “Free/open” here is a technical screening, not legal advice. Re-check terms,
 attribution, caching, and redistribution before enabling a provider.
 
-**Current scope (2026-12-23).** Search uses the German register and Swiss
+**Current scope (2026-12-24).** Search uses the German register and Swiss
 Locations inventory for charging data. Live occupancy, direct power reviews,
 cached status reads and OpenAI research are disabled. The preferred-operator
-filter includes Aral pulse through static operator matching. It is independent
-of the former pilot's list of research domains.
+filter includes Aral pulse and Vattenfall through static operator matching.
+It is independent of the former pilot's list of research domains.
 
 ## Optional Staging operator page research
 

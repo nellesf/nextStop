@@ -124,6 +124,37 @@ final class CarPlayPresentationTests: XCTestCase {
     }
   }
 
+  func testVattenfallAndJETShowDistinctLogosAtTheSameRate() throws {
+    let localizer = germanLocalizer()
+    let presenter = CarPlayPresenter(localizer: localizer)
+    let name = "Vattenfall Smarter Living GmbH"
+    let result = try makeResult(
+      id: "10000000-0000-4000-8000-000000000001", name: "Mixed stop",
+      drivingMeters: 62_000, knownAvailable: 0, unknown: 10,
+      operators: [
+        try OperatorChargingPointSummary(name: name, chargingPointCount: 6),
+        try OperatorChargingPointSummary(name: "JET", chargingPointCount: 4),
+      ])
+    let outcome = RideCandidateSearchOutcome(
+      results: [result],
+      coverage: CandidateSearchCoverage(
+        status: .complete, activeSourceIDs: [], unavailableSourceIDs: [], projectionUpdatedAt: searchTime))
+    let point = try XCTUnwrap(presenter.results(outcome, criteria: SearchConfiguration.defaultCriteria).points.first)
+    XCTAssertEqual(point.result, result)
+    XCTAssertEqual(point.title, "10 Ladepunkte")
+    let vattenfall = try XCTUnwrap(point.operators.first { $0.name == name })
+    let jet = try XCTUnwrap(point.operators.first { $0.name == "JET" })
+    XCTAssertEqual(vattenfall.tariffNote?.logo, .vattenfallLogo)
+    XCTAssertEqual(jet.tariffNote?.logo, .jetLogo)
+    XCTAssertEqual(vattenfall.tariffNote?.price, jet.tariffNote?.price)
+    let item = vattenfall.listItem(localizer: localizer)
+    XCTAssertNotNil(item.image)
+    XCTAssertEqual(item.text, name)
+    XCTAssertEqual(item.detailText, "0,49 €/kWh · 6 Ladepunkte")
+    XCTAssertTrue(try XCTUnwrap(point.detailSummary).contains(
+      "\(name) · 6 Ladepunkte · Vattenfall · 0,49 €/kWh"))
+  }
+
   func testJettingenSeparatesEweGoAndPartnerPricesWithoutRenamingOperators() throws {
     let localizer = germanLocalizer()
     let presenter = CarPlayPresenter(localizer: localizer)
@@ -490,7 +521,7 @@ final class CarPlayPresentationTests: XCTestCase {
     XCTAssertEqual(summary.criteria[3].value, "Meine Ladeanbieter")
     XCTAssertEqual(summary.criteriaSummaryDetail, "ab 150 kW · Meine Ladeanbieter")
     XCTAssertEqual(options.filter(\.selected).map(\.selection), [.preferredOperators])
-    XCTAssertEqual(options.first(where: \.selected)?.detail, "EnBW, JET, EWE Go und Aral pulse")
+    XCTAssertEqual(options.first(where: \.selected)?.detail, "EnBW, JET, EWE Go, Aral pulse und Vattenfall")
 
     controller.apply(.foodChain(.burgerKing))
     let restaurant = try XCTUnwrap(controller.draft)
@@ -882,7 +913,7 @@ final class CarPlayPresentationTests: XCTestCase {
       "profile.stop.title": "Ladestopp",
       "profile.stop.all": "Alle Ladeparks",
       "profile.stop.preferred": "Meine Ladeanbieter",
-      "profile.stop.preferred.names": "EnBW, JET, EWE Go und Aral pulse",
+      "profile.stop.preferred.names": "EnBW, JET, EWE Go, Aral pulse und Vattenfall",
       "search.distance_range.100_150_km": "100–150 km",
       "search.distance_range.50_150_km": "50–150 km",
       "search.distance_range.50_100_km": "50–100 km",
@@ -905,6 +936,7 @@ final class CarPlayPresentationTests: XCTestCase {
       "ride.result.aral_pulse.format": "Aral pulse · %@",
       "ride.result.enbw.format": "EnBW · %@",
       "ride.result.jet.format": "JET · %@",
+      "ride.result.vattenfall.format": "Vattenfall · %@",
       "ride.result.matching_charging_points.one": "%lld passender Ladepunkt",
       "ride.result.matching_charging_points.format": "%lld passende Ladepunkte",
       "ride.result.availability.complete.format": "%lld frei gemeldet",

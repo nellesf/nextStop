@@ -83,8 +83,8 @@
 "profile.stop.all" = "Alle Ladeparks";
 "profile.stop.all.description" = "Für die Mindestanzahl zählen alle passenden Ladepunkte im Park, auch bei verschiedenen Anbietern.";
 "profile.stop.preferred" = "Meine Ladeanbieter";
-"profile.stop.preferred.names" = "EnBW, JET, EWE Go und Aral pulse";
-"profile.stop.preferred.description.format" = "Bei EnBW, JET, EWE Go oder Aral pulse zählen auch passende Ladepunkte anderer Anbieter im Umkreis von %lld m.";
+"profile.stop.preferred.names" = "EnBW, JET, EWE Go, Aral pulse und Vattenfall";
+"profile.stop.preferred.description.format" = "Bei EnBW, JET, EWE Go, Aral pulse oder Vattenfall zählen auch passende Ladepunkte anderer Anbieter im Umkreis von %lld m.";
 "profile.stop.restaurant" = "Restaurant in der Nähe";
 "profile.route_corridor.info.format" = "Entlang der Route · max. %lld km";
 "profile.save.action" = "Profil sichern";
@@ -140,6 +140,7 @@
 "ride.result.enbw.format" = "EnBW · %@";
 "ride.result.ewe_go.format" = "EWE Go · %@";
 "ride.result.jet.format" = "JET · %@";
+"ride.result.vattenfall.format" = "Vattenfall · %@";
 "ride.result.rank.accessibility.format" = "Treffer %lld";
 "ride.results.attribution" = "Ladedaten: bundesnetzagentur.de · CC BY 4.0 sowie Bundesamt für Energie BFE · ich-tanke-strom.ch";
 "ride.results.count.one" = "%lld Treffer";

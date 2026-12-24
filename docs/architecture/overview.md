@@ -281,7 +281,8 @@ distances and Apple place confirmation.
 2. Apply the final distance-range filter.
 3. Group restaurant matches by stable restaurant POI ID. For preferred
    operators, collect nearby fine parks around power-qualified EnBW, JET,
-   EWE Go and Aral pulse locations as specified by [ADR 0023](../adr/0023-preferred-operator-stops.md).
+   EWE Go, Aral pulse and Vattenfall locations as specified by
+   [ADR 0023](../adr/0023-preferred-operator-stops.md).
 4. Confirm each exact operator through bounded, sequential Apple lookups.
    Count only confirmed operators and recheck the minimum EVSE count per
    campus, individual restaurant-matched fine park or preferred-operator group.

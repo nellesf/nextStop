@@ -17,7 +17,7 @@ final class ChargingAvailabilityTests: XCTestCase {
     for name in ["Plenitude On The Road  S.r.l.", "IONITY GmbH", "Fastned Deutschland GmbH & Co. KG",
       "Aral pulse", "BP Europa SE", "EnBW mobility+ AG und Co.KG",
       "EWE Go GmbH", "Shell Deutschland GmbH", "Allego GmbH", "JET Tankstellen Deutschland GmbH",
-      "LEW Natur GmbH"] {
+      "LEW Natur GmbH", "Vattenfall Smarter Living GmbH"] {
       let metrics = ChargingOperatorMetrics(row: .init(
         name: name, chargingPointCount: 8, voltageHint: nil, status: nil, citations: [],
         tariffNote: try XCTUnwrap(note(name))))
@@ -69,6 +69,19 @@ final class ChargingAvailabilityTests: XCTestCase {
     }
     XCTAssertEqual(note("JET", locale: "en_US")?.label, "JET · €0.49/kWh")
     for other in ["JET Partner", "Jettingen", "JET / EWE Go", "Other JET Strom"] {
+      XCTAssertNil(note(other), other)
+    }
+  }
+
+  func testVattenfallPriceMatchesOnlyConfirmedOperatorNames() throws {
+    for name in ["Vattenfall", "Vattenfall InCharge", "Vattenfall Smarter Living GmbH", " VATTENFALL  In-Charge "] {
+      let display = try XCTUnwrap(note(name))
+      XCTAssertEqual(display.logo, .vattenfallLogo)
+      XCTAssertEqual(display.price, "0,49 €/kWh")
+      XCTAssertEqual(display.label, "Vattenfall · 0,49 €/kWh")
+    }
+    XCTAssertEqual(note("Vattenfall", locale: "en_US")?.label, "Vattenfall · €0.49/kWh")
+    for other in ["InCharge", "Vattenfall Partner", "Other Vattenfall InCharge", "Vattenfall / JET"] {
       XCTAssertNil(note(other), other)
     }
   }

@@ -30,6 +30,10 @@ struct ChargingTariffNote: Equatable, Sendable {
       logo = .jetLogo
       euroCentsPerKilowattHour = 49
       labelFormat = localize("ride.result.jet.format")
+    case "vattenfall", "vattenfallincharge", "vattenfallin-charge", "vattenfallsmarterlivinggmbh":
+      logo = .vattenfallLogo
+      euroCentsPerKilowattHour = 49
+      labelFormat = localize("ride.result.vattenfall.format")
     case "ionity", "ionitygmbh", "fastned", "fastneddeutschland", "fastneddeutschlandgmbh&cokg",
       "shell", "shellrecharge", "shelldeutschlandgmbh", "allego", "allegogmbh",
       "lew", "lewnatur", "lewnaturgmbh":

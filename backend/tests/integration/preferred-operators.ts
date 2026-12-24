@@ -51,6 +51,11 @@ export async function verifyPreferredOperators(pool: Pool): Promise<void> {
     // Both register names establish a stop, one on each side of the 100 km mark.
     station("Aral Pulse", 52.9), station("Aral neighbour", 52.903),
     station("Aral Pulse Partner GmbH", 53), station("BP Europa SE", 53.4),
+    // Each Vattenfall spelling qualifies independently, including its nearby alternatives.
+    station("Vattenfall", 53.05), station("Vattenfall InCharge", 53.1),
+    station("Vattenfall Smarter Living GmbH", 53.15), station("Vattenfall neighbour", 53.153),
+    station("Vattenfall Partner GmbH", 53.2), station("InCharge", 53.25),
+    station("Vattenfall", 53.3, 10, 150), station("Unanchored neighbour", 53.303),
     station("Aral Pulse", 53.7), // Beyond the 150 km origin bound.
   ].map(observation => ({ kind: "observation" as const, observation }));
   const projection = await importStaticProjection(pool, [
@@ -115,7 +120,10 @@ export async function verifyPreferredOperators(pool: Pool): Promise<void> {
           unknown: candidate.chargingPoints, total: candidate.chargingPoints, complete: false, observedAt: null });
       }
     }
-    assert.deepEqual(extended.candidates.map(c => c.name), ["Aral Pulse", "Aral neighbour", "BP Europa SE"]);
+    assert.deepEqual(extended.candidates.map(c => c.name), [
+      "Aral Pulse", "Aral neighbour", "Vattenfall", "Vattenfall InCharge",
+      "Vattenfall Smarter Living GmbH", "Vattenfall neighbour", "BP Europa SE",
+    ]);
   } finally {
     await pool.query("DELETE FROM nextstop.projection_versions WHERE id=$1", [projection.projectionId]);
   }

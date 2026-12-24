@@ -15,7 +15,7 @@ There are no occupancy requests or free-point decisions.
 
 | Scenario | Minimum power | Driving distance | Minimum points | Saved minimum free | Stop selection |
 | --- | ---: | --- | ---: | --- | --- |
-| A8Preferred | 250 kW | 100–150 km | 4 | Off | EnBW, JET, EWE Go or Aral pulse with nearby alternatives |
+| A8Preferred | 250 kW | 100–150 km | 4 | Off | EnBW, JET, EWE Go, Aral pulse or Vattenfall with nearby alternatives |
 | A8McDonalds | 300 kW | 50–100 km | 2 | 4 | McDonald's |
 
 Use `--also A8PreferredWide` to repeat the first search at 50–150 km.

@@ -191,6 +191,19 @@ function staticRide(id: Scenario, ...groups: ReturnType<typeof operator>[][]) {
   return { ...saved, parks, effectiveFree: 0, staticOnly: true, searchRequests: 1 };
 }
 
+void test("only static searches accept the exact Vattenfall names as preferred anchors", () => {
+  const archived = examples().A8Preferred.parks.map(park => park.ops);
+  for (const name of ["Vattenfall", "VATTENFALL In-Charge", "Vattenfall Smarter Living GmbH"]) {
+    const stop = [operator(name, "Test site", 4, 2)];
+    assert.deepEqual(auditRoute("A8PreferredWide", staticRide("A8PreferredWide", stop), undefined, "static"), []);
+    assert.match(auditRoute("A8Preferred", ride("A8Preferred", ...archived, stop)).join(), /missing a preferred anchor/u);
+  }
+  for (const name of ["InCharge", "Vattenfall Partner GmbH"]) {
+    const report = staticRide("A8PreferredWide", [operator(name, "Test site", 4, 2)]);
+    assert.match(auditRoute("A8PreferredWide", report, undefined, "static").join(), /missing a preferred anchor/u);
+  }
+});
+
 void test("static snapshots require both profiles, retained legacy input and static evidence for every count", () => {
   const original = examples().A8Preferred.parks;
   const preferred = staticRide("A8Preferred", original[0]!.ops, [original[1]!.ops[0]!,

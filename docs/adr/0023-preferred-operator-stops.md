@@ -13,6 +13,12 @@ also added the inclusive 50–150 km range to all search modes. Existing ranges
 and the 50–100 km default remain unchanged. [ADR 0022](0022-german-live-and-park-availability.md)
 disables live occupancy and the free-point criterion.
 
+## Amendment on 2026-12-24
+
+The owner added Vattenfall to the fixed list. Match `Vattenfall`,
+`Vattenfall InCharge` and the registered name `Vattenfall Smarter Living GmbH`
+after exact normalization. The name `InCharge` alone does not qualify.
+
 ## Decision
 
 The stop selector has three mutually exclusive modes. The existing all-parks
